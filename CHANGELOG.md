@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- `clawvet audit` reads more of what agents load:
+  - Codex `hooks.json` and `config.toml` (`[hooks]`, `[mcp_servers.*]`, honouring `CODEX_HOME`)
+  - Cursor `hooks.json`
+  - Gemini CLI `settings.json` hooks and MCP servers
+  - Claude Code subagents, installed plugins and marketplaces
+  - the VS Code user `mcp.json` (with comments and `inputs`)
+  - Copilot `mcp-config.json`
+  - per-project MCP servers in `~/.claude.json`
+
+  Add `--ecosystem gemini` to audit only the Gemini CLI configs.
+- Hook and MCP commands are scanned as shell. A script that a hook names inside
+  its plugin, repo or config folder is scanned with it. An oversized or
+  unparseable config now fails the audit (exit 1) instead of being skipped.
+- `clawvet init` adds an edit guard for Codex (`PostToolUse` on
+  `apply_patch|Edit|Write`) and Cursor (`afterFileEdit`). Codex runs a new hook
+  only after you trust it with `/hooks`. The guards can be skipped with
+  `--skip-codex`, `--skip-cursor`, or selected with `--codex-hooks`,
+  `--cursor-hooks`.
+- New dependency: `smol-toml` 1.9.1 (BSD-3-Clause, no dependencies, no install
+  scripts), for reading Codex `config.toml`.
 - `clawvet gate` now covers OpenClaw plugins. `--print-config` emits
   `targets: ["skill", "plugin"]` (still `["skill"]` with `--approval`, since
   approvals bind to a `SKILL.md`). Before, a plugin with no `SKILL.md` was
