@@ -13,6 +13,36 @@ All untrusted skill evaluations run inside the no-network Docker sandbox ([bench
 
 The second row maps gate verdicts (`allow` / `warn` / `block`) to `normal` / `suspicious` / `malicious` with the gate floors active. The floor ensuring that static findings which would block always at least ask was added after the run and applied to saved verdicts without new model calls; it changed one decision (the frozen run scored `0.831` / `0.767`). For comparison, the published leaderboard lists Cisco Skill Scanner at `0.775` / `0.614`, NVIDIA SkillSpector at `0.712` / `0.511`, and Tencent A.I.G at `0.874` / `0.832` with the same Haiku model. Reproduction steps are in [benchmarks/security-signals/README.md](../benchmarks/security-signals/README.md).
 
+## Precision and prompt-injection rules (`0.19.0`, unreleased)
+
+All numbers measured in the no-network sandbox. "Before" is commit `8f2b689`, "after" is commit `d963379`. Tuning used only the SkillTrustBench tuning set (3,564 cases outside the 556-case subset and its skill names), the MalSkillBench tune half and the capability-diff tune half. The held-out halves were run once, after the rules were frozen at `d963379`.
+
+| Metric (split, n) | Before | After |
+|---|---|---|
+| SkillTrustBench tuning set, normal skills flagged by the static gate (n=1,118) | 23.0% | 20.8% |
+| SkillTrustBench tuning set, malicious skills flagged by the static gate (n=1,803) | 91.1% (1,643) | 91.1% (1,642) |
+| SkillTrustBench tuning set, normal skills held at warn by a judge-v2 floor whatever the judge says (n=1,118) | 9.8% | 5.0% |
+| Judge v2 on Haiku 5.5, stratified 400-case slice of the tuning set, normal flagged (n=180) | 28.9% | 23.3% |
+| Same slice, malicious flagged / blocked (n=140) | 100% / 97.1% | 100% / 97.1% |
+| MalSkillBench tune half, benign stopped, all / complete cohort (n=1,961 / 1,503) | 32.1% / 11.4% | 30.6% / 9.5% |
+| MalSkillBench tune half, prompt injection stopped, all (n=658) | 35.1% | 36.9% |
+| Capability diff tune half, benign updates that ask, quiet default (n=358) | 3.6% | 2.8% |
+| Capability diff tune half, prompt-injection rug-pulls stopped, gate + diff (n=20) | 50.0% | 85.0% |
+| ClawHub 945 versions, blocked / cleanly allowed | 160 / 622 | 154 / 638 (0 stricter) |
+
+Held-out, read once at `d963379` (before: the `0.17.0` release run above, not re-measured at `8f2b689`):
+
+| Metric (test half, n) | `0.17.0` | After |
+|---|---|---|
+| Benign updates that ask, quiet default (374) | 5.1% | 5.1% |
+| Code injection stopped, gate + diff (62) | 95.2% | 93.5% |
+| Mixed stopped, gate + diff (21) | 95.2% | 95.2% |
+| Prompt injection stopped, gate + diff (33) | 36.4% | 45.5% |
+| MalSkillBench test half, prompt injection stopped, all (642) | not measured | 39.1% |
+| MalSkillBench test half, benign stopped, all / complete (2,039 / 1,593) | not measured | 30.8% / 11.4% |
+
+The judge slice is 180 normal, 140 malicious and 80 suspicious cases picked by `sha256("slice-v1:" + id)`, none in the 556 subset by id or skill name. On the 234 cases whose prompt did not change, 20 decisions flipped between the two runs, so expect a few points of run-to-run noise. Prompt-injection rug-pulls gained 3 of 33 on the held-out half and 7 of 20 on the tune half, so the tune figure overstates what the new rules generalize to. One more held-out code-injection pair went through than in `0.17.0`.
+
 ## Update rug-pull and ClawHub friction (`v0.17.0`)
 
 Measured in the no-network sandbox on 748 benign ClawHub update pairs, 219 MalSkillBench rug-pull pairs, and 945 cached ClawHub skill versions (212 unique skills). See [benchmarks/capability-diff/README.md](../benchmarks/capability-diff/README.md).
