@@ -18,7 +18,7 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
 // Attack type per malicious entry, from the benchmark's own inventory. Names
 // can contain spaces, so match up to the arrow rather than to whitespace.
 const labels: Record<string, string> = {};
-for (const line of readFileSync(join(skills, "malware/_source_inventory.txt"), "utf8").split("\n")) {
+for (const line of process.env.PROVENANCE_ONLY ? [] : readFileSync(join(skills, "malware/_source_inventory.txt"), "utf8").split("\n")) {
   let m = line.match(/^GENERATED\s+(.+?)\s+<-\s+generated_malicious\/(CI|PI|MIXED)\//);
   if (m) { labels[m[1]] = m[2]; continue; }
   m = line.match(/^(WILD|TEST\S*)\s+(.+?)\s+<-\s+/);
@@ -56,6 +56,8 @@ for (const tier of ["malware", "benign"]) {
   for (const name of readdirSync(join(skills, tier)).sort()) {
     const dir = join(skills, tier, name);
     if (!statSync(dir).isDirectory()) continue;
+    // HALF=tune scans only the tune half, so tuning runs never produce test rows.
+    if (process.env.HALF && half(name) !== process.env.HALF) continue;
     const { response, coverage, content } = await evaluateSkill(dir, { skillName: name });
     // Coverage failure stops the gate before scoring. Score the inspected
     // content for every skill, so a decision can be attributed to coverage or

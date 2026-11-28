@@ -16,4 +16,6 @@ args=(--rm --network none --read-only --tmpfs /tmp:exec --user "$(id -u):$(id -g
 [ -n "${MSB:-}" ] && args+=(-v "$MSB:/msb:ro")
 # Host-recorded git provenance for gate-eval, which cannot run git in here.
 [ -n "${PROVENANCE:-}" ] && args+=(-e PROVENANCE)
+# HALF=tune makes the MSB runners skip the held-out half.
+[ -n "${HALF:-}" ] && args+=(-e HALF)
 exec docker run "${args[@]}" node:22.16.0-slim "$@"
