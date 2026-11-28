@@ -51,6 +51,32 @@ python3 benchmarks/eval.py new.csv --compare results.csv
 numbers below reproduce without a build. Regenerate it with `scan-all.mjs` after
 any scanner change.
 
+## Release scoreboard
+
+`scripts/bench-scoreboard.mjs` runs the third-party benchmarks end to end and
+writes aggregate numbers to [`docs/scoreboard.md`](../docs/scoreboard.md) and
+`docs/scoreboard.json`, with dataset revisions, file hashes and the ClawVet
+commit they describe. It is a local release step, not a CI job: the datasets'
+licenses keep them out of the repo, and every third-party skill is scanned only
+inside `capability-diff/sandbox.sh` (Docker, `--network none`).
+
+```bash
+# commit first: the script refuses a dirty tree so the numbers name their code
+node scripts/bench-scoreboard.mjs            # all three; --only stb,msb,capdiff for a subset
+git add docs/scoreboard.json docs/scoreboard.md
+```
+
+- SkillTrustBench `ef338a5`: the tuning set from
+  `security-signals/make-tuning-set.py`. The 556-case leaderboard subset is
+  never scanned or scored here.
+- MalSkillBench (set `MSB` to a local checkout): the tune half only. The test
+  half is held out and is not read unless `--include-msb-test` is given.
+- ClawHub: the version pairs `capability-diff/fetch-clawhub.mts` cached.
+
+Per-case rows stay in `~/.cache/clawvet-bench/runs/`, never in the repo.
+Missing SkillTrustBench files are downloaded from Hugging Face at the pinned
+revision; MalSkillBench and the ClawHub cache must already be on disk.
+
 ## Static baseline (threshold 26)
 
 From `eval.py` on the committed `results.csv`.

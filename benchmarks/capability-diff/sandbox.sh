@@ -14,6 +14,7 @@ args=(--rm --network none --read-only --tmpfs /tmp:exec --user "$(id -u):$(id -g
   --memory "${MEM:-4g}" --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges
   -v "$repo:$repo:ro" -w "$repo" -v "$SKILLS:/skills:ro" -v "$OUT:/out")
 [ -n "${MSB:-}" ] && args+=(-v "$MSB:/msb:ro")
-# Host-recorded git provenance for gate-eval, which cannot run git in here.
-[ -n "${PROVENANCE:-}" ] && args+=(-e PROVENANCE)
+# Host-recorded git provenance for gate-eval, which cannot run git in here, and
+# the HALF / MSB_HALF filters that keep the held-out MalSkillBench half unread.
+for v in PROVENANCE HALF MSB_HALF; do [ -n "${!v:-}" ] && args+=(-e "$v"); done
 exec docker run "${args[@]}" node:22.16.0-slim "$@"
