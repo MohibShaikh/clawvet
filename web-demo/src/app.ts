@@ -1,7 +1,8 @@
-import { configureDataflowParser, scanSkill } from "@clawvet/shared";
-import type { BundledFile, Capability, Finding, RiskGrade, ScanResult, Severity } from "@clawvet/shared";
+import { configureDataflowParser } from "@clawvet/shared";
+import type { Capability, Finding, RiskGrade, ScanResult, Severity } from "@clawvet/shared";
 import { DEMO_SAMPLES } from "./samples.js";
-import { resolveSkillFetchUrls } from "./github-url.js";
+import { resolveClawHubSkill, resolveSkillFetchUrls } from "./github-url.js";
+import { fallbackName as nameFromFile, scanPlayground } from "./scan.js";
 
 const REPO_URL = "https://github.com/MohibShaikh/clawvet";
 const CLI_COMMAND = "npm i -g clawvet && clawvet audit --summary";
@@ -38,7 +39,6 @@ type IconName = keyof typeof ICONS;
 
 const PERM_VISIBLE = 5;
 const SAMPLE_TONE: Record<string, "safe" | "danger"> = { clean: "safe" };
-const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts)$/i;
 const ACCEPTED_FILE = /(?:^|\/)(?:SKILL\.md|AGENTS\.md|CLAUDE\.md|\.cursorrules|\.windsurfrules)$|\.(?:md|mdc|txt|sh|bash|zsh|py|js|mjs|cjs|ts)$/i;
 
 // Gauge geometry: a 270° arc of radius 50 centred in a 120×120 box.
@@ -124,11 +124,17 @@ function loadedGrammars(): string[] {
   return [...names].sort();
 }
 
+// A fetched source is a URL, or a ClawHub name, which is not.
+function hostLabel(url: string | undefined): string {
+  if (!url) return "url";
+  try { return new URL(url).hostname; } catch { return "clawhub.ai"; }
+}
+
 function setSource(next: SourceState): void {
   source = next;
   const label =
     next.kind === "sample" ? "sample"
-      : next.kind === "url" ? (next.url ? new URL(next.url).hostname : "url")
+      : next.kind === "url" ? hostLabel(next.url)
         : next.kind === "file" ? "local file"
           : "pasted";
   $<HTMLSpanElement>("source-label").textContent = label;
@@ -475,15 +481,8 @@ function renderResult(result: ScanResult, elapsedMs: number): void {
 
 /* ───────── Scanning & loading ───────── */
 
-function bundledFiles(lineCount: number): BundledFile[] | undefined {
-  // A bare script is all code; markdown leaves only fenced blocks as code.
-  return SCRIPT_EXT.test(source.fileName) ? [{ path: source.fileName, startLine: 1, endLine: lineCount }] : undefined;
-}
-
 function fallbackName(): string | undefined {
-  if (source.kind === "sample") return undefined;
-  const base = source.fileName.replace(/\.[^.]+$/, "");
-  return /^(?:SKILL|AGENTS|CLAUDE|untitled)$/i.test(base) || !base ? undefined : base;
+  return source.kind === "sample" ? undefined : nameFromFile(source.fileName);
 }
 
 async function runScan(content: string, skillName?: string): Promise<void> {
@@ -503,11 +502,7 @@ async function runScan(content: string, skillName?: string): Promise<void> {
   if (loadedGrammars().length === 0) setEngine("loading", "Loading Tree-sitter…");
   const start = performance.now();
   try {
-    const result = await scanSkill(content, {
-      skillName: skillName ?? fallbackName(),
-      skipCache: true,
-      files: bundledFiles(content.split("\n").length),
-    });
+    const result = await scanPlayground(content, { fileName: source.fileName, skillName: skillName ?? fallbackName() });
     const elapsed = performance.now() - start;
     renderResult(result, elapsed);
     setStatus(`Scanned in ${Math.max(1, Math.round(elapsed))} ms. Nothing left your browser.`, "ok");
@@ -530,7 +525,35 @@ function loadContent(text: string, next: SourceState): void {
   refreshEditorMeta();
 }
 
+function rememberUrl(value: string): void {
+  const here = new URL(window.location.href);
+  here.searchParams.set("url", value);
+  window.history.replaceState(null, "", here.toString());
+}
+
+// ClawHub's catalog API returns the published SKILL.md as `skill.description`.
+// Only that file is scanned: the playground does not unpack bundles.
+async function fetchFromClawHub(input: string, apiUrl: string, skillName: string): Promise<void> {
+  setStatus(`Fetching ${skillName} from ClawHub…`, "busy");
+  try {
+    const res = await fetch(apiUrl, { credentials: "omit", referrerPolicy: "no-referrer" });
+    if (res.status === 404) { setStatus(`No ClawHub skill named "${input}".`, "error"); return; }
+    if (!res.ok) { setStatus(`ClawHub answered ${res.status}. Try again later.`, "error"); return; }
+    const text = await res.text();
+    if (new TextEncoder().encode(text).length > MAX_BYTES * 2) { setStatus("ClawHub reply exceeds the in-browser scan limit.", "error"); return; }
+    const content = (JSON.parse(text) as { skill?: { description?: unknown } })?.skill?.description;
+    if (typeof content !== "string" || !content.trim()) { setStatus("ClawHub returned no SKILL.md for that skill.", "error"); return; }
+    loadContent(content, { kind: "url", url: input, fileName: "SKILL.md" });
+    rememberUrl(input);
+    await runScan(content, skillName);
+  } catch {
+    setStatus("Couldn't reach ClawHub. Check the name or your connection.", "error");
+  }
+}
+
 async function fetchFromUrl(rawUrl: string): Promise<void> {
+  const clawhub = resolveClawHubSkill(rawUrl);
+  if (clawhub) return fetchFromClawHub(rawUrl.trim(), clawhub.apiUrl, clawhub.skillName);
   const resolved = resolveSkillFetchUrls(rawUrl);
   if (resolved.error || resolved.urls.length === 0) {
     setStatus(resolved.error ?? "Invalid URL.", "error");
@@ -549,9 +572,7 @@ async function fetchFromUrl(rawUrl: string): Promise<void> {
       const trimmedUrl = rawUrl.trim();
       const fileName = new URL(url).pathname.split("/").filter(Boolean).pop() || "SKILL.md";
       loadContent(text, { kind: "url", url: trimmedUrl, fileName: fileName === "raw" ? "SKILL.md" : fileName });
-      const here = new URL(window.location.href);
-      here.searchParams.set("url", trimmedUrl);
-      window.history.replaceState(null, "", here.toString());
+      rememberUrl(trimmedUrl);
       await runScan(text, resolved.skillName);
       return;
     } catch {
