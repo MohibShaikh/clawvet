@@ -16,13 +16,18 @@ import { extractJson, normalizeWhitespace, type Verdict } from "./judge.js";
 export const PROMPT_VERSION_V2 = "cli-judge-v2";
 
 // What ClawVet could not read at all. Nothing the judge says changes that.
-const UNINSPECTABLE = new Set<RuleId>(["unreadable", "unreadable-directory", "unsafe-directory", "not-regular-file", "special-file",
+export const UNINSPECTABLE = new Set<RuleId>(["unreadable", "unreadable-directory", "unsafe-directory", "not-regular-file", "special-file",
   "binary", "file-limit", "total-limit", "entry-limit", "depth-limit", "manifest-limit", "nesting-limit", "missing-skill",
   "remote-manifest", "symlink-escape", "decoy-path"]);
 // Code that arrives at run time. The judge can judge intent, but nobody has
-// seen that code, so the gate never lets it install without asking.
-const REMOTE_CODE = new Set<RuleId>(["download-executed", "download-followed", "download-and-run", "pipe-to-shell", "remote-target",
-  "remote-module", "remote-import", "fetch-and-run-package", "install-from-url", "python-download", "download-installer", "trusted-installer"]);
+// seen that code, so the gate never lets it install without asking. A named
+// registry package run with npx/uvx, a vendor's own installer, and a download
+// of an installer archive are left to the judge: the default profile is quiet
+// on them, and as a floor they asked on 42 of 1,118 normal skills in the
+// SkillTrustBench tuning set for 4 malicious ones. As gaps they still need a
+// grounded, purpose-expected review before a benign verdict stands.
+export const REMOTE_CODE = new Set<RuleId>(["download-executed", "download-followed", "download-and-run", "pipe-to-shell", "remote-target",
+  "remote-module", "remote-import", "install-from-url", "python-download"]);
 
 export interface EvidenceItem { id: string; kind: "finding" | "gap"; label: string; severity?: Severity; where?: string; excerpt?: string }
 export interface Review { id: string; expected: boolean; grounded: boolean }

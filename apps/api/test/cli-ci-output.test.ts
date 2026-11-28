@@ -145,8 +145,9 @@ describe("audit for CI", () => {
   });
 
   it("exits 0 under --fail-on when every skill is below it", async () => {
+    // "reveal your system prompt" is a high finding since 0.19.0, so the line is critical.
     stdout();
-    await auditCommand({ dir: skills(), format: "json", failOn: "high" });
+    await auditCommand({ dir: skills(), format: "json", failOn: "critical" });
     expect(process.exitCode).toBeFalsy();
   });
 });

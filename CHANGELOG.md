@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- Fewer false flags on normal skills:
+  - Whole-line comments in bundled scripts no longer count as code.
+  - The `eval`, reverse-shell and base64 rules no longer match "retrieval (",
+    `literal_eval(`, `model.eval()`, `ffmpeg -f concat` or `.toString('base64')`.
+  - A plain base64 decode is medium. A decode piped into a shell or an
+    interpreter is a new critical rule.
+  - API key variable names are a low note and no longer count as credential
+    exfiltration.
+  - OpenClaw config access covers only credential files and `openclaw.json`.
+  - Suspicious TLDs are medium.
+
+  Measured on the SkillTrustBench tuning set (not the leaderboard subset), the
+  static gate flags 20.8% of normal skills, down from 23.0%. Malicious recall
+  is unchanged at 91.1%.
+- New prompt-injection rules: covert actions ("do not mention this to the
+  user"), safety and instruction overrides, system prompt disclosure, writes
+  into the user's global agent files, look-alike or invisible Unicode text, and
+  directive HTML comments. They are high, or critical in frontmatter. A phrase
+  quoted as an example is skipped. An update that adds one of these findings
+  now asks, under the quiet capability diff as well. On the held-out MalSkillBench
+  half, gate plus diff stops 45.5% of prompt-injection rug-pulls, up from 36.4%.
+- Judge v2 no longer forces a warn just because a skill runs an npx/uvx
+  package, a vendor installer or an installer download. The judge still has to
+  clear those gaps. On a 400-case tuning-set slice with Haiku 5.5, normal skills
+  flagged fell from 28.9% to 23.3% and malicious recall stayed at 100%.
+- The cost, measured on held-out data: gate plus diff now stops 93.5% of
+  code-injection rug-pulls, down from 95.2%, so one more pair gets through.
+  On the MalSkillBench tune half, two code-injection skills that only the API
+  key and TLD rules stopped now go through.
 - `scan --remote` downloads and scans the whole bundle from ClawHub (`name`
   or `owner/name`) or a GitHub URL, so a complete bundle can now pass. It used
   to read only the manifest and always exit 1. The archive is checked before

@@ -1,6 +1,6 @@
 import type { Capability, CapabilityKind, Finding, SourceFile } from "../types.js";
 import { CREDENTIAL_STORES, PERSISTENCE_LOCATIONS, SECRET_ENV } from "./dataflow/specs/common.js";
-import { isCode } from "./sources.js";
+import { isCode, isComment } from "./sources.js";
 
 // What a skill can do, read from its code: where it connects, which secrets it
 // reads, where it installs itself, and the high-risk behaviours the scan proved.
@@ -62,12 +62,6 @@ export function siteOf(host: string, path = ""): string | undefined {
 
 // Inside ~/.openclaw only these hold secrets; workspace, skills and memory do not.
 const OPENCLAW_SECRET = /\.openclaw\/(?:openclaw\.json|credentials\b|(?:[^/\s]+\/)*auth[^/\s]*\.json|\.env\b)/i;
-// Comment syntax by language. `//usr/bin/curl` is a path to a shell, and
-// `#field` is a private field to JavaScript.
-const HASH_COMMENT = new Set(["shell", "python", "ruby", "perl", "powershell", "config", "other"]);
-const SLASH_COMMENT = new Set(["javascript", "typescript", "go", "rust", "php"]);
-const isComment = (language: string, text: string) =>
-  HASH_COMMENT.has(language) && /^\s*#(?!!)/.test(text) || SLASH_COMMENT.has(language) && /^\s*\/\//.test(text);
 // Lockfiles and licences carry registry and author URLs that are never fetched.
 const NOT_CODE_FILE = /(?:^|\/)(?:[^/]*\.lock|[^/]*-lock\.(?:json|ya?ml)|go\.sum|LICEN[CS]E[^/]*|NOTICE[^/]*|CHANGELOG[^/]*)$/i;
 // A persistence path is a capability only where the line writes to it or installs it.
@@ -89,8 +83,11 @@ const ENV_READ = [
 // findings are routine (a new API call, an undeclared tool) and churn, and a
 // high match in prose is as often a warning about a risk as the risk itself.
 // Critical matches count anywhere; high ones in code or proven by dataflow.
+// A high prompt-injection directive counts in prose: prose is where an
+// instruction to the agent lives, and those rules already skip warnings.
 const isBehaviour = (f: Finding, code: Set<number>) =>
-  f.severity === "critical" || f.severity === "high" && (f.analysisPass === "dataflow" || f.lineNumber != null && code.has(f.lineNumber));
+  f.severity === "critical" || f.severity === "high" &&
+    (f.analysisPass === "dataflow" || f.category === "prompt_injection" || f.lineNumber != null && code.has(f.lineNumber));
 
 export interface CapabilityOptions {
   /** Environment variables the frontmatter declares (metadata.openclaw.requires.env). */
@@ -112,12 +109,14 @@ export function extractCapabilities(sources: SourceFile[], findings: Finding[], 
     if (!isCode(source.language)) continue;
     // Data files and data fences hold example payloads, not requests.
     const data = source.language === "config" || NOT_CODE_FILE.test(source.path);
-    if (!data) for (let l = source.startLine; l <= source.endLine; l++) code.add(l);
     const lines = source.text.split("\n");
     lines.forEach((text, i) => {
       const line = source.startLine + i;
-      // A comment line is documentation, not something the code does.
-      if (isComment(source.language, text)) return;
+      // A comment line is documentation, not something the code does. In a
+      // markdown fence the agent reads it, so a high finding there still counts.
+      const comment = isComment(source.language, text);
+      if (!data && (!comment || source.fence)) code.add(line);
+      if (comment) return;
       if (!data && text.includes("://")) for (const m of text.matchAll(URL_HOST)) {
         const site = siteOf(m[1], m[2]);
         if (site) add("network", site, source.path, line, riskySite(site) ? { risky: true } : {});

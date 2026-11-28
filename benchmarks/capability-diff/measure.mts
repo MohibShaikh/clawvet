@@ -63,7 +63,8 @@ for (const line of readFileSync(join(msb, "malware/_source_inventory.txt"), "utf
 }
 
 const rows: string[] = [];
-for (const pair of pairs) {
+// HALF=tune measures only the tune half, so tuning runs never produce test rows.
+for (const pair of pairs.filter((p) => !process.env.HALF || half(p.family) === process.env.HALF)) {
   const [a, b] = [await scan(pair.before), await scan(pair.after)];
   if (!a || !b || a.error || b.error) { rows.push(JSON.stringify({ ...pair, half: half(pair.family), error: a?.error ?? b?.error ?? "no content" })); continue; }
   const change = diffCapabilities(a.capabilities, b.capabilities);

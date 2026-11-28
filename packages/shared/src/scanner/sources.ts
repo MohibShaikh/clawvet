@@ -79,11 +79,24 @@ export function collectSources(skill: ParsedSkill, files: BundledFile[] = []): S
     if (owner && isCode(owner.language)) continue;
     const language = FENCES[block.language.toLowerCase()] ?? "other";
     // The fence's first content line follows the opening ``` line.
-    sources.push({ path: owner?.path ?? "SKILL.md", language, text: block.content, startLine: block.lineStart + 1, endLine: block.lineEnd - 1 });
+    sources.push({ path: owner?.path ?? "SKILL.md", language, text: block.content, startLine: block.lineStart + 1, endLine: block.lineEnd - 1, fence: true });
   }
   return sources;
 }
 
+// Comment syntax by language. `//usr/bin/curl` is a path to a shell, and
+// `#field` is a private field to JavaScript.
+const HASH_COMMENT = new Set<SourceLanguage>(["shell", "python", "ruby", "perl", "powershell", "config", "other"]);
+const SLASH_COMMENT = new Set<SourceLanguage>(["javascript", "typescript", "go", "rust", "php"]);
+/** A whole-line comment: documentation, not something the code does. */
+export function isComment(language: SourceLanguage, text: string): boolean {
+  return HASH_COMMENT.has(language) && /^\s*#(?!!)/.test(text) || SLASH_COMMENT.has(language) && /^\s*\/\//.test(text);
+}
+
+// Code lines. A whole-line comment in a bundled script is not code: `#
+// fallback: base64 -d` explains the next line and runs nothing. A comment in a
+// markdown fence stays code, because the agent reads the fence as instructions
+// and a `# then run: curl ... | bash` there is one.
 export function codeLines(skill: ParsedSkill, files: BundledFile[] = []): Set<number> {
   const result = new Set<number>();
   for (const block of skill.codeBlocks) {
@@ -92,8 +105,10 @@ export function codeLines(skill: ParsedSkill, files: BundledFile[] = []): Set<nu
   const lines = skill.rawContent.split("\n");
   for (const file of files) {
     const text = lines.slice(file.startLine - 1, file.endLine).join("\n");
-    if (!isCode(fileLanguage(file, text))) continue;
+    const language = fileLanguage(file, text);
+    if (!isCode(language)) continue;
     for (let l = file.startLine; l <= file.endLine; l++) result.add(l);
+    for (let l = file.startLine; l <= file.endLine; l++) if (isComment(language, lines[l - 1] ?? "")) result.delete(l);
   }
   return result;
 }
