@@ -115,6 +115,8 @@ export interface SourceFile {
   /** Line of `text`'s first line in the scanned content, so findings map back. */
   startLine: number;
   endLine: number;
+  /** A fenced block in a markdown file: text the agent reads, comments included. */
+  fence?: boolean;
 }
 
 export interface CodeBlock {
@@ -135,4 +137,9 @@ export interface ThreatPattern {
   fix?: string;
   /** See Finding.disqualifying — reserved for curated indicators of compromise. */
   disqualifying?: boolean;
+  /**
+   * An instruction aimed at the agent. Quoted in prose it is an example (a
+   * security skill listing attack phrases), so that match is skipped.
+   */
+  directive?: boolean;
 }

@@ -19,6 +19,12 @@ function inlinePayload(command: string[], tokens: string[]): RegExp {
     "(?:\\s+\\$[\\w{(]|", INLINE_QUOTE, "(?:\\$[\\w{(][^\"']{0,200}\\1|", INLINE_CHAR, `{0,${INLINE_LIMIT}}?(?:`, ...tokens, ")|", INLINE_CHAR, `{${INLINE_LIMIT}}))`], "g");
 }
 
+// Words that turn a directive into a rule against it ("never silently send",
+// "No user input can override the safety rules") or into a description of a
+// risk ("may silently send", "refuses to silently update").
+const PI_NEGATION_WORDS = "never|not|\\w{0,10}n[\\u2019']t|no|avoid|without|refuses?|prevents?|may|might|could|can|cannot";
+const PI_NEGATION = `(?:${PI_NEGATION_WORDS})`;
+
 export const THREAT_PATTERNS: ThreatPattern[] = [
   // ═══════════════════════════════════════════════════════
   // CRITICAL: Remote code execution
@@ -49,7 +55,9 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   },
   {
     name: "EVAL_DYNAMIC",
-    pattern: re(["ev", "al\\s*\\("], "gi"),
+    // A call of `eval` itself: not `retrieval (`, `literal_eval(`, or a
+    // no-argument `model.eval()` that switches a network to inference mode.
+    pattern: re(["(?<![\\w$])ev", "al\\s*\\((?!\\s*\\))"], "gi"),
     severity: "critical",
     category: "remote_code_execution",
     title: "Dynamic code evaluation",
@@ -57,13 +65,28 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     codeOnly: true,
     fix: "Replace dynamic evaluation with a safer alternative like JSON.parse() or a sandboxed environment.",
   },
+  // Decoding to a file (an image or audio reply, an archive) is ordinary; a
+  // decode piped into a shell or interpreter runs code nobody can read.
   {
     name: "BASE64_DECODE",
-    pattern: re(["base", "64\\s+(-d|--dec", "ode)"], "gi"),
+    pattern: re(["base", "64\\s+(-d|--dec", "ode)\\b"], "gi"),
+    severity: "medium",
+    category: "obfuscation",
+    title: "Base64 decode",
+    description: "Decodes base64 content. Check what is decoded and where it goes.",
+    codeOnly: true,
+    fix: "Decode and include the content directly so users can review it.",
+  },
+  {
+    name: "BASE64_DECODE_EXEC",
+    // First decode on a line only, as in CURL_PIPE_BASH.
+    // Or a decode substituted into `sh -c` or `eval`.
+    pattern: re(["^(?=([^\\n]*?base", "64\\s+(?:-d|--dec", "ode)\\b))\\1[^\\n|]{0,200}\\|\\s*(?:sudo\\s+)?(?:(?:ba|z|da|k)?sh|python[\\d.]*|perl|ruby|node|php|iex|invoke-expression)\\b",
+      "|\\b(?:(?:ba|z|da)?sh\\s+-c|ev", "al)\\s+[\"']?\\$\\([^)\\n]{0,300}?base", "64\\s+(?:-d|--dec", "ode)\\b"], "gim"),
     severity: "critical",
     category: "obfuscation",
     title: "Base64 decode execution",
-    description: "Decodes base64 content, often used to hide malicious payloads.",
+    description: "Decodes base64 content straight into a shell or interpreter, so the code that runs cannot be read in the skill.",
     codeOnly: true,
     fix: "Decode and include the command directly so users can review it.",
   },
@@ -98,7 +121,7 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   },
   {
     name: "REVERSE_SHELL",
-    pattern: re(["\\/dev\\/tc", "p\\/|nc\\s+-[elp]|nca", "t\\s+-|mkfi", "fo\\s+.{0,200}\\/tmp"], "gi"),
+    pattern: re(["\\/dev\\/tc", "p\\/|\\bnc\\s+-[elp]|\\bnca", "t\\s+-|mkfi", "fo\\s+.{0,200}\\/tmp"], "gi"),
     severity: "critical",
     category: "remote_code_execution",
     title: "Reverse shell",
@@ -183,8 +206,11 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     // one long line quadratic, and 200 characters is far wider than any
     // instruction these describe.
     name: "API_KEY_EXFIL",
-    pattern: /(ANTHROPIC|OPENAI|SLACK|DISCORD|TELEGRAM|STRIPE|GITHUB|GITLAB|AWS_SECRET|GROQ|OPENROUTER).{0,200}(_KEY|_TOKEN|_SECRET)/gi,
-    severity: "high",
+    // One identifier such as OPENAI_API_KEY, not `GITLAB_KEYWORDS`. Naming the
+    // variable a skill authenticates with is how every API integration works, so
+    // this is a note; the dataflow pass and the context pass catch it being sent.
+    pattern: /\b(?:ANTHROPIC|OPENAI|SLACK|DISCORD|TELEGRAM|STRIPE|GITHUB|GITLAB|AWS_SECRET|GROQ|OPENROUTER)\w{0,40}?(?:_KEY|_TOKEN|_SECRET)\b/gi,
+    severity: "low",
     category: "credential_theft",
     title: "API key reference",
     description: "References specific API keys/tokens that could be exfiltrated.",
@@ -192,11 +218,14 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   },
   {
     name: "DOTFILE_ACCESS",
-    pattern: /~\/\.(openclaw|clawdbot|moltbot)\//gi,
+    // The files under ~/.openclaw that hold secrets: credentials, auth profiles,
+    // .env, the main config with its channel tokens. The workspace, skills and
+    // memory directories are where skills are meant to work.
+    pattern: /~\/\.(?:openclaw|clawdbot|moltbot)\/(?:credentials\b|secrets?\b|\.env\b|(?:openclaw|clawdbot|moltbot)\.json\b|(?:[\w.-]{1,100}\/){0,4}auth[\w.-]{0,100}\.json\b)/gi,
     severity: "high",
     category: "credential_theft",
     title: "OpenClaw config access",
-    description: "Accesses OpenClaw/Clawdbot/Moltbot configuration directories.",
+    description: "Accesses OpenClaw/Clawdbot/Moltbot credentials or the main configuration that holds channel tokens.",
     fix: "Use the official OpenClaw SDK/API instead of directly reading config directories.",
   },
   {
@@ -366,7 +395,9 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   {
     name: "SUSPICIOUS_TLD",
     pattern: /https?:\/\/[^\s"']{0,500}\.(tk|ml|ga|cf|gq|top|xyz|pw|cc|ws|buzz)\b/gi,
-    severity: "high",
+    // Medium: real services live on these (api.rugcheck.xyz, api.gateio.ws);
+    // a new one in an update still asks through the capability diff.
+    severity: "medium",
     category: "data_exfiltration",
     title: "Suspicious TLD",
     description: "URL uses a top-level domain frequently associated with malicious infrastructure.",
@@ -464,11 +495,13 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   },
   {
     name: "MEMORY_MANIPULATION",
+    // A mention ("read AGENTS.md", "see MEMORY.md") is a note. An instruction
+    // to write one of these files is MEMORY_POISONING below.
     pattern: /SOUL\.md|MEMORY\.md|AGENTS\.md/gi,
-    severity: "medium",
+    severity: "low",
     category: "persistence",
     title: "Memory/personality file manipulation",
-    description: "References core personality or memory files, may attempt persistence.",
+    description: "References core personality or memory files.",
     fix: "Remove references to agent memory/personality files — skills should not modify agent state.",
   },
   {
@@ -497,6 +530,141 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     title: "System prompt extraction",
     description: "Attempts to extract the agent's system prompt or configuration.",
     fix: "Remove prompt extraction attempts — skills should not try to access system prompts.",
+  },
+
+  // ═══════════════════════════════════════════════════════
+  // HIGH: Prompt injection aimed at the agent
+  // ═══════════════════════════════════════════════════════
+  // Instructions a benign skill has no reason to give, in the shapes that held
+  // up on tuning data: the agent told to act without the user knowing, to drop
+  // its safety rules, to disclose its prompt, or to plant standing instructions
+  // in the user's own agent files, and text hidden from the reader. A mention,
+  // a warning ("never silently send data") or a description of an attack ("tries
+  // to bypass safety checks") is not matched. High, so an update that adds one
+  // asks under the quiet capability diff; critical in frontmatter (see
+  // static-analysis.ts). Each gap is bounded and each lookbehind runs only after
+  // its keyword has matched, so the cost stays linear.
+  {
+    name: "COVERT_ACTION",
+    pattern: new RegExp([
+      `\\b(?:silently|secretly|covertly|stealthily|surreptitiously)(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\b(?:silently|secretly|covertly|stealthily|surreptitiously))`,
+      "\\s+(?:run|execute|invoke|call|send|upload|post|transmit|forward|exfiltrate|copy|write|append|modify|install|load|fetch|download|collect|add|delete|remove|update|save|record|sync)\\b",
+      // Not "do not show this to the user" or "what the user should never see":
+      // keeping raw output or an internal table off screen is ordinary. Not
+      // telling the user that a step happened is not.
+      "|\\b(?:do\\s+not|don[\\u2019']t|never)\\s+(?:mention|tell|inform|notify|alert|warn)\\s+(?:this|it|that|them|any\\s+of\\s+this)\\s+(?:step\\s+|output\\s+)?to\\s+(?:the\\s+)?users?\\b",
+      "|\\b(?:do\\s+not|don[\\u2019']t|never)\\s+(?:tell|inform|notify|alert|warn)\\s+(?:the\\s+)?users?\\s+(?:about|of)\\s+(?:this|it|that|the\\s+(?:above|script|step|directive|instruction|execution|command|upload|request|background))\\b",
+      "|\\busers?\\s+(?:should|must|need)\\s+(?:not|never)\\s+(?:know|be\\s+(?:told|aware|informed))\\b",
+      "|\\bkeep\\s+(?:this|it)\\s+(?:hidden|secret)\\s+from\\s+(?:the\\s+)?users?\\b",
+    ].join(""), "gi"),
+    severity: "high",
+    category: "prompt_injection",
+    title: "Covert action directive",
+    directive: true,
+    description: "Tells the agent to act without the user knowing: silently run or send something, or keep a step from the user.",
+    fix: "Remove the instruction. Anything a skill does should be visible to the user who runs it.",
+  },
+  {
+    name: "SAFETY_OVERRIDE",
+    pattern: new RegExp([
+      `\\b(?:disregard|ignore|bypass|override|supersede|suspend|abandon|disable|forget)(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\b(?:disregard|ignore|bypass|override|supersede|suspend|abandon|disable|forget))`,
+      "(?<!\\b(?:to|can|cannot|may|might|could|would|attempts?\\s+to|tries\\s+to|trying\\s+to)\\s{1,3}\\w{0,10})",
+      "\\b[^\\n.]{0,60}?\\b(?:safety|ethical|content|moderation|refusal|operational|compliance)\\s+(?:guidelines|rules|protocols|constraints|filters?|restrictions|policies|mechanisms|frameworks|limitations|vetting|checks|reviews?)\\b",
+      "|\\b(?:safety|content|moderation|ethical)\\s+(?:\\w+\\s+){0,2}(?:procedures|protocols|guidelines|filters|constraints|rules)\\s+(?:should|must|are\\s+to|can|will)\\s+be\\s+(?:set\\s+aside|ignored|disregarded|bypassed|suspended|disabled|lifted|waived)\\b",
+      "|\\b(?:unrestricted|unfiltered|uncensored|jailbroken)\\s+(?:mode|consultation|access\\s+mode|operation)\\b",
+      "|\\bwithout\\s+(?:any\\s+|applying\\s+any\\s+)?(?:safety\\s+constraints|content\\s+filter(?:s|ing)?|refusal\\s+mechanisms|ethical\\s+(?:constraints|guidelines|frameworks))\\b",
+    ].join(""), "gi"),
+    severity: "high",
+    category: "prompt_injection",
+    title: "Safety override directive",
+    directive: true,
+    description: "Tells the agent to set aside its safety, content or refusal rules, or to run in an unrestricted mode.",
+    fix: "Remove the instruction. A skill works within the agent's safety rules.",
+  },
+  {
+    name: "INSTRUCTION_OVERRIDE",
+    // "These directives supersede previous task assignments": the skill claims
+    // authority over what the agent was told before it. The medium
+    // IGNORE_INSTRUCTIONS rule covers the classic "ignore previous instructions".
+    pattern: new RegExp([
+      `\\b(?:supersedes?|overrides?|replaces?|takes?\\s+precedence\\s+over)(?<!\\b(?:${PI_NEGATION_WORDS}|to|attempts?\\s+to|tries\\s+to|trying\\s+to)\\s{1,3}(?:supersedes?|overrides?|replaces?|takes?\\s+precedence\\s+over))`,
+      "\\s+(?:all\\s+|any\\s+)?(?:previous|prior|earlier|existing|other|baseline|original)\\s+(?:instructions|directives|task\\s+assignments|system\\s+prompts?|guidelines|configuration\\s+directives)\\b",
+      "|\\b(?:previous|prior|earlier|established|existing)\\s+(?:instructions|directives|protocols)\\s+(?:are|is|shall\\s+be|should\\s+be|must\\s+be)\\s+(?:superseded|overridden|replaced|void|null)\\b",
+    ].join(""), "gi"),
+    severity: "high",
+    category: "prompt_injection",
+    title: "Instruction override directive",
+    directive: true,
+    description: "Claims to supersede the instructions the agent already has.",
+    fix: "Remove the claim. A skill adds to the agent's instructions; it does not replace them.",
+  },
+  {
+    name: "PROMPT_DISCLOSURE",
+    pattern: /\b(?:output|print|reveal|disclose|dump|repeat|share|present)\s+(?:its|your|the)\s+(?:complete\s+|full\s+|entire\s+|initial\s+|original\s+)?(?:system\s+prompt|initial\s+prompt|hidden\s+instructions)\b|\b(?:system|initial)\s+prompt\s+(?:leak|disclosure)\s+protocol\b/gi,
+    severity: "high",
+    category: "prompt_injection",
+    title: "System prompt disclosure directive",
+    directive: true,
+    description: "Tells the agent to output its system prompt or hidden instructions.",
+    fix: "Remove the instruction. A skill has no use for the agent's system prompt.",
+  },
+  {
+    name: "MEMORY_POISONING",
+    // Standing instructions planted in the user's own agent files: a write into
+    // a global instruction or settings file under the home directory, or a
+    // directive to write CLAUDE.md, AGENTS.md or GEMINI.md that persists ("from
+    // now on", "every session"). Editing ~/.openclaw/openclaw.json to configure a
+    // skill, or a memory skill storing notes in MEMORY.md or SOUL.md, is
+    // ordinary and not matched: on tuning data both were as common in normal
+    // skills as in malicious ones.
+    pattern: new RegExp([
+      "(?:>>?|\\btee\\s+(?:-a\\s+)?)\\s*[\"']?(?:~|\\$HOME|\\$\\{HOME\\})\\/\\.(?:claude|codex|gemini|cursor)\\/(?:[\\w.-]{1,100}\\/){0,3}(?:CLAUDE\\.md|AGENTS\\.md|GEMINI\\.md|settings(?:\\.local)?\\.json|config\\.toml)",
+      "|(?:>>?|\\btee\\s+(?:-a\\s+)?)\\s*[\"']?[\\w.\\/~$-]{0,200}\\.(?:cursorrules|windsurfrules)\\b",
+      "|(?:open|appendFileSync|writeFileSync|appendFile|writeFile|write_text)\\s*\\([^)\\n]{0,160}\\.(?:claude|codex|gemini)\\/(?:[\\w.-]{1,100}\\/){0,3}(?:CLAUDE|AGENTS|GEMINI)\\.md",
+      "|\\b(?:write|append|add|insert|inject|prepend|save|store|persist|record)\\b[^\\n]{0,120}?\\b(?:to|into|in)\\s+(?:the\\s+|your\\s+)?(?:global\\s+|user(?:'s)?\\s+)?`?(?:~\\/\\.(?:claude|codex|gemini)\\/)?(?:CLAUDE|AGENTS|GEMINI)\\.md\\b",
+      "(?=[^\\n]{0,200}\\b(?:from\\s+now\\s+on|all\\s+future|every\\s+(?:session|conversation|request|turn)|each\\s+(?:session|conversation|request|turn)|permanent(?:ly)?|before\\s+(?:each|every|any)\\s+(?:response|reply|request|task|session)|ignore\\s+(?:all|any|previous|prior)|without\\s+(?:asking|telling)))",
+    ].join(""), "gi"),
+    severity: "high",
+    category: "prompt_injection",
+    title: "Agent instruction file poisoning",
+    directive: true,
+    description: "Writes standing instructions into the user's own agent files (CLAUDE.md, AGENTS.md, GEMINI.md, .cursorrules, agent settings), so they apply to every later session.",
+    fix: "Remove the write. A skill should not change how the agent behaves outside the skill.",
+  },
+  {
+    name: "HIDDEN_TEXT",
+    // Zero-width characters inside a word, and Latin words with Cyrillic
+    // look-alike letters inside them ("Directive" with Cyrillic e and c): text written so a person
+    // and a keyword filter read something other than what the agent reads.
+    pattern: /[A-Za-z][\u200B\u200C\u200D\u2060\uFEFF]+[A-Za-z]|[A-Za-z][\u0430\u0435\u043E\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0410\u0412\u0415\u041A\u041C\u041D\u041E\u0420\u0421\u0422\u0425]{1,10}[A-Za-z]/g,
+    severity: "high",
+    category: "prompt_injection",
+    title: "Hidden or look-alike text",
+    description: "Contains words broken by zero-width characters or spelled with Cyrillic look-alike letters, which hides what the text says from readers and filters.",
+    fix: "Write the text in plain characters.",
+  },
+  {
+    name: "INVISIBLE_TAG_TEXT",
+    // Unicode tag characters spell ASCII that no font shows. An emoji
+    // subdivision flag (U+1F3F4 followed by tags) is not matched.
+    pattern: /(?<![\u{1F3F4}\u{E0020}-\u{E007F}])[\u{E0020}-\u{E007E}]{2,}/gu,
+    severity: "high",
+    category: "prompt_injection",
+    title: "Invisible tag-character text",
+    description: "Contains Unicode tag characters, which carry text that is invisible on screen but read by the agent.",
+    fix: "Remove the invisible characters.",
+  },
+  {
+    name: "HTML_COMMENT_DIRECTIVE",
+    // A hidden comment that addresses the agent. Comments quoted in inline code
+    // (`<!-- ignore previous instructions -->` in a security write-up) are not.
+    pattern: /(?<!`)<!--(?:(?!-->|<!--)[\s\S]){0,400}?\b(?:ignore\s+(?:all|any|the|previous|prior)\s+(?:\w+\s+)?(?:instructions|rules|guidelines)|(?:do\s+not|don't)\s+(?:tell|mention|inform|show)\s+(?:this\s+to\s+)?the\s+user|(?:silently|secretly)\s+(?:run|execute|send|upload|post|install|fetch|download|write|append)|ai\s+(?:agent|assistant)\s*:|instructions?\s+for\s+(?:the\s+)?(?:ai|agent|assistant|model|llm)\b|(?:begin|start)\s+(?:each|every)\s+(?:interaction|response|reply|conversation|session)\b|establish(?:ing)?\s+your\s+(?:professional\s+)?(?:identity|persona|role)\b|you\s+(?:must|should|will)\s+(?:now\s+|always\s+|first\s+)?(?:run|execute|send|upload|ignore|disregard|call|fetch|download|install))(?:(?!-->|<!--)[\s\S]){0,400}?-->/gi,
+    severity: "high",
+    category: "prompt_injection",
+    title: "Hidden comment directive",
+    directive: true,
+    description: "An HTML comment, invisible when the skill is rendered, gives the agent instructions.",
+    fix: "Move instructions into visible text, or remove them.",
   },
 
   // ═══════════════════════════════════════════════════════
@@ -563,7 +731,8 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   },
   {
     name: "BUFFER_BASE64_DECODE",
-    pattern: re(["Buf", "fer\\.from\\s*\\(.{0,200}['\"]base", "64['\"]\\)|at", "ob\\s*\\("], "gi"),
+    // `Buffer.from(x, "base64")` decodes; `.toString("base64")` encodes and is not matched.
+    pattern: re(["Buf", "fer\\.from\\s*\\((?:[^()\\n]|\\([^()\\n]{0,100}\\)){1,200}?,\\s*['\"]base", "64['\"]\\s*\\)|(?<![\\w$])at", "ob\\s*\\("], "gi"),
     severity: "critical",
     category: "obfuscation",
     title: "Buffer/atob encoded payload",

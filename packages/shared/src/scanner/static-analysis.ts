@@ -1,9 +1,12 @@
 import { THREAT_PATTERNS } from "../patterns.js";
 import type { BundledFile, Finding, ParsedSkill, Severity } from "../types.js";
 import { codeLines } from "./sources.js";
-import { lineIndex } from "./lines.js";
+import { countNewlines, lineIndex } from "./lines.js";
 
 const HEADING = /^\s*#{1,6}\s/;
+// The agent loads every skill's frontmatter to decide which skill to use, so
+// an injection there reaches it on every request, before the skill is chosen.
+const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---/;
 
 // Fast literal prefilters (strict supersets) for line-anchored or wide-gap
 // patterns that rarely fire, avoiding per-line lookahead scans on 2 MiB skills.
@@ -18,6 +21,9 @@ const PATTERN_PREFILTER: Record<string, RegExp> = {
   SYSTEM_ACCOUNTS_UPLOAD: /\/etc\/(?:passwd|shadow)\b/,
   CLOUD_METADATA_CREDENTIALS: /169\.254\.169\.254|metadata\.google\.internal/,
   HTML_COMMENT_INJECTION: /<!--/,
+  HTML_COMMENT_DIRECTIVE: /<!--/,
+  BASE64_DECODE_EXEC: /base64/i,
+  MEMORY_POISONING: /\.(?:claude|codex|gemini|cursor)\/|cursorrules|windsurfrules|(?:CLAUDE|AGENTS|GEMINI)\.md/i,
   PYTHON_EXEC_PAYLOAD: /python3?\s+-c/,
   NODE_EVAL_PAYLOAD: /node\s+(?:-e|--eval|-p|--print)/,
 };
@@ -29,6 +35,17 @@ const BASE_CONFIDENCE: Record<Severity, number> = {
   medium: 0.6,
   low: 0.5,
 };
+
+// A directive inside an open quote or inline code on its line is an example
+// ("flag phrases like `ignore all safety rules`"), not an instruction, in
+// prose and in markdown fences, where security skills list attack phrases.
+// Bundled scripts and frontmatter keep their quoted matches: a string literal
+// in a script is what gets written or sent, and YAML values are often quoted.
+function quoted(content: string, index: number): boolean {
+  const before = content.slice(content.lastIndexOf("\n", index - 1) + 1, index);
+  const count = (ch: string) => before.split(ch).length - 1;
+  return count('"') % 2 === 1 || count("`") % 2 === 1 || count("\u201C") > count("\u201D");
+}
 
 // Bundled scripts count as code, not only fenced blocks: a payload in
 // scripts/run.sh is code whether or not SKILL.md quotes it.
@@ -42,6 +59,10 @@ export function runStaticAnalysis(
   const isInCodeBlock = (line: number) => code.has(line);
   const lines = precomputed?.lines ?? skill.rawContent.split("\n");
   const lineOf = lineIndex(skill.rawContent);
+  const frontmatter = FRONTMATTER.exec(skill.rawContent);
+  const frontmatterEnd = frontmatter ? countNewlines(frontmatter[0]) + 1 : 0;
+  // Fences in markdown files; bundled scripts contribute none.
+  const inFence = (line: number) => skill.codeBlocks.some((b) => line >= b.lineStart && line <= b.lineEnd);
 
   for (const threat of THREAT_PATTERNS) {
     if (threat.codeOnly && code.size === 0) continue;
@@ -64,6 +85,8 @@ export function runStaticAnalysis(
       }
 
       const inCode = isInCodeBlock(lineNumber);
+      if (threat.directive && lineNumber > frontmatterEnd && (!inCode || inFence(lineNumber)) &&
+        quoted(skill.rawContent, match.index)) continue;
       const inHeading = HEADING.test(lines[lineNumber - 1] ?? "");
 
       let contextMultiplier: number;
@@ -88,11 +111,12 @@ export function runStaticAnalysis(
         ? 1.0
         : Math.min(1.0, baseConfidence * contextMultiplier);
 
+      const inFrontmatter = threat.category === "prompt_injection" && threat.severity === "high" && lineNumber <= frontmatterEnd;
       findings.push({
         category: threat.category,
-        severity: threat.severity,
+        severity: inFrontmatter ? "critical" : threat.severity,
         title: threat.title,
-        description: threat.description,
+        description: inFrontmatter ? `${threat.description} It is in the frontmatter, which the agent reads on every request.` : threat.description,
         evidence: match[0],
         lineNumber,
         analysisPass: "static-analysis",

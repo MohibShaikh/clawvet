@@ -139,7 +139,8 @@ function taintExfiltration(findings: Finding[], codeLines: Set<number>): Finding
   // Both halves must be actual uses: a declaration in frontmatter or a prose
   // threat-table mention is documenting, not doing. Check every match rather
   // than only the first, so an earlier prose mention cannot hide an in-code use.
-  const source = findings.find((f) => f.category === "credential_theft" && inCode(f.lineNumber, codeLines));
+  // Naming an API key variable is not reading a credential store.
+  const source = findings.find((f) => f.category === "credential_theft" && f.title !== "API key reference" && inCode(f.lineNumber, codeLines));
   const sink = findings.find((f) => f.category === "data_exfiltration" && inCode(f.lineNumber, codeLines));
   if (!source || !sink) return findings;
 
