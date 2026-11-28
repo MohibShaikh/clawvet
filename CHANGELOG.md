@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
+
+Plugins go through the install gate. `scan --remote` reads the whole bundle,
+`audit` reads Codex, Cursor, Gemini and Claude plugin configs, normal skills
+get fewer false flags, and there is a prompt-injection rule tier. The scan JSON
+has a versioned schema, and there is a ClawScan profile. The CLI no longer
+contains telemetry. clawvet-guard is 1.0.9.
 
 - Fewer false flags on normal skills:
   - Whole-line comments in bundled scripts no longer count as code.

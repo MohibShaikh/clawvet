@@ -94,7 +94,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v4
-  - uses: MohibShaikh/clawvet@v0.18.0
+  - uses: MohibShaikh/clawvet@v0.19.0
     with:
       path: skills/my-skill
       fail-on: high
@@ -107,14 +107,14 @@ Pre-commit hook (`.pre-commit-config.yaml`):
 ```yaml
 repos:
   - repo: https://github.com/MohibShaikh/clawvet
-    rev: v0.18.0
+    rev: v0.19.0
     hooks:
       - id: clawvet
         # args: [--fail-on, medium]   # default is --fail-on high
 ```
 
 A tag can be moved, a commit SHA cannot. To pin both, use the full SHA the tag
-points at (`git ls-remote https://github.com/MohibShaikh/clawvet v0.18.0`) as
+points at (`git ls-remote https://github.com/MohibShaikh/clawvet v0.19.0`) as
 `rev` for pre-commit and after the `@` for the Action, and keep the tag in a
 comment. `pre-commit autoupdate --freeze` writes the SHA for you. The Action
 checks the npm registry signatures and provenance of the `clawvet` package it
@@ -149,6 +149,8 @@ All untrusted skill benchmarks run inside the no-network Docker sandbox ([benchm
 | `clawvet gate` (static) | 0.660 | 0.511 | 0.815 | 0.788 |
 | `clawvet gate --semantic` (Claude Haiku 5.5) | **0.833** | **0.770** | **0.934** | **0.918** |
 
+Measured on clawvet 0.16.0 and submitted to the leaderboard. The subset is now spent, so 0.19.0 was tuned and measured only on the disjoint tuning set: see [docs/scoreboard.md](docs/scoreboard.md).
+
 ### Update rug-pull & real-world friction (`v0.16.2` -> `v0.17.0`, held-out test half)
 
 | Metric | `v0.16.2` | `v0.17.0` |
@@ -158,6 +160,17 @@ All untrusted skill benchmarks run inside the no-network Docker sandbox ([benchm
 | Benign ClawHub updates stopped (gate + diff) | 65.5% | **34.1%** |
 | Benign updates prompting on permission diff | N/A | **5.1%** (12.8% `--strict`) |
 | ClawHub unique skills hard-blocked / cleanly allowed (212 skills) | 37.3% / 41.0% | **17.5%** / **65.6%** (0 regressions) |
+
+### 0.19.0 on the same held-out half (read once, after the rules were frozen)
+
+| Metric | `v0.17.0` | `v0.19.0` |
+|---|---|---|
+| Prompt-injection rug-pulls caught (gate + diff) | 36.4% | **45.5%** |
+| Code-injection rug-pulls caught (gate + diff) | **95.2%** | 93.5% |
+| Mixed rug-pulls caught (gate + diff) | 95.2% | 95.2% |
+| Benign updates prompting on permission diff | 5.1% | 5.1% |
+
+The new prompt-injection rules gained 7 of 20 pairs on the tune half but 3 of 33 on the held-out half, so the tune number overstated them.
 
 Full benchmark tables, tune vs test splits, MalSkillBench trade-offs, historical `0.9-0.15` corpora, and prior work are in [docs/benchmarks.md](docs/benchmarks.md).
 
