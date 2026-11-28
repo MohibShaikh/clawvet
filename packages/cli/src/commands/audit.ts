@@ -66,7 +66,7 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
     chalk.bold(
       options.dir
         ? `\nClawVet Audit — Scanning skills in ${options.dir}\n`
-        : "\nClawVet Audit — Scanning installed agent skills, rules, hooks & MCP configs\n",
+        : "\nClawVet Audit — Scanning installed agent skills, rules, hooks, plugins & MCP configs\n",
     ),
   );
 
@@ -98,8 +98,8 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
 
   if (!json) {
     if (totalScanned === 0) {
-      log(chalk.dim("  No installed skills, agent rules, hooks, or MCP configs found."));
-      log(chalk.dim("  Tip: pass --dir <path> to scan a specific folder, or run 'clawvet init' to protect OpenClaw & Claude Code.\n"));
+      log(chalk.dim("  No installed skills, agent rules, hooks, plugins, or MCP configs found."));
+      log(chalk.dim("  Tip: pass --dir <path> to scan a specific folder, or run 'clawvet init' to protect OpenClaw, Claude Code, Codex & Cursor.\n"));
     } else {
       printMachinePermissionsSummary(skills, permissions, grades, totalThreats);
     }

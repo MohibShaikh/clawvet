@@ -5,7 +5,7 @@
 [![npm downloads](https://img.shields.io/npm/dw/clawvet)](https://www.npmjs.com/package/clawvet)
 [![Live Playground](https://img.shields.io/badge/playground-clawvet.vercel.app-09090b)](https://clawvet.vercel.app/)
 
-Static and install-time security scanner for AI agent skills, rules, hooks, and MCP configs (**OpenClaw, Claude Code, Cursor, Codex, Windsurf**). ClawVet vets `SKILL.md` and every bundled script it references for prompt injection, credential theft, remote code execution, typosquatting, and rug-pull updates. It runs fully offline by default, with optional LLM (`--semantic`) and OSV.dev (`--osv`) passes when you turn them on.
+Static and install-time security scanner for AI agent skills, rules, hooks, plugins, and MCP configs (**OpenClaw, Claude Code, Cursor, Codex, Windsurf, Gemini CLI**). ClawVet vets `SKILL.md` and every bundled script it references for prompt injection, credential theft, remote code execution, typosquatting, and rug-pull updates. It runs fully offline by default, with optional LLM (`--semantic`) and OSV.dev (`--osv`) passes when you turn them on.
 
 **Try it with zero install:** [clawvet.vercel.app](https://clawvet.vercel.app/) (100% client-side WebAssembly Tree-sitter AST dataflow, nothing uploaded).
 
@@ -17,10 +17,10 @@ Static and install-time security scanner for AI agent skills, rules, hooks, and 
 # Install once, then run the copy you installed
 npm install -g clawvet
 
-# Audit all installed skills, rules, hooks & MCP configs on your machine (prints Machine Permissions Summary)
+# Audit all installed skills, rules, hooks, plugins & MCP configs on your machine (prints Machine Permissions Summary)
 clawvet audit --summary
 
-# One-command setup for OpenClaw installPolicy + Claude Code PostToolUse guard (supports --dry-run)
+# One-command setup: OpenClaw installPolicy plus edit guards for Claude Code, Codex and Cursor (supports --dry-run)
 clawvet init
 
 # Scan a single skill (prints grade, Permissions summary, and findings)
@@ -33,6 +33,32 @@ clawvet scan ./my-skill/ --format json --fail-on high
 `scan --format json` has a versioned schema and fixed exit codes: 0 pass, 1 the scan ran and failed, 2 the scan could not run. See [docs/json-schema.md](docs/json-schema.md). To run ClawVet as a ClawScan scanner, see [integrations/clawscan](integrations/clawscan/README.md).
 
 Install globally rather than running `npx clawvet`: a fresh `npx` fetch executes whatever version the registry serves at that moment, and cache cleanup breaks `gate` configs. Update deliberately with `npm update -g clawvet`, and verify signed npm provenance with `npm view clawvet dist.attestations`.
+
+## What audit reads and init sets up
+
+`clawvet audit` reads the same files the agents load. Hook commands, MCP server commands and plugin monitors are scanned as shell. When a hook names a script inside the repo, plugin or config folder it runs from (for example `"${CLAUDE_PLUGIN_ROOT}"/scripts/check.sh`), the script is scanned with it. A config that is too large (256 KiB per file, 16 MiB for `~/.claude.json`) or does not parse is reported as incomplete and fails the audit. It is never skipped.
+
+| Agent | Files |
+|---|---|
+| OpenClaw | skill folders under `skills/`, `.agents/skills/`, the state dir and workshop dirs |
+| Claude Code | skills, `commands/`, `agents/` (subagent frontmatter hooks and MCP servers too), `CLAUDE.md`, `settings.json` hooks, installed plugins (`plugin.json`, `hooks/hooks.json`, `.mcp.json`, `.lsp.json`, monitors, plugin skills, agents and commands), marketplace catalogs |
+| Codex | skills, `AGENTS.md`, `hooks.json` and `config.toml` (`[hooks]` and `[mcp_servers.*]`) in the repo's `.codex/` and in `$CODEX_HOME` |
+| Cursor | `.cursorrules`, `.cursor/rules/`, `.cursor/hooks.json` in the repo and in your home folder |
+| Gemini CLI | `hooks` and `mcpServers` in `.gemini/settings.json`, project and user |
+| Windsurf | `.windsurfrules`, `.windsurf/rules/` |
+| MCP | `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` (JSONC and `inputs` allowed), the VS Code user `mcp.json`, Copilot's `mcp-config.json`, `~/.claude.json` (user and per-project servers), Claude Desktop, Windsurf `mcp_config.json` |
+
+Use `--ecosystem <name>` to audit one of them.
+
+`clawvet init` adds a guard hook to each agent it finds. The hook scans a file the agent just wrote when that file is a skill, rule, hook config or MCP config, and warns about anything graded C or worse. Ordinary source files are ignored.
+
+| Agent | Where | Event |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | `PostToolUse`, matcher `Write\|Edit` |
+| Codex | `$CODEX_HOME/hooks.json` (default `~/.codex`) | `PostToolUse`, matcher `apply_patch\|Edit\|Write` |
+| Cursor | `~/.cursor/hooks.json` | `afterFileEdit` |
+
+Codex runs a new hook only after you trust it with `/hooks`. If your Codex `config.toml` already has a `[hooks]` table, init leaves it alone and prints the block to paste, because Codex warns when one folder uses both formats. Cursor's `afterFileEdit` has no output fields, so the warning appears in Cursor's Hooks output channel. Every write keeps a timestamped `.bak` copy, a second run changes nothing, and `--dry-run` shows the plan without writing. Use `--skip-codex`, `--skip-cursor`, `--codex-hooks <path>` or `--cursor-hooks <path>` to change what it touches.
 
 ## Install-time gate & update checks
 

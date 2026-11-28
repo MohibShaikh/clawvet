@@ -49,8 +49,9 @@
     "chalk": "^5.4.0",
     "commander": "^13.0.0",
     "fastest-levenshtein": "^1.0.16",
-    "yaml": "^2.8.3",
-    "web-tree-sitter": "0.27.1"
+    "smol-toml": "1.9.1",
+    "web-tree-sitter": "0.27.1",
+    "yaml": "^2.8.3"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

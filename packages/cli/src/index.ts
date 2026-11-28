@@ -86,7 +86,7 @@ program
 
 program
   .command("init")
-  .description("Auto-detect OpenClaw & Claude Code, configure security hooks safely, check permissions, and audit your machine")
+  .description("Auto-detect OpenClaw, Claude Code, Codex & Cursor, configure security hooks safely, check permissions, and audit your machine")
   .option("--dry-run", "Show planned config changes without writing files")
   .option("-y, --yes", "Apply detected config changes without interactive prompts")
   .option("--strict", "Configure OpenClaw install gate with --strict coverage")
@@ -95,8 +95,12 @@ program
   .option("--fix-permissions", "Automatically run chmod go-w on group/world-writable paths for OpenClaw")
   .option("--openclaw-config <path>", "Explicit path to OpenClaw openclaw.json / config.json")
   .option("--claude-settings <path>", "Explicit path to Claude Code settings.json")
+  .option("--codex-hooks <path>", "Explicit path to Codex hooks.json")
+  .option("--cursor-hooks <path>", "Explicit path to Cursor hooks.json")
   .option("--skip-openclaw", "Do not modify OpenClaw configuration")
   .option("--skip-claude", "Do not modify Claude Code settings")
+  .option("--skip-codex", "Do not modify Codex hooks")
+  .option("--skip-cursor", "Do not modify Cursor hooks")
   .option("--no-audit", "Skip the immediate audit at the end of init")
   .action(async (opts) => {
     await initCommand({
@@ -108,17 +112,22 @@ program
       fixPermissions: opts.fixPermissions,
       openclawConfig: opts.openclawConfig,
       claudeSettings: opts.claudeSettings,
+      codexHooks: opts.codexHooks,
+      cursorHooks: opts.cursorHooks,
       skipOpenclaw: opts.skipOpenclaw,
       skipClaude: opts.skipClaude,
+      skipCodex: opts.skipCodex,
+      skipCursor: opts.skipCursor,
       audit: opts.audit,
     });
   });
 
 program
   .command("claude-hook", { hidden: true })
-  .description("Claude Code PostToolUse hook: warns when a written/edited skill, rule, or MCP config has security findings")
-  .action(async () => {
-    await claudeHookCommand();
+  .description("Edit hook for Claude Code, Codex and Cursor: warns when a written/edited skill, rule, hook, or MCP config has security findings")
+  .addOption(new Option("--agent <name>", "Which agent's hook payload is on stdin").choices(["claude", "codex", "cursor"]).default("claude"))
+  .action(async (opts) => {
+    await claudeHookCommand({ agent: opts.agent });
   });
 
 program
@@ -220,10 +229,10 @@ program
 
 program
   .command("audit")
-  .description("Audit installed agent skills, rules, hooks & MCP configs across OpenClaw, Claude Code, Cursor, Codex, and Windsurf")
+  .description("Audit installed agent skills, rules, hooks, plugins & MCP configs across OpenClaw, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI")
   .option("--dir <path>", "Custom skills directory to scan")
   .option("-s, --summary", "Compact table view plus Machine Permissions Summary")
-  .addOption(new Option("--ecosystem <name>", "Limit auto-discovery to one ecosystem").choices(["openclaw", "claude-code", "cursor", "codex", "windsurf", "mcp"]))
+  .addOption(new Option("--ecosystem <name>", "Limit auto-discovery to one ecosystem").choices(["openclaw", "claude-code", "cursor", "codex", "windsurf", "gemini", "mcp"]))
   .addOption(new Option("--format <format>", "Output format").choices(["terminal", "json"]).default("terminal"))
   .addOption(new Option("--fail-on <severity>", "Exit 1 if any item has findings at this severity or above").choices(["critical", "high", "medium", "low"]))
   .action(async (opts) => {

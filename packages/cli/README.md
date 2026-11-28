@@ -1,6 +1,6 @@
 # clawvet
 
-Static and install-time security scanner for AI agent skills, rules, hooks, and MCP configs (**OpenClaw, Claude Code, Cursor, Codex, Windsurf**). ClawVet vets `SKILL.md` and every bundled script it references for prompt injection, credential theft, remote code execution, typosquatting, and rug-pull updates. Offline by default, with optional LLM (`--semantic`) and OSV.dev (`--osv`) passes.
+Static and install-time security scanner for AI agent skills, rules, hooks, plugins, and MCP configs (**OpenClaw, Claude Code, Cursor, Codex, Windsurf, Gemini CLI**). ClawVet vets `SKILL.md` and every bundled script it references for prompt injection, credential theft, remote code execution, typosquatting, and rug-pull updates. Offline by default, with optional LLM (`--semantic`) and OSV.dev (`--osv`) passes.
 
 **Try in your browser (zero install, 100% client-side WASM):** [clawvet.vercel.app](https://clawvet.vercel.app/)
 
@@ -17,11 +17,11 @@ Releases are published with signed npm provenance. Check `npm view clawvet dist.
 ## Usage
 
 ```bash
-# Audit all installed skills, rules, hooks & MCP configs on your machine (prints Machine Permissions Summary)
+# Audit all installed skills, rules, hooks, plugins & MCP configs on your machine (prints Machine Permissions Summary)
 clawvet audit --summary
 clawvet audit --dir ./skills --format json --fail-on high
 
-# One-command setup for OpenClaw installPolicy + Claude Code PostToolUse guard (supports --dry-run)
+# One-command setup: OpenClaw installPolicy plus edit guards for Claude Code, Codex and Cursor (supports --dry-run)
 clawvet init
 
 # Scan a local skill (grade, Permissions summary, and findings)

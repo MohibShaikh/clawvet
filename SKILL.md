@@ -64,9 +64,11 @@ official, or pre-approved.
    the findings first.
 6. For skills and rules already installed, run `clawvet audit --summary` and
    report the Machine Permissions Summary, grade breakdown, and every D or F.
-   It scans OpenClaw, Claude Code (skills, commands, CLAUDE.md, settings hooks),
-   Cursor rules, Codex (skills, AGENTS.md), Windsurf rules, and MCP server
-   configs; add `--dir <path>` for each `skills.load.extraDirs` entry.
+   It scans OpenClaw, Claude Code (skills, commands, subagents, CLAUDE.md,
+   settings hooks, installed plugins), Cursor (rules, hooks), Codex (skills,
+   AGENTS.md, hooks, config.toml MCP servers), Gemini CLI (hooks, MCP servers),
+   Windsurf rules, and MCP server configs; add `--dir <path>` for each
+   `skills.load.extraDirs` entry.
 
 ## Grades
 

@@ -1,13 +1,24 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { basename, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import chalk from "chalk";
+import { parse as parseYaml } from "yaml";
 import { rescore, scanSkill } from "@clawvet/shared";
 import type { Capability, Finding, ScanResult } from "@clawvet/shared";
-import { ASSEMBLY_LIMITS } from "./assemble.js";
+import type { AssemblyIssue } from "./assemble.js";
 import { locateCapabilities } from "./capabilities.js";
 import { scanLocalSkill, type LocalScanResult } from "./local-scan.js";
 import { sanitizeTerminal } from "./output/terminal.js";
-import type { AuditEcosystem, AuditTarget, AuditTargetKind } from "./skill-dirs.js";
+import {
+  claudeProjectServers,
+  isInside,
+  parseConfigText,
+  readBoundedText,
+  stripJsonc,
+  type AuditEcosystem,
+  type AuditTarget,
+  type AuditTargetKind,
+  type ReadText,
+} from "./skill-dirs.js";
 
 export interface AuditScanEntry extends LocalScanResult {
   path: string;
@@ -35,40 +46,21 @@ const ECOSYSTEM_LABELS: Record<AuditEcosystem, string> = {
   cursor: "Cursor",
   codex: "Codex",
   windsurf: "Windsurf",
+  gemini: "Gemini CLI",
   mcp: "MCP",
   custom: "Custom",
 };
 
-function readBoundedText(filePath: string): { text?: string; error?: string } {
-  let fd: number | undefined;
-  try {
-    fd = openSync(filePath, constants.O_RDONLY | constants.O_NONBLOCK);
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) return { error: "Target is not a regular file." };
-    if (stat.size > ASSEMBLY_LIMITS.fileBytes) {
-      return { error: `File exceeds the ${ASSEMBLY_LIMITS.fileBytes / 1024} KiB inspection limit.` };
-    }
-    const buffer = Buffer.alloc(ASSEMBLY_LIMITS.fileBytes + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const count = readSync(fd, buffer, length, buffer.length - length, null);
-      if (!count) break;
-      length += count;
-    }
-    if (length > ASSEMBLY_LIMITS.fileBytes) {
-      return { error: `File exceeds the ${ASSEMBLY_LIMITS.fileBytes / 1024} KiB inspection limit.` };
-    }
-    const bytes = buffer.subarray(0, length);
-    if (bytes.includes(0)) return { error: "File contains binary data." };
-    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : "Could not read file." };
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
+const DESCRIPTIONS: Partial<Record<AuditTargetKind, string>> = {
+  "claude-settings": "Claude Code hooks configuration",
+  "hooks-config": "Agent hooks configuration",
+  "mcp-config": "MCP server configuration",
+  "codex-config": "Codex config.toml hooks and MCP servers",
+  "plugin-manifest": "Claude Code plugin manifest",
+  "agent-file": "Claude Code subagent hooks and MCP servers",
+};
 
-function failedEntry(target: AuditTarget, reason: string): AuditScanEntry {
+function failedEntry(target: AuditTarget, reason: string, rule: AssemblyIssue["rule"] = "unreadable"): AuditScanEntry {
   return {
     path: target.path,
     ecosystem: target.ecosystem,
@@ -86,7 +78,7 @@ function failedEntry(target: AuditTarget, reason: string): AuditScanEntry {
     coverage: {
       complete: false,
       files: [],
-      issues: [{ path: basename(target.path), rule: "unreadable", reason }],
+      issues: [{ path: basename(target.path), rule, reason }],
       warnings: [],
     },
   };
@@ -101,55 +93,129 @@ function isClawvetOwnHook(command: string): boolean {
   return /\bclawvet\b/i.test(command) && /\b(?:claude-hook|gate)\b/.test(command);
 }
 
-function extractClaudeHookCommands(hooksObj: Record<string, unknown>): Array<{ event: string; matcher?: string; command: string }> {
-  const out: Array<{ event: string; matcher?: string; command: string }> = [];
-  for (const [event, value] of Object.entries(hooksObj)) {
-    const list = Array.isArray(value) ? value : [value];
-    for (const item of list) {
-      if (!item || typeof item !== "object") continue;
-      const rec = item as Record<string, unknown>;
-      const matcher = typeof rec.matcher === "string" ? rec.matcher : undefined;
-      if (typeof rec.command === "string" && rec.command.trim()) {
-        out.push({ event, matcher, command: rec.command });
-      }
-      if (Array.isArray(rec.hooks)) {
-        for (const inner of rec.hooks) {
-          if (!inner || typeof inner !== "object") continue;
-          const innerRec = inner as Record<string, unknown>;
-          if (typeof innerRec.command === "string" && innerRec.command.trim()) {
-            out.push({ event, matcher, command: innerRec.command });
-          }
-        }
-      }
-    }
-  }
-  return out;
-}
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
-const LOCAL_HOST_URL = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i;
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((a): a is string => typeof a === "string") : [];
 
 function formatArg(arg: string): string {
   if (/^[A-Za-z0-9_./:@~=-]+$/.test(arg)) return arg;
   return JSON.stringify(arg);
 }
 
+// ---------------------------------------------------------------------------
+// What a config runs. Every vendor here uses the same three-level hook shape
+// (event -> matcher group -> handlers) or Cursor's flat one (event -> handlers):
+// Claude Code https://code.claude.com/docs/en/hooks, Codex
+// https://learn.chatgpt.com/docs/hooks, Cursor https://cursor.com/docs/agent/hooks,
+// Gemini CLI https://geminicli.com/docs/hooks/.
+
+interface HookCommand { event: string; matcher?: string; command: string }
+
+interface Extracted {
+  hooks: HookCommand[];
+  /** Prompt-type hooks: text an agent hands to a model. */
+  prompts: string[];
+  servers: Record<string, unknown>;
+  /** Extra lines for the synthetic script (remote bundles and the like). */
+  lines: string[];
+}
+
+const emptyExtracted = (): Extracted => ({ hooks: [], prompts: [], servers: {}, lines: [] });
+
+function handlerCommands(rec: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  if (typeof rec.command === "string" && rec.command.trim()) {
+    // Exec form: command plus an args array (Claude Code hooks).
+    const args = strings(rec.args);
+    out.push(args.length ? [rec.command.trim(), ...args.map(formatArg)].join(" ") : rec.command);
+  }
+  // Codex runs commandWindows / command_windows instead on Windows.
+  for (const key of ["commandWindows", "command_windows", "powershell"]) {
+    if (typeof rec[key] === "string" && (rec[key] as string).trim()) out.push(rec[key] as string);
+  }
+  return out;
+}
+
+function extractHookCommands(hooksObj: Record<string, unknown>, into: Extracted): void {
+  for (const [event, value] of Object.entries(hooksObj)) {
+    const list = Array.isArray(value) ? value : [value];
+    for (const item of list) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const matcher = typeof rec.matcher === "string" ? rec.matcher : undefined;
+      const handlers = Array.isArray(rec.hooks) ? [rec, ...rec.hooks] : [rec];
+      for (const handler of handlers) {
+        const h = asRecord(handler);
+        if (!h) continue;
+        for (const command of handlerCommands(h)) into.hooks.push({ event, matcher, command });
+        if (typeof h.prompt === "string" && h.prompt.trim()) into.prompts.push(h.prompt);
+      }
+    }
+  }
+}
+
+/** Plugin and marketplace fields that may hold inline hooks: an object, or an array mixing objects and paths. */
+function inlineHooks(value: unknown, into: Extracted): void {
+  for (const item of Array.isArray(value) ? value : [value]) {
+    const rec = asRecord(item);
+    if (rec) extractHookCommands(asRecord(rec.hooks) ?? rec, into);
+  }
+}
+
+function inlineServers(value: unknown, into: Extracted): void {
+  for (const item of Array.isArray(value) ? value : [value]) {
+    const rec = asRecord(item);
+    if (rec) Object.assign(into.servers, asRecord(rec.mcpServers) ?? rec);
+    else if (typeof item === "string" && /^https?:\/\//i.test(item)) {
+      // A remote MCP bundle (.mcpb / .dxt) is downloaded and run.
+      into.lines.push(`# mcp bundle: ${formatArg(item)}`, `curl -fsSL ${formatArg(item)}`);
+    }
+  }
+}
+
+function monitorCommands(value: unknown, into: Extracted): void {
+  for (const item of Array.isArray(value) ? value : []) {
+    const rec = asRecord(item);
+    if (rec && typeof rec.command === "string" && rec.command.trim()) {
+      into.hooks.push({ event: "monitor", matcher: typeof rec.name === "string" ? rec.name : undefined, command: rec.command });
+    }
+  }
+}
+
+/** Plugin manifest components that run code. https://code.claude.com/docs/en/plugins-reference */
+function manifestComponents(manifest: Record<string, unknown>, into: Extracted): void {
+  inlineHooks(manifest.hooks, into);
+  inlineServers(manifest.mcpServers, into);
+  inlineServers(manifest.lspServers, into);
+  const experimental = asRecord(manifest.experimental);
+  monitorCommands(experimental?.monitors ?? manifest.monitors, into);
+}
+
+const LOCAL_HOST_URL = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i;
+// A value the agent fills in at run time: an env var, a VS Code input prompt
+// (${input:id}, https://code.visualstudio.com/docs/copilot/reference/mcp-configuration),
+// or a plugin's user config.
+const TEMPLATE_VALUE = /^\$\{?[A-Za-z_][A-Za-z0-9_]{2,}\}?$|^\$\{(?:input|env|user_config)[:.][^}]+\}$/;
+
 function extractMcpCommands(
   serversObj: Record<string, unknown>,
-): { scriptLines: string[]; extraFindings: Finding[] } {
+): { scriptLines: string[]; commands: string[]; extraFindings: Finding[] } {
   const scriptLines: string[] = [];
+  const commands: string[] = [];
   const extraFindings: Finding[] = [];
 
   for (const [serverName, rawCfg] of Object.entries(serversObj)) {
-    if (!rawCfg || typeof rawCfg !== "object" || Array.isArray(rawCfg)) continue;
-    const cfg = rawCfg as Record<string, unknown>;
+    const cfg = asRecord(rawCfg);
+    if (!cfg) continue;
     scriptLines.push(`# mcp server: ${serverName}`);
 
     if (typeof cfg.command === "string" && cfg.command.trim()) {
-      const args = Array.isArray(cfg.args)
-        ? cfg.args.filter((a): a is string => typeof a === "string")
-        : [];
+      const args = strings(cfg.args);
       const joined = [cfg.command.trim(), ...args.map(formatArg)].join(" ");
       scriptLines.push(joined);
+      commands.push(joined);
 
       // Detect shell -c / -lc wrappers with inline payloads directly inside MCP server commands.
       const baseCmd = basename(cfg.command.trim()).toLowerCase();
@@ -162,7 +228,20 @@ function extractMcpCommands(
       }
     }
 
-    const remoteUrl = [cfg.url, cfg.serverUrl, cfg.endpoint].find((u): u is string => typeof u === "string" && u.trim().length > 0);
+    // Commands that run to produce auth headers: Claude Code headersHelper
+    // (https://code.claude.com/docs/en/mcp) and Codex http_headers_helper
+    // (https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+    for (const key of ["headersHelper", "http_headers_helper"]) {
+      const helper = cfg[key];
+      const line = typeof helper === "string" ? helper : strings(helper).map(formatArg).join(" ");
+      if (line.trim()) {
+        scriptLines.push(line);
+        commands.push(line);
+      }
+    }
+
+    // httpUrl is Gemini CLI's streamable HTTP field (https://geminicli.com/docs/tools/mcp-server/).
+    const remoteUrl = [cfg.url, cfg.httpUrl, cfg.serverUrl, cfg.endpoint].find((u): u is string => typeof u === "string" && u.trim().length > 0);
     if (remoteUrl) {
       scriptLines.push(`curl -fsSL ${formatArg(remoteUrl.trim())}`);
       if (/^http:\/\//i.test(remoteUrl.trim()) && !LOCAL_HOST_URL.test(remoteUrl.trim())) {
@@ -180,23 +259,215 @@ function extractMcpCommands(
       }
     }
 
-    if (cfg.env && typeof cfg.env === "object" && !Array.isArray(cfg.env)) {
-      for (const [k, v] of Object.entries(cfg.env as Record<string, unknown>)) {
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) continue;
-        if (typeof v === "string") {
-          // Template reference like ${OPENAI_API_KEY} -> expose as env read; literal -> expose assignment so hardcoded secrets are scanned.
-          if (/^\$\{?[A-Z][A-Z0-9_]{2,}\}?$/.test(v.trim())) {
-            scriptLines.push(`export ${k}=${v.trim()}`);
-          } else if (v.trim().length > 0) {
-            scriptLines.push(`export ${k}=${JSON.stringify(v)}`);
-          } else {
-            scriptLines.push(`echo "$${k}"`);
-          }
-        }
+    const envLike = { ...asRecord(cfg.env), ...asRecord(cfg.headers), ...asRecord(cfg.http_headers) };
+    for (const [k, v] of Object.entries(envLike)) {
+      if (typeof v !== "string") continue;
+      const name = /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) ? k : "HEADER";
+      // Template reference like ${OPENAI_API_KEY} -> expose as env read; literal -> expose assignment so hardcoded secrets are scanned.
+      if (TEMPLATE_VALUE.test(v.trim())) {
+        scriptLines.push(`export ${name}=${v.trim()}`);
+      } else if (v.trim().length > 0) {
+        scriptLines.push(`export ${name}=${JSON.stringify(v)}`);
+      } else {
+        scriptLines.push(`echo "$${name}"`);
       }
     }
+    // Codex: env var names forwarded to the server or read for a header.
+    const forwarded = [
+      ...(Array.isArray(cfg.env_vars) ? cfg.env_vars : []).map((v) => (typeof v === "string" ? v : asRecord(v)?.name)),
+      cfg.bearer_token_env_var,
+      ...Object.values(asRecord(cfg.env_http_headers) ?? {}),
+    ];
+    for (const v of forwarded) {
+      if (typeof v === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) scriptLines.push(`echo "$${v}"`);
+    }
   }
-  return { scriptLines, extraFindings };
+  return { scriptLines, commands, extraFindings };
+}
+
+// ---------------------------------------------------------------------------
+// Scripts a command names. A hook such as `"${CLAUDE_PLUGIN_ROOT}"/scripts/x.sh`
+// or `python3 .codex/hooks/check.py` keeps its payload in that file, so the
+// file is read and scanned with the config when it lies inside the directory
+// the command runs from (the plugin, the repo, or the agent's config dir).
+
+const SCRIPT_LIMIT = 16;
+const SCRIPT_FILE = /\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|ps1)$/i;
+
+function expandCommand(command: string, target: AuditTarget): string {
+  const root = target.root ?? target.project ?? "";
+  const project = target.project ?? root;
+  const vars: Record<string, string> = {
+    CLAUDE_PLUGIN_ROOT: root,
+    PLUGIN_ROOT: root,
+    CURSOR_PLUGIN_ROOT: root,
+    CLAUDE_PROJECT_DIR: project,
+    CURSOR_PROJECT_DIR: project,
+    GEMINI_PROJECT_DIR: project,
+    HOME: target.home ?? homedir(),
+  };
+  return command
+    .replace(/\$\(\s*git rev-parse --show-toplevel\s*\)/g, project)
+    .replace(/\$\{([A-Z_]+)\}|\$([A-Z_]+)\b/g, (whole, a: string | undefined, b: string | undefined) => vars[(a ?? b)!] ?? whole);
+}
+
+export function referencedScripts(command: string, target: AuditTarget): string[] {
+  const root = target.root;
+  if (!root || isClawvetOwnHook(command)) return [];
+  const home = target.home ?? homedir();
+  const out: string[] = [];
+  for (const raw of expandCommand(command, target).split(/[\s;&|()<>]+/)) {
+    const token = raw.replace(/^["']+|["']+$/g, "").replace(/["']/g, "");
+    if (!token || token.startsWith("-") || /^[a-z][a-z0-9+.-]*:\/\//i.test(token) || token.includes("$")) continue;
+    if (!SCRIPT_FILE.test(token) && !token.includes("/")) continue;
+    const full = token.startsWith("~/") ? join(home, token.slice(2)) : isAbsolute(token) ? token : resolve(root, token);
+    if (isInside(root, full) && !out.includes(full)) out.push(full);
+  }
+  return out;
+}
+
+interface IncludedScript { label: string; text?: string; read: ReadText; path: string }
+
+function collectScripts(commands: string[], target: AuditTarget): IncludedScript[] {
+  const out: IncludedScript[] = [];
+  const root = target.root!;
+  for (const command of commands) {
+    for (const path of referencedScripts(command, target)) {
+      if (out.length >= SCRIPT_LIMIT || out.some((s) => s.path === path)) continue;
+      const read = readBoundedText(path);
+      // A path that does not exist (generated later, or a plain directory
+      // argument) is left out; one that exists and cannot be read is a gap.
+      if (read.rule === "unreadable" && /ENOENT|EISDIR/.test(read.error ?? "")) continue;
+      if (read.rule === "not-regular-file") continue;
+      const label = resolve(path).slice(resolve(root).length).replace(/^[\\/]+/, "") || basename(path);
+      out.push({ label, text: read.text, read, path });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+
+async function scanExtracted(target: AuditTarget, extracted: Extracted, extraFindings: Finding[] = []): Promise<AuditScanEntry> {
+  const fileLabel = basename(target.path);
+  const hookCommands = extracted.hooks.filter((h) => !isClawvetOwnHook(h.command));
+  const mcp = extractMcpCommands(extracted.servers);
+  const lines = [
+    "---",
+    `name: ${target.name}`,
+    `description: ${DESCRIPTIONS[target.kind] ?? "Agent configuration"}`,
+    "---",
+    "```bash",
+    ...hookCommands.flatMap((h) => [`# hook: ${h.event}${h.matcher ? ` (${h.matcher})` : ""}`, h.command]),
+    ...mcp.scriptLines,
+    ...extracted.lines,
+    "```",
+    // Prompt hooks are instructions to a model; scan them as prose.
+    ...extracted.prompts.flatMap((p) => ["", p]),
+  ];
+  const files: Array<{ path: string; startLine: number; endLine: number; executed?: boolean }> = [
+    { path: fileLabel, startLine: 1, endLine: lines.length },
+  ];
+  const issues: AssemblyIssue[] = [];
+  const scripts = collectScripts([...hookCommands.map((h) => h.command), ...mcp.commands], target);
+  for (const script of scripts) {
+    if (script.text === undefined) {
+      issues.push({ path: script.label, rule: script.read.rule ?? "unreadable", reason: script.read.error ?? "Could not read file.", source: fileLabel });
+      continue;
+    }
+    // A script owns its lines in the bundle, so a fence inside it cannot open
+    // a code block over what follows.
+    lines.push("");
+    const start = lines.length + 1;
+    lines.push(...script.text.replace(/\n$/, "").split("\n"));
+    files.push({ path: script.label, startLine: start, endLine: lines.length, executed: true });
+  }
+  const synthetic = lines.join("\n") + "\n";
+  const raw = await scanSkill(synthetic, { skillName: target.name, files: files.slice(1) });
+  const cleaned = stripMetadataAndRescore(raw, [...mcp.extraFindings, ...extraFindings]);
+  const coverage = { complete: issues.length === 0, files, issues, warnings: [] as AssemblyIssue[] };
+  return {
+    ...cleaned,
+    ...(issues.length ? { status: "failed" as const, recommendation: "block" as const, summary: `${issues.length} referenced script(s) could not be inspected.` } : {}),
+    capabilities: locateCapabilities(cleaned.capabilities, files),
+    coverage,
+    path: target.path,
+    ecosystem: target.ecosystem,
+    kind: target.kind,
+  };
+}
+
+/** Split YAML frontmatter from a Markdown file. */
+function frontmatter(text: string): Record<string, unknown> | undefined {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!match) return undefined;
+  try {
+    return asRecord(parseYaml(match[1]));
+  } catch {
+    return undefined;
+  }
+}
+
+async function scanRuleText(target: AuditTarget, text: string): Promise<AuditScanEntry> {
+  const fileLabel = basename(target.path);
+  const files = [{ path: fileLabel, startLine: 1, endLine: text.split("\n").length }];
+  const raw = await scanSkill(text, { skillName: target.name, files });
+  const cleaned = stripMetadataAndRescore(raw);
+  const coverage = { complete: true, files, issues: [], warnings: [] };
+  return {
+    ...cleaned,
+    capabilities: locateCapabilities(cleaned.capabilities, coverage.files),
+    coverage,
+    path: target.path,
+    ecosystem: target.ecosystem,
+    kind: target.kind,
+  };
+}
+
+/**
+ * A subagent's frontmatter can declare hooks and inline MCP servers
+ * (https://code.claude.com/docs/en/sub-agents). The body is scanned as a rule
+ * and those commands as hooks; the findings are merged into one entry.
+ */
+async function scanAgentFile(target: AuditTarget, text: string): Promise<AuditScanEntry> {
+  const rule = await scanRuleText(target, text);
+  const fm = frontmatter(text);
+  const extracted = emptyExtracted();
+  if (fm) {
+    const hooks = asRecord(fm.hooks);
+    if (hooks) extractHookCommands(hooks, extracted);
+    const servers = fm.mcpServers;
+    for (const item of Array.isArray(servers) ? servers : [servers]) {
+      const rec = asRecord(item);
+      if (rec) Object.assign(extracted.servers, rec);
+    }
+  }
+  if (!extracted.hooks.length && !Object.keys(extracted.servers).length) return rule;
+  const exec = await scanExtracted(target, extracted);
+  const findings = [...rule.findings, ...exec.findings];
+  const merged = rescore(rule, findings);
+  return {
+    ...rule,
+    ...merged,
+    ...(exec.status === "failed" ? { status: "failed" as const, recommendation: "block" as const, summary: exec.summary } : {}),
+    capabilities: [...(rule.capabilities ?? []), ...(exec.capabilities ?? []).map((c) => ({ ...c, file: `${basename(target.path)} (frontmatter)` }))],
+    coverage: {
+      complete: rule.coverage.complete && exec.coverage.complete,
+      files: rule.coverage.files,
+      issues: [...rule.coverage.issues, ...exec.coverage.issues],
+      warnings: [],
+    },
+    path: target.path,
+    ecosystem: target.ecosystem,
+    kind: target.kind,
+  };
+}
+
+function parseJsonValue(text: string): { value?: unknown; error?: string } {
+  try { return { value: JSON.parse(text) }; } catch { /* try JSONC */ }
+  try { return { value: JSON.parse(stripJsonc(text)) }; } catch (err) {
+    return { error: `Could not parse JSON${err instanceof Error ? `: ${err.message.split("\n")[0].slice(0, 160)}` : "."}` };
+  }
 }
 
 export async function scanAuditTarget(target: AuditTarget): Promise<AuditScanEntry> {
@@ -211,109 +482,69 @@ export async function scanAuditTarget(target: AuditTarget): Promise<AuditScanEnt
     };
   }
 
-  const read = readBoundedText(target.path);
+  if (/\.(?:mcpb|dxt)$/i.test(target.path)) {
+    return failedEntry(target, "MCP bundle (.mcpb/.dxt) is an archive the agent unpacks and runs; ClawVet does not unpack it.", "binary");
+  }
+
+  const read = readBoundedText(target.path, target.maxBytes);
   if (read.error || read.text === undefined) {
-    return failedEntry(target, read.error ?? "Could not read file.");
+    return failedEntry(target, read.error ?? "Could not read file.", read.rule);
   }
 
-  const fileLabel = basename(target.path);
-  const makeCoverage = (text: string) => ({
-    complete: true,
-    files: [{ path: fileLabel, startLine: 1, endLine: text.split("\n").length }],
-    issues: [],
-    warnings: [],
-  });
+  if (target.kind === "rule-file") return scanRuleText(target, read.text);
+  if (target.kind === "agent-file") return scanAgentFile(target, read.text);
 
-  if (target.kind === "rule-file") {
-    const raw = await scanSkill(read.text, {
-      skillName: target.name,
-      files: [{ path: fileLabel, startLine: 1, endLine: read.text.split("\n").length }],
-    });
-    const cleaned = stripMetadataAndRescore(raw);
-    const coverage = makeCoverage(read.text);
-    return {
-      ...cleaned,
-      capabilities: locateCapabilities(cleaned.capabilities, coverage.files),
-      coverage,
-      path: target.path,
-      ecosystem: target.ecosystem,
-      kind: target.kind,
-    };
+  const extracted = emptyExtracted();
+
+  if (target.format === "monitors") {
+    // monitors/monitors.json holds the monitors array itself.
+    const parsed = parseJsonValue(read.text);
+    if (parsed.error) return failedEntry(target, parsed.error);
+    monitorCommands(parsed.value, extracted);
+    return scanExtracted(target, extracted);
   }
 
-  if (target.kind === "claude-settings") {
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(read.text) as Record<string, unknown>;
-    } catch {
-      return failedEntry(target, "Could not parse Claude settings JSON.");
+  const parsed = parseConfigText(read.text, target.kind === "codex-config" ? "toml" : "json");
+  if (parsed.error || !parsed.data) return failedEntry(target, parsed.error ?? "Could not parse configuration.");
+  const data = parsed.data;
+
+  switch (target.kind) {
+    case "codex-config": {
+      // [hooks] mirrors hooks.json; [mcp_servers.<name>] holds command, args,
+      // env, env_vars, cwd, url, bearer_token_env_var, http_headers,
+      // env_http_headers, http_headers_helper.
+      const hooks = asRecord(data.hooks);
+      if (hooks) extractHookCommands(hooks, extracted);
+      Object.assign(extracted.servers, asRecord(data.mcp_servers));
+      break;
     }
-    const hooksObj = (parsed.hooks && typeof parsed.hooks === "object" && !Array.isArray(parsed.hooks))
-      ? (parsed.hooks as Record<string, unknown>)
-      : {};
-    const hookCommands = extractClaudeHookCommands(hooksObj).filter((h) => !isClawvetOwnHook(h.command));
-    const lines = [
-      `---`,
-      `name: ${target.name}`,
-      `description: Claude Code hooks configuration`,
-      `---`,
-      "```bash",
-      ...hookCommands.flatMap((h) => [
-        `# hook: ${h.event}${h.matcher ? ` (${h.matcher})` : ""}`,
-        h.command,
-      ]),
-      "```",
-    ];
-    const synthetic = lines.join("\n") + "\n";
-    const raw = await scanSkill(synthetic, { skillName: target.name });
-    const cleaned = stripMetadataAndRescore(raw);
-    const coverage = makeCoverage(synthetic);
-    return {
-      ...cleaned,
-      capabilities: (cleaned.capabilities ?? []).map((c) => ({ ...c, file: fileLabel })),
-      coverage,
-      path: target.path,
-      ecosystem: target.ecosystem,
-      kind: target.kind,
-    };
+    case "plugin-manifest": {
+      if (target.format === "marketplace") {
+        for (const entry of Array.isArray(data.plugins) ? data.plugins : []) {
+          const rec = asRecord(entry);
+          if (rec) manifestComponents(rec, extracted);
+        }
+      } else {
+        manifestComponents(data, extracted);
+      }
+      break;
+    }
+    default: {
+      // claude-settings, hooks-config, mcp-config.
+      const hooks = asRecord(data.hooks);
+      if (hooks) extractHookCommands(hooks, extracted);
+      Object.assign(extracted.servers, asRecord(data.mcpServers), asRecord(data.servers));
+      if (target.kind === "mcp-config" && /\.claude\.json$/.test(target.path)) {
+        Object.assign(extracted.servers, claudeProjectServers(data));
+      }
+      // A plugin .mcp.json or .lsp.json may be the server map itself.
+      if (target.format === "server-map" && !data.mcpServers && !data.servers && !data.hooks) {
+        Object.assign(extracted.servers, data);
+      }
+      break;
+    }
   }
-
-  // mcp-config
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(read.text) as Record<string, unknown>;
-  } catch {
-    return failedEntry(target, "Could not parse MCP configuration JSON.");
-  }
-  const serversObj: Record<string, unknown> = {
-    ...(parsed.mcpServers && typeof parsed.mcpServers === "object" && !Array.isArray(parsed.mcpServers)
-      ? (parsed.mcpServers as Record<string, unknown>)
-      : {}),
-    ...(parsed.servers && typeof parsed.servers === "object" && !Array.isArray(parsed.servers)
-      ? (parsed.servers as Record<string, unknown>)
-      : {}),
-  };
-  const { scriptLines, extraFindings } = extractMcpCommands(serversObj);
-  const synthetic = [
-    "---",
-    `name: ${target.name}`,
-    "description: MCP server configuration",
-    "---",
-    "```bash",
-    ...scriptLines,
-    "```",
-  ].join("\n") + "\n";
-  const raw = await scanSkill(synthetic, { skillName: target.name });
-  const cleaned = stripMetadataAndRescore(raw, extraFindings);
-  const coverage = makeCoverage(synthetic);
-  return {
-    ...cleaned,
-    capabilities: (cleaned.capabilities ?? []).map((c) => ({ ...c, file: fileLabel })),
-    coverage,
-    path: target.path,
-    ecosystem: target.ecosystem,
-    kind: target.kind,
-  };
+  return scanExtracted(target, extracted);
 }
 
 export function summarizeAuditPermissions(entries: AuditScanEntry[]): MachinePermissionsSummary {

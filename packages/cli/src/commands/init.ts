@@ -15,7 +15,7 @@ import { buildGateConfig, type BuiltGateConfig } from "./gate.js";
 import { auditCommand } from "./audit.js";
 import { scanAuditTarget } from "../audit-scanners.js";
 import { sanitizeTerminal } from "../output/terminal.js";
-import type { AuditTarget } from "../skill-dirs.js";
+import { readConfigFile, type AuditTarget } from "../skill-dirs.js";
 
 export interface InitOptions {
   dryRun?: boolean;
@@ -27,8 +27,12 @@ export interface InitOptions {
   fixPermissions?: boolean;
   openclawConfig?: string;
   claudeSettings?: string;
+  codexHooks?: string;
+  cursorHooks?: string;
   skipOpenclaw?: boolean;
   skipClaude?: boolean;
+  skipCodex?: boolean;
+  skipCursor?: boolean;
   env?: NodeJS.ProcessEnv;
   cwd?: string;
 }
@@ -36,12 +40,18 @@ export interface InitOptions {
 export interface DetectedTargets {
   openclawConfig?: { path: string; exists: boolean };
   claudeSettings?: { path: string; exists: boolean };
+  codexHooks?: { path: string; exists: boolean; configToml: string };
+  cursorHooks?: { path: string; exists: boolean };
 }
+
+export type InitStatus = "configured" | "unchanged" | "skipped" | "not-detected" | "dry-run" | "manual";
 
 export interface InitSummary {
   dryRun: boolean;
-  openclaw: "configured" | "unchanged" | "skipped" | "not-detected" | "dry-run";
-  claude: "configured" | "unchanged" | "skipped" | "not-detected" | "dry-run";
+  openclaw: InitStatus;
+  claude: InitStatus;
+  codex: InitStatus;
+  cursor: InitStatus;
   backups: string[];
   writablePaths: string[];
   fixedPermissions: string[];
@@ -50,7 +60,7 @@ export interface InitSummary {
 
 export function detectInitTargets(
   env: NodeJS.ProcessEnv = process.env,
-  options: Pick<InitOptions, "openclawConfig" | "claudeSettings" | "skipOpenclaw" | "skipClaude"> = {},
+  options: Pick<InitOptions, "openclawConfig" | "claudeSettings" | "codexHooks" | "cursorHooks" | "skipOpenclaw" | "skipClaude" | "skipCodex" | "skipCursor"> = {},
 ): DetectedTargets {
   const home = env.HOME || env.USERPROFILE || homedir();
   const out: DetectedTargets = {};
@@ -88,6 +98,22 @@ export function detectInitTargets(
     }
   }
 
+  // Codex user hooks: $CODEX_HOME/hooks.json, ~/.codex when unset
+  // (https://learn.chatgpt.com/docs/hooks, "Where hooks live").
+  if (!options.skipCodex) {
+    const codexDir = env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(home, ".codex");
+    const p = options.codexHooks ? resolve(options.codexHooks) : join(codexDir, "hooks.json");
+    if (options.codexHooks || existsSync(codexDir)) {
+      out.codexHooks = { path: p, exists: existsSync(p), configToml: join(dirname(p), "config.toml") };
+    }
+  }
+
+  // Cursor user hooks: ~/.cursor/hooks.json (https://cursor.com/docs/agent/hooks).
+  if (!options.skipCursor) {
+    const p = options.cursorHooks ? resolve(options.cursorHooks) : join(home, ".cursor", "hooks.json");
+    if (options.cursorHooks || existsSync(join(home, ".cursor"))) out.cursorHooks = { path: p, exists: existsSync(p) };
+  }
+
   return out;
 }
 
@@ -119,69 +145,123 @@ function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, "'\\''")}'`;
 }
 
-export function buildClaudeHookCommand(command: string, self: string): string {
-  return `${shellQuote(command)} ${shellQuote(self)} claude-hook`;
+export type HookAgent = "claude" | "codex" | "cursor";
+
+export function buildClaudeHookCommand(command: string, self: string, agent: HookAgent = "claude"): string {
+  return `${shellQuote(command)} ${shellQuote(self)} claude-hook${agent === "claude" ? "" : ` --agent ${agent}`}`;
 }
 
 const CLAWVET_HOOK_MARKER = /\bclaude-hook\b/;
 
-export function patchClaudeSettings(
+const hasClawvetCommand = (h: unknown): boolean =>
+  Boolean(h && typeof h === "object" && typeof (h as { command?: unknown }).command === "string" && CLAWVET_HOOK_MARKER.test((h as { command: string }).command));
+
+/**
+ * Put one ClawVet matcher group under hooks[event], replacing a prior ClawVet
+ * group in place and leaving every other group alone. Claude Code and Codex
+ * share this shape: event -> [{ matcher, hooks: [{ type, command }] }].
+ */
+function patchHookGroup(
   existing: Record<string, unknown>,
-  hookCommand: string,
+  event: string,
+  desiredEntry: Record<string, unknown>,
 ): { updated: Record<string, unknown>; changed: boolean } {
   const existingHooks =
     existing.hooks && typeof existing.hooks === "object" && !Array.isArray(existing.hooks)
       ? (existing.hooks as Record<string, unknown>)
       : {};
-  const existingPost = Array.isArray(existingHooks.PostToolUse)
-    ? [...existingHooks.PostToolUse]
-    : [];
-
-  const desiredEntry = {
-    matcher: "Write|Edit",
-    hooks: [
-      {
-        type: "command",
-        command: hookCommand,
-      },
-    ],
-  };
+  const existingList = Array.isArray(existingHooks[event]) ? [...(existingHooks[event] as unknown[])] : [];
 
   // Replace any prior ClawVet claude-hook entry in-place for idempotency.
   let replaced = false;
   let unchanged = false;
-  const nextPost = existingPost.map((entry) => {
+  const nextList = existingList.map((entry) => {
     if (!entry || typeof entry !== "object") return entry;
-    const rec = entry as { matcher?: unknown; hooks?: unknown };
-    if (Array.isArray(rec.hooks)) {
-      const hasClawvet = rec.hooks.some(
-        (h) => h && typeof h === "object" && typeof (h as { command?: unknown }).command === "string" && CLAWVET_HOOK_MARKER.test((h as { command: string }).command),
-      );
-      if (hasClawvet) {
-        replaced = true;
-        if (JSON.stringify(entry) === JSON.stringify(desiredEntry)) {
-          unchanged = true;
-          return entry;
-        }
-        return desiredEntry;
-      }
+    const rec = entry as { hooks?: unknown };
+    const ours = Array.isArray(rec.hooks) ? rec.hooks.some(hasClawvetCommand) : hasClawvetCommand(entry);
+    if (!ours || replaced) return entry;
+    replaced = true;
+    if (JSON.stringify(entry) === JSON.stringify(desiredEntry)) {
+      unchanged = true;
+      return entry;
     }
-    return entry;
+    return desiredEntry;
   });
 
-  if (!replaced) {
-    nextPost.push(desiredEntry);
-  }
+  if (!replaced) nextList.push(desiredEntry);
 
-  const changed = !unchanged;
   const updated: Record<string, unknown> = {
     ...existing,
     hooks: {
       ...existingHooks,
-      PostToolUse: nextPost,
+      [event]: nextList,
     },
   };
-  return { updated, changed };
+  return { updated, changed: !unchanged };
+}
+
+export function patchClaudeSettings(
+  existing: Record<string, unknown>,
+  hookCommand: string,
+): { updated: Record<string, unknown>; changed: boolean } {
+  return patchHookGroup(existing, "PostToolUse", {
+    matcher: "Write|Edit",
+    hooks: [{ type: "command", command: hookCommand }],
+  });
+}
+
+// Codex fires PostToolUse after apply_patch, and its matcher accepts
+// apply_patch, Edit or Write for file edits; the payload still reports
+// tool_name "apply_patch" (https://learn.chatgpt.com/docs/hooks, PostToolUse).
+export const CODEX_HOOK_EVENT = "PostToolUse";
+export const CODEX_HOOK_MATCHER = "apply_patch|Edit|Write";
+
+export function patchCodexHooks(
+  existing: Record<string, unknown>,
+  hookCommand: string,
+): { updated: Record<string, unknown>; changed: boolean } {
+  return patchHookGroup(existing, CODEX_HOOK_EVENT, {
+    matcher: CODEX_HOOK_MATCHER,
+    hooks: [{ type: "command", command: hookCommand, timeout: 30 }],
+  });
+}
+
+// Cursor fires afterFileEdit after the Agent edits a file, with the absolute
+// file_path on stdin (https://cursor.com/docs/agent/hooks, afterFileEdit).
+// Its hooks.json is flat: { version: 1, hooks: { event: [{ command }] } }.
+export const CURSOR_HOOK_EVENT = "afterFileEdit";
+
+export function patchCursorHooks(
+  existing: Record<string, unknown>,
+  hookCommand: string,
+): { updated: Record<string, unknown>; changed: boolean } {
+  const patched = patchHookGroup(existing, CURSOR_HOOK_EVENT, { command: hookCommand, timeout: 30 });
+  if (existing.version !== undefined) return patched;
+  return { updated: { version: 1, ...patched.updated }, changed: true };
+}
+
+/** Whether a Codex config.toml already declares hooks inline. */
+function tomlHasInlineHooks(filePath: string): boolean {
+  if (!existsSync(filePath)) return false;
+  const read = readConfigFile(filePath, "toml");
+  if (read.data) {
+    const hooks = read.data.hooks;
+    return Boolean(hooks && typeof hooks === "object" && Object.keys(hooks).length > 0);
+  }
+  // Unparseable: look for a hooks table header rather than guess.
+  return /^\s*\[\[?\s*hooks\b/m.test(read.text ?? "");
+}
+
+export function codexTomlSnippet(hookCommand: string): string {
+  return [
+    `[[hooks.${CODEX_HOOK_EVENT}]]`,
+    `matcher = ${JSON.stringify(CODEX_HOOK_MATCHER)}`,
+    "",
+    `[[hooks.${CODEX_HOOK_EVENT}.hooks]]`,
+    `type = "command"`,
+    `command = ${JSON.stringify(hookCommand)}`,
+    "timeout = 30",
+  ].join("\n");
 }
 
 function readJsonObject(filePath: string): Record<string, unknown> {
@@ -226,6 +306,49 @@ async function askYesNo(promptText: string, defaultYes = true): Promise<boolean>
   return answer === "y" || answer === "yes";
 }
 
+async function applyHookPatch(opts: {
+  label: string;
+  path: string;
+  patch: (existing: Record<string, unknown>) => { updated: Record<string, unknown>; changed: boolean };
+  describe: string;
+  hookCmd: string;
+  note: string;
+  dryRun: boolean;
+  autoYes: boolean;
+  summary: InitSummary;
+}): Promise<InitStatus> {
+  try {
+    const existing = readJsonObject(opts.path);
+    const { updated, changed } = opts.patch(existing);
+    if (!changed) {
+      console.log(chalk.green(`  ${opts.label} ClawVet guard hook is already configured.\n`));
+      return "unchanged";
+    }
+    if (opts.dryRun) {
+      console.log(chalk.dim(`  [dry-run] Would add ${opts.describe}:`));
+      console.log(chalk.dim(`    ${opts.hookCmd}\n`));
+      return "dry-run";
+    }
+    const proceed = opts.autoYes || await askYesNo(`  Add ClawVet guard hook to ${opts.path} (scans only skills, rules, hooks & MCP configs; backup created)?`, true);
+    if (!proceed) {
+      console.log(chalk.dim(`  Skipped ${opts.label} hooks.\n`));
+      return "skipped";
+    }
+    const backup = writeJsonAtomicWithBackup(opts.path, updated);
+    if (backup) {
+      opts.summary.backups.push(backup);
+      console.log(chalk.dim(`  Backup saved: ${backup}`));
+    }
+    console.log(chalk.green(`  Configured ${opts.label} guard hook in ${opts.path}`));
+    console.log(chalk.dim(`${opts.note}\n`));
+    return "configured";
+  } catch (err) {
+    console.error(chalk.red(`  Could not update ${opts.path}: ${err instanceof Error ? err.message : String(err)}\n`));
+    process.exitCode = 1;
+    return "skipped";
+  }
+}
+
 export async function initCommand(options: InitOptions = {}): Promise<InitSummary> {
   const env = options.env ?? process.env;
   const cwd = options.cwd ?? process.cwd();
@@ -244,6 +367,8 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
     dryRun,
     openclaw: targets.openclawConfig ? "skipped" : "not-detected",
     claude: targets.claudeSettings ? "skipped" : "not-detected",
+    codex: targets.codexHooks ? "skipped" : "not-detected",
+    cursor: targets.cursorHooks ? "skipped" : "not-detected",
     backups: [],
     writablePaths: built.writable,
     fixedPermissions: [],
@@ -360,7 +485,56 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
     console.log(chalk.dim("Claude Code: not detected (~/.claude not found). Pass --claude-settings <path> if stored elsewhere.\n"));
   }
 
-  // 4. Instant payoff: run a compact multi-agent audit right away
+  // 4. Codex PostToolUse guard hook (after apply_patch edits).
+  if (targets.codexHooks) {
+    const { path: cxPath, exists, configToml } = targets.codexHooks;
+    const hookCmd = buildClaudeHookCommand(built.command, built.self, "codex");
+    console.log(chalk.cyan(`Detected Codex: ${cxPath}${exists ? "" : " (will create)"}`));
+    if (!exists && tomlHasInlineHooks(configToml)) {
+      // Codex loads both files and warns when one layer uses both formats, so
+      // leave the user's config.toml alone and print the block to add.
+      console.log(chalk.yellow(`  ${configToml} already declares [hooks]; Codex warns when hooks.json is added beside it.`));
+      console.log(chalk.yellow("  Add this to config.toml yourself, then trust it with /hooks in Codex:"));
+      console.log(chalk.dim(codexTomlSnippet(hookCmd).replace(/^/gm, "    ")) + "\n");
+      summary.codex = "manual";
+    } else {
+      summary.codex = await applyHookPatch({
+        label: "Codex",
+        path: cxPath,
+        patch: (existing) => patchCodexHooks(existing, hookCmd),
+        describe: `${CODEX_HOOK_EVENT} (${CODEX_HOOK_MATCHER}) hook to scan edited skills, rules, hooks and MCP configs`,
+        hookCmd,
+        note: "  Codex runs a new or changed hook only after you review and trust it with /hooks.",
+        dryRun,
+        autoYes,
+        summary,
+      });
+    }
+  } else {
+    console.log(chalk.dim("Codex: not detected (~/.codex not found). Pass --codex-hooks <path> if stored elsewhere.\n"));
+  }
+
+  // 5. Cursor afterFileEdit guard hook.
+  if (targets.cursorHooks) {
+    const hookCmd = buildClaudeHookCommand(built.command, built.self, "cursor");
+    console.log(chalk.cyan(`Detected Cursor: ${targets.cursorHooks.path}${targets.cursorHooks.exists ? "" : " (will create)"}`));
+    summary.cursor = await applyHookPatch({
+      label: "Cursor",
+      path: targets.cursorHooks.path,
+      patch: (existing) => patchCursorHooks(existing, hookCmd),
+      describe: `${CURSOR_HOOK_EVENT} hook to scan edited skills, rules, hooks and MCP configs`,
+      hookCmd,
+      // afterFileEdit has no output fields, so warnings go to stderr.
+      note: "  Cursor shows its warnings in the Hooks output channel.",
+      dryRun,
+      autoYes,
+      summary,
+    });
+  } else {
+    console.log(chalk.dim("Cursor: not detected (~/.cursor not found). Pass --cursor-hooks <path> if stored elsewhere.\n"));
+  }
+
+  // 6. Instant payoff: run a compact multi-agent audit right away
   if (options.audit !== false && !dryRun) {
     console.log(chalk.bold("Running immediate audit of your installed skills, rules, hooks & MCP configs..."));
     await auditCommand({ summary: true, env, cwd });
@@ -373,15 +547,21 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
 
 const AGENT_FILE_PATTERNS = [
   /(?:^|\/)SKILL\.md$/i,
-  /(?:^|\/)\.claude\/(?:skills|commands)\//i,
+  /(?:^|\/)\.claude\/(?:skills|commands|agents)\//i,
   /(?:^|\/)\.cursor\/rules\//i,
   /(?:^|\/)\.cursorrules$/i,
   /(?:^|\/)\.codex\/skills\//i,
   /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/,
   /(?:^|\/)\.windsurfrules$/i,
   /(?:^|\/)\.windsurf\/rules\//i,
-  /(?:^|\/)(?:\.?mcp|mcp_config|claude_desktop_config)\.json$/i,
+  /(?:^|\/)(?:\.?mcp|mcp_config|mcp-config|claude_desktop_config)\.json$/i,
   /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i,
+  // Hooks and MCP servers for Codex, Cursor, Gemini CLI, and plugins.
+  /(?:^|\/)\.codex\/(?:hooks\.json|config\.toml)$/i,
+  /(?:^|\/)\.cursor\/hooks\.json$/i,
+  /(?:^|\/)\.gemini\/settings\.json$/i,
+  /(?:^|\/)\.claude-plugin\/(?:plugin|marketplace)\.json$/i,
+  /(?:^|\/)hooks\/hooks\.json$/i,
 ];
 
 export function isWatchedAgentFile(filePath: string): boolean {
@@ -389,28 +569,89 @@ export function isWatchedAgentFile(filePath: string): boolean {
   return AGENT_FILE_PATTERNS.some((re) => re.test(normalized));
 }
 
-function classifyWatchedFile(filePath: string): AuditTarget {
+/** The directory above a config folder such as .codex or .claude-plugin. */
+const aboveConfigDir = (filePath: string) => dirname(dirname(filePath));
+
+export function classifyWatchedFile(filePath: string, project?: string): AuditTarget {
   const normalized = filePath.replaceAll("\\", "/");
   const base = basename(filePath);
+  const at = (t: Omit<AuditTarget, "path">): AuditTarget => ({ ...t, path: filePath, project: project ?? t.root });
   if (/^SKILL\.md$/i.test(base)) {
-    return { ecosystem: normalized.includes("/.claude/") ? "claude-code" : "openclaw", kind: "skill-dir", name: basename(dirname(filePath)), path: dirname(filePath) };
+    const ecosystem = normalized.includes("/.claude/") ? "claude-code" : normalized.includes("/.codex/") ? "codex" : "openclaw";
+    return { ecosystem, kind: "skill-dir", name: basename(dirname(filePath)), path: dirname(filePath) };
   }
-  if (/(?:\.?mcp|mcp_config|claude_desktop_config)\.json$/i.test(base)) {
-    return { ecosystem: "mcp", kind: "mcp-config", name: `mcp:${base}`, path: filePath };
+  if (/\/\.codex\/config\.toml$/i.test(normalized)) {
+    return at({ ecosystem: "codex", kind: "codex-config", name: base, root: aboveConfigDir(filePath) });
+  }
+  if (/\/\.codex\/hooks\.json$/i.test(normalized)) {
+    return at({ ecosystem: "codex", kind: "hooks-config", format: "hooks", name: base, root: aboveConfigDir(filePath) });
+  }
+  if (/\/\.cursor\/hooks\.json$/i.test(normalized)) {
+    return at({ ecosystem: "cursor", kind: "hooks-config", format: "hooks", name: base, root: aboveConfigDir(filePath) });
+  }
+  if (/\/\.gemini\/settings\.json$/i.test(normalized)) {
+    return at({ ecosystem: "gemini", kind: "hooks-config", format: "hooks", name: base, root: aboveConfigDir(filePath) });
+  }
+  if (/\/\.claude-plugin\/(?:plugin|marketplace)\.json$/i.test(normalized)) {
+    return at({ ecosystem: "claude-code", kind: "plugin-manifest", format: base === "marketplace.json" ? "marketplace" : undefined, name: base, root: aboveConfigDir(filePath) });
+  }
+  if (/\/hooks\/hooks\.json$/i.test(normalized)) {
+    return at({ ecosystem: "claude-code", kind: "hooks-config", format: "hooks", name: base, root: aboveConfigDir(filePath) });
+  }
+  if (/(?:\.?mcp|mcp_config|mcp-config|claude_desktop_config)\.json$/i.test(base)) {
+    return at({ ecosystem: "mcp", kind: "mcp-config", name: `mcp:${base}`, root: dirname(filePath) });
   }
   if (/^settings(?:\.local)?\.json$/i.test(base) && normalized.includes("/.claude/")) {
-    return { ecosystem: "claude-code", kind: "claude-settings", name: base, path: filePath };
+    return at({ ecosystem: "claude-code", kind: "claude-settings", name: base, root: aboveConfigDir(filePath) });
+  }
+  if (/\/\.claude\/agents\/.+\.md$/i.test(normalized)) {
+    return { ecosystem: "claude-code", kind: "agent-file", name: base, path: filePath };
   }
   return { ecosystem: "claude-code", kind: "rule-file", name: base, path: filePath };
 }
 
 /**
- * Lightweight PostToolUse hook for Claude Code. Reads hook JSON from stdin,
- * returns immediately for normal source files, and emits a structured
- * `systemMessage` warning if a written/edited skill, rule, or MCP config has
- * security risks.
+ * The files an edit hook payload names, per agent.
+ * - claude: tool_input.file_path (https://code.claude.com/docs/en/hooks, PostToolUse).
+ * - codex: PostToolUse for apply_patch carries the patch text in
+ *   tool_input.command (https://learn.chatgpt.com/docs/hooks); the paths are
+ *   its "*** Add File: ", "*** Update File: " and "*** Move to: " headers,
+ *   relative to the session cwd (openai/codex codex-rs/apply-patch/src/parser.rs
+ *   at 065e18b, lines 37-43). Deleted files are not scanned.
+ * - cursor: afterFileEdit carries the absolute file_path at the top level
+ *   (https://cursor.com/docs/agent/hooks, afterFileEdit).
  */
-export async function claudeHookCommand(): Promise<void> {
+export function editedFiles(payload: unknown, agent: HookAgent = "claude"): string[] {
+  if (!payload || typeof payload !== "object") return [];
+  const p = payload as { tool_input?: unknown; file_path?: unknown; cwd?: unknown };
+  const input = p.tool_input && typeof p.tool_input === "object" ? (p.tool_input as Record<string, unknown>) : {};
+  const cwd = typeof p.cwd === "string" ? p.cwd : process.cwd();
+  const out: string[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.trim() && out.length < 32) out.push(resolve(cwd, value.trim()));
+  };
+  if (agent === "cursor") add(p.file_path);
+  add(input.file_path);
+  add(input.path);
+  if (agent === "codex" && typeof input.command === "string") {
+    for (const line of input.command.split("\n")) {
+      const m = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/.exec(line.trimEnd());
+      if (m) add(m[1]);
+    }
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * Lightweight edit hook for Claude Code, Codex and Cursor. Reads hook JSON
+ * from stdin, returns immediately for normal source files, and warns if a
+ * written or edited skill, rule, hook or MCP config has security risks:
+ * Claude Code and Codex get a `systemMessage` on stdout (both document it for
+ * PostToolUse); Cursor's afterFileEdit has no output fields, so the warning
+ * goes to stderr, which Cursor shows in its Hooks output channel.
+ */
+export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Promise<void> {
+  const agent = options.agent ?? "claude";
   let raw = "";
   try {
     const chunks: Buffer[] = [];
@@ -429,40 +670,40 @@ export async function claudeHookCommand(): Promise<void> {
   }
   if (!raw) return;
 
-  let payload: { tool_input?: { file_path?: unknown; path?: unknown } };
+  let payload: unknown;
   try {
-    payload = JSON.parse(raw) as { tool_input?: { file_path?: unknown; path?: unknown } };
+    payload = JSON.parse(raw);
   } catch {
     return;
   }
-  const filePath = typeof payload?.tool_input?.file_path === "string"
-    ? payload.tool_input.file_path
-    : typeof payload?.tool_input?.path === "string"
-      ? payload.tool_input.path
-      : undefined;
+  const cwd = typeof (payload as { cwd?: unknown })?.cwd === "string" ? (payload as { cwd: string }).cwd : undefined;
+  const files = editedFiles(payload, agent).filter((f) => isWatchedAgentFile(f) && existsSync(f));
+  if (!files.length) return;
 
-  if (!filePath || !isWatchedAgentFile(filePath) || !existsSync(filePath)) return;
+  const messages: string[] = [];
+  for (const filePath of files) {
+    try {
+      const result = await scanAuditTarget(classifyWatchedFile(filePath, cwd));
+      const risky =
+        result.status === "failed" ||
+        result.riskGrade === "C" ||
+        result.riskGrade === "D" ||
+        result.riskGrade === "F" ||
+        result.findingsCount.critical > 0 ||
+        result.findingsCount.high > 0;
+      if (!risky) continue;
 
-  try {
-    const target = classifyWatchedFile(resolve(filePath));
-    const result = await scanAuditTarget(target);
-    const risky =
-      result.status === "failed" ||
-      result.riskGrade === "C" ||
-      result.riskGrade === "D" ||
-      result.riskGrade === "F" ||
-      result.findingsCount.critical > 0 ||
-      result.findingsCount.high > 0;
-    if (!risky) return;
-
-    const top = result.findings
-      .filter((f) => f.severity === "critical" || f.severity === "high" || f.severity === "medium")
-      .slice(0, 3)
-      .map((f) => `[${f.severity}] ${sanitizeTerminal(f.title)}`)
-      .join("; ");
-    const msg = `ClawVet security warning for ${sanitizeTerminal(filePath)}: Grade ${result.riskGrade} (risk ${Math.round(result.riskScore)}/100)${top ? ` — ${top}` : ""}. Run 'clawvet scan ${filePath}' to inspect.`;
-    process.stdout.write(JSON.stringify({ systemMessage: msg }) + "\n");
-  } catch {
-    // Advisory hook must never crash Claude Code edits.
+      const top = result.findings
+        .filter((f) => f.severity === "critical" || f.severity === "high" || f.severity === "medium")
+        .slice(0, 3)
+        .map((f) => `[${f.severity}] ${sanitizeTerminal(f.title)}`)
+        .join("; ");
+      messages.push(`ClawVet security warning for ${sanitizeTerminal(filePath)}: Grade ${result.riskGrade} (risk ${Math.round(result.riskScore)}/100)${top ? ` — ${top}` : ""}. Run 'clawvet scan ${filePath}' to inspect.`);
+    } catch {
+      // Advisory hook must never crash the agent's edits.
+    }
   }
+  if (!messages.length) return;
+  if (agent === "cursor") process.stderr.write(messages.join("\n") + "\n");
+  else process.stdout.write(JSON.stringify({ systemMessage: messages.join("\n") }) + "\n");
 }
