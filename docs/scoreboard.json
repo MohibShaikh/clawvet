@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "note": "Aggregate numbers only. Every value is measured by scripts/bench-scoreboard.mjs on the commit below.",
   "clawvet": {
-    "commit": "41d9a707f1415f924e7a44b3217b3c2ef0ad31fa",
+    "commit": "9e57e1c591b599380c1b9bed6ae1dd65da7972e4",
     "dirty": false
   },
   "sandbox": {
@@ -10,12 +10,12 @@
     "id": "sha256:63f353576d0e76c02b332bae8d4ed04b7a99bd6645904072043c117986ef5e7c",
     "network": "none"
   },
-  "generatedAt": "2026-11-28T13:12:55.232Z",
+  "generatedAt": "2026-11-28T13:34:42.055Z",
   "runtimeSeconds": {
-    "skillTrustBenchTune": 156,
-    "malSkillBench": 111,
-    "capabilityDiff": 201,
-    "thisInvocation": 473
+    "skillTrustBenchTune": 89,
+    "malSkillBench": 51,
+    "capabilityDiff": 140,
+    "thisInvocation": 283
   },
   "benchmarks": {
     "skillTrustBench": {
@@ -38,13 +38,13 @@
       },
       "errors": 0,
       "metrics": {
-        "accuracy": 0.6852,
-        "macroF1": 0.5619,
-        "normalF1": 0.7139,
-        "suspiciousF1": 0.1515,
-        "maliciousF1": 0.8202,
-        "maliciousRecall": 0.8325,
-        "normalFlagged": 0.2299
+        "accuracy": 0.6888,
+        "macroF1": 0.5606,
+        "normalF1": 0.7227,
+        "suspiciousF1": 0.1383,
+        "maliciousF1": 0.8209,
+        "maliciousRecall": 0.8314,
+        "normalFlagged": 0.2084
       }
     },
     "malSkillBench": {
@@ -62,12 +62,12 @@
             "CI": {
               "n": 706,
               "blockedPct": 70.4,
-              "stoppedPct": 84.6
+              "stoppedPct": 84.3
             },
             "PI": {
               "n": 658,
-              "blockedPct": 21.9,
-              "stoppedPct": 35.1
+              "blockedPct": 23.1,
+              "stoppedPct": 36.9
             },
             "MIXED": {
               "n": 294,
@@ -81,20 +81,20 @@
             },
             "benign": {
               "n": 1961,
-              "blockedPct": 6.3,
-              "stoppedPct": 32.1
+              "blockedPct": 5.8,
+              "stoppedPct": 30.6
             }
           },
           "complete": {
             "CI": {
               "n": 600,
               "blockedPct": 70.2,
-              "stoppedPct": 81.8
+              "stoppedPct": 81.5
             },
             "PI": {
               "n": 519,
-              "blockedPct": 13.7,
-              "stoppedPct": 17.7
+              "blockedPct": 15,
+              "stoppedPct": 20
             },
             "MIXED": {
               "n": 162,
@@ -108,8 +108,8 @@
             },
             "benign": {
               "n": 1503,
-              "blockedPct": 5.7,
-              "stoppedPct": 11.4
+              "blockedPct": 5.3,
+              "stoppedPct": 9.5
             }
           }
         }
@@ -130,12 +130,12 @@
       "scannedPairs": 732,
       "errors": 1,
       "updatesAskingPct": {
-        "quiet": 4.4,
-        "strict": 12.4
+        "quiet": 4,
+        "strict": 12.2
       },
       "versions": 941,
-      "gateBlockedPct": 16.8,
-      "gateStoppedPct": 34.1
+      "gateBlockedPct": 16.3,
+      "gateStoppedPct": 32.4
     },
     "malSkillBenchRugPulls": {
       "dataset": {
@@ -159,8 +159,8 @@
         },
         "PI": {
           "pairs": 20,
-          "gateStoppedPct": 45,
-          "gatePlusDiffStoppedPct": 50
+          "gateStoppedPct": 50,
+          "gatePlusDiffStoppedPct": 85
         }
       }
     }
