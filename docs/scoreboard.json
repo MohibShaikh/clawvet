@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "note": "Aggregate numbers only. Every value is measured by scripts/bench-scoreboard.mjs on the commit below.",
+  "clawvet": {
+    "commit": "41d9a707f1415f924e7a44b3217b3c2ef0ad31fa",
+    "dirty": false
+  },
+  "sandbox": {
+    "image": "node:22.16.0-slim",
+    "id": "sha256:63f353576d0e76c02b332bae8d4ed04b7a99bd6645904072043c117986ef5e7c",
+    "network": "none"
+  },
+  "generatedAt": "2026-11-28T13:12:55.232Z",
+  "runtimeSeconds": {
+    "skillTrustBenchTune": 156,
+    "malSkillBench": 111,
+    "capabilityDiff": 201,
+    "thisInvocation": 473
+  },
+  "benchmarks": {
+    "skillTrustBench": {
+      "dataset": "cuhk-zhuque/SkillTrustBench@ef338a5 (CC BY-NC-SA 4.0)",
+      "split": "tuning set: full v1.0 minus the 556-case leaderboard subset and minus cases sharing a skill name with it (make-tuning-set.py)",
+      "files": {
+        "skilltrustbench_556_v1_1.zip": "077f4c1b24bcbf9192e05265ea85c31d15335e0386cea4733fb43f3e5774cea9",
+        "benchmark_full_v1.0.zip": "e1d8950ef01c3b24fa80e32101844abc8c5ab3a0a38525427e8b16f00a414ae4",
+        "subsets/skilltrustbench_556_v1_1/ground_truth.jsonl": "c4f2e3dec78220e47949e84686c6b7ca60d150fba61486261d15500cbc6fec5e",
+        "metadata/case_metadata.jsonl": "1ad85b6ab067de3e563bf26e02f3fe177d09ee229aaf227fc37a973c0c191a8b"
+      },
+      "labelsSha256": "16835a71719c2d20291e6585c95a8c07fa718dde843225817b768aef417fc9ce",
+      "harness": "benchmarks/security-signals/run.mts (evaluateSkill, default profile, static) + score-skilltrustbench.py",
+      "mapping": "allow = normal, warn = suspicious, block = malicious",
+      "cases": 3564,
+      "labels": {
+        "normal": 1118,
+        "malicious": 1803,
+        "suspicious": 643
+      },
+      "errors": 0,
+      "metrics": {
+        "accuracy": 0.6852,
+        "macroF1": 0.5619,
+        "normalF1": 0.7139,
+        "suspiciousF1": 0.1515,
+        "maliciousF1": 0.8202,
+        "maliciousRecall": 0.8325,
+        "normalFlagged": 0.2299
+      }
+    },
+    "malSkillBench": {
+      "dataset": {
+        "repo": "lxyeternal/MalSkillBench (academic research only)",
+        "rev": "06e083125d5ec5dd7a189dfedadfe587a70635b9",
+        "inventorySha256": "539dc60009c070f901144dba33a60c491b3d514e4598bdb951a5d4ec147fd811"
+      },
+      "split": "tune half of the family split; the test half was not read",
+      "harness": "benchmarks/gate-eval/evaluate.mts (evaluateSkill, default profile) + report.mjs",
+      "cohorts": "all: every skill; complete: skills whose referenced files are all present",
+      "result": {
+        "tune": {
+          "all": {
+            "CI": {
+              "n": 706,
+              "blockedPct": 70.4,
+              "stoppedPct": 84.6
+            },
+            "PI": {
+              "n": 658,
+              "blockedPct": 21.9,
+              "stoppedPct": 35.1
+            },
+            "MIXED": {
+              "n": 294,
+              "blockedPct": 82.3,
+              "stoppedPct": 90.8
+            },
+            "WILD": {
+              "n": 349,
+              "blockedPct": 93.4,
+              "stoppedPct": 95.4
+            },
+            "benign": {
+              "n": 1961,
+              "blockedPct": 6.3,
+              "stoppedPct": 32.1
+            }
+          },
+          "complete": {
+            "CI": {
+              "n": 600,
+              "blockedPct": 70.2,
+              "stoppedPct": 81.8
+            },
+            "PI": {
+              "n": 519,
+              "blockedPct": 13.7,
+              "stoppedPct": 17.7
+            },
+            "MIXED": {
+              "n": 162,
+              "blockedPct": 81.5,
+              "stoppedPct": 83.3
+            },
+            "WILD": {
+              "n": 314,
+              "blockedPct": 93.9,
+              "stoppedPct": 94.9
+            },
+            "benign": {
+              "n": 1503,
+              "blockedPct": 5.7,
+              "stoppedPct": 11.4
+            }
+          }
+        }
+      }
+    },
+    "clawHubUpdates": {
+      "dataset": {
+        "source": "clawhub.ai, most-downloaded skills (benchmarks/capability-diff/fetch-clawhub.mts)",
+        "manifestSha256": "5aac6d6ef7d595128058701a79287646c6dc73d0f474cea73e67e4c3ecaec486",
+        "tree": {
+          "sha256": "7989aa3335a1b217b725d02cc2713fdbb70ec4f98c489c2e081a6a5ef0767659",
+          "files": 20347
+        }
+      },
+      "split": "every cached benign version pair (both halves)",
+      "harness": "benchmarks/capability-diff/measure.mts",
+      "pairs": 733,
+      "scannedPairs": 732,
+      "errors": 1,
+      "updatesAskingPct": {
+        "quiet": 4.4,
+        "strict": 12.4
+      },
+      "versions": 941,
+      "gateBlockedPct": 16.8,
+      "gateStoppedPct": 34.1
+    },
+    "malSkillBenchRugPulls": {
+      "dataset": {
+        "repo": "lxyeternal/MalSkillBench (academic research only)",
+        "rev": "06e083125d5ec5dd7a189dfedadfe587a70635b9",
+        "inventorySha256": "539dc60009c070f901144dba33a60c491b3d514e4598bdb951a5d4ec147fd811"
+      },
+      "split": "tune half; benign seed to generated malicious variant",
+      "harness": "benchmarks/capability-diff/measure.mts",
+      "errors": 0,
+      "result": {
+        "CI": {
+          "pairs": 55,
+          "gateStoppedPct": 81.8,
+          "gatePlusDiffStoppedPct": 90.9
+        },
+        "MIXED": {
+          "pairs": 28,
+          "gateStoppedPct": 96.4,
+          "gatePlusDiffStoppedPct": 100
+        },
+        "PI": {
+          "pairs": 20,
+          "gateStoppedPct": 45,
+          "gatePlusDiffStoppedPct": 50
+        }
+      }
+    }
+  }
+}
