@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `scan --format json` has a documented, versioned schema
+  (`docs/json-schema.md`, `docs/clawvet-scan.schema.json`). Every report
+  carries `schemaVersion: 1`, and within a version fields are only added.
+- New top-level `verdict` field: `clean`, `suspicious` or `malicious`, for
+  tools that read a prediction, such as ClawScan. Incomplete inspection is
+  never `clean`, and a block caused only by a coverage gap is `suspicious`.
+- `scan` exits 2 with nothing on stdout when it could not run: bad arguments,
+  no `SKILL.md`, no judge key or a judge failure, a fetch or baseline error,
+  or an internal error. Exit 1 still means the scan ran and failed. A script
+  that checks for exactly 1 on those errors needs updating.
+- `scan --format` rejects unknown values. `--format xml` used to print the
+  terminal report and exit 0.
+- `integrations/clawscan/` is a pinned, offline ClawScan custom-command
+  profile for skill and plugin targets, checked against ClawScan v0.4.0.
 - The CLI no longer contains any phone-home code. `telemetry.ts`, the first-run
   "send anonymous usage stats?" prompt, the `CLAWVET_TELEMETRY` switch and the
   `~/.clawvet/config.json` scan counter are gone. The only network calls left
