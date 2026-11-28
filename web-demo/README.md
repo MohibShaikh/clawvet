@@ -26,9 +26,18 @@ npx serve web-demo/dist
 - **Cloudflare Pages:** `npx wrangler pages deploy web-demo/dist --project-name clawvet`
 - **GitHub Pages:** publish `web-demo/dist/` via `actions/upload-pages-artifact`
 
+## What it scans
+
+The playground scans one file's text with the same `@clawvet/shared` engine as the CLI. Type a ClawHub skill name (`clawvet`, or `owner/clawvet`) in the URL bar to fetch its published `SKILL.md` from ClawHub's catalog API, which allows browser reads (`Access-Control-Allow-Origin: *`).
+
+Two differences from `clawvet scan`, both checked in CI by `apps/api/test/web-demo-parity.test.ts`:
+
+- No bundle assembly. A browser page has no filesystem, so a dropped folder is refused and scripts that a `SKILL.md` references are not read. Use the CLI for multi-file bundles.
+- No coverage pass. Score, grade and findings match the CLI, but the CLI can raise the recommendation for a pipe-to-shell, an `eval` on unresolved input, or a referenced file that is missing.
+
 ## Shareable skill links
 
-Append `?url=<encoded-github-or-raw-url>` to auto-fetch and scan a public `SKILL.md` on page load:
+Append `?url=<encoded-github-or-raw-url>` (or `?url=<clawhub-name>`) to auto-fetch and scan a public `SKILL.md` on page load:
 
 ```text
 https://your-site.pages.dev/?url=https://github.com/owner/repo/blob/main/SKILL.md

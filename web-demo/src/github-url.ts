@@ -69,3 +69,30 @@ export function resolveSkillFetchUrls(rawInput: string): { urls: string[]; skill
   const skillName = segments.length >= 2 ? segments[segments.length - 2] : segments[0];
   return { urls: [parsed.toString()], skillName };
 }
+
+const CLAWHUB_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/**
+ * A ClawHub skill name ("clawvet", "owner/clawvet") or a clawhub.ai page URL,
+ * as the catalog API URL whose JSON carries the published SKILL.md. The API
+ * answers with `Access-Control-Allow-Origin: *`, so the browser can read it.
+ */
+export function resolveClawHubSkill(rawInput: string): { apiUrl: string; skillName: string } | undefined {
+  let input = rawInput.trim();
+  const page = /^https:\/\/(?:www\.)?clawhub\.ai\/(.+)$/i.exec(input);
+  if (page) {
+    // clawhub.ai/<owner>/<slug> and clawhub.ai/<owner>/skills/<slug>
+    const parts = page[1].split(/[?#]/)[0].split("/").filter(Boolean);
+    if (parts.length === 3 && parts[1] === "skills") input = `${parts[0]}/${parts[2]}`;
+    else if (parts.length === 1 || parts.length === 2) input = parts.join("/");
+    else return undefined;
+  } else if (/^[a-z]+:/i.test(input) || input.includes(".")) {
+    return undefined;
+  }
+  const m = /^@?([^/]+)\/([^/]+)$/.exec(input);
+  const [owner, slug] = m ? [m[1], m[2]] : [undefined, input];
+  if (!CLAWHUB_SLUG.test(slug) || (owner !== undefined && !CLAWHUB_SLUG.test(owner))) return undefined;
+  const api = new URL(`https://clawhub.ai/api/v1/skills/${encodeURIComponent(slug)}`);
+  if (owner) api.searchParams.set("ownerHandle", owner);
+  return { apiUrl: api.toString(), skillName: slug };
+}

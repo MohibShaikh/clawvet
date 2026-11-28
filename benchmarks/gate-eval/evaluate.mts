@@ -3,7 +3,7 @@
 // writes one JSON line per skill with structured, untruncated coverage. Skills
 // are only read; nothing in a sample is executed.
 //
-// Usage: npx tsx evaluate.mts <MalSkillBench>/Dataset/Skills <out.jsonl>
+// Usage: [HALF=tune] npx tsx evaluate.mts <MalSkillBench>/Dataset/Skills <out.jsonl>
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -51,11 +51,16 @@ const provenance = process.env.PROVENANCE ? { ...JSON.parse(process.env.PROVENAN
 };
 
 if (process.env.PROVENANCE_ONLY) { console.log(JSON.stringify(provenance)); process.exit(0); }
-const lines = [JSON.stringify({ provenance })];
+// HALF=tune skips every test-half skill without reading it, so a routine run
+// cannot see the held-out half by accident.
+const only = process.env.HALF;
+if (only && only !== "tune" && only !== "test") throw new Error("HALF must be tune or test");
+const lines = [JSON.stringify({ provenance: { ...provenance, ...(only ? { half: only } : {}) } })];
 for (const tier of ["malware", "benign"]) {
   for (const name of readdirSync(join(skills, tier)).sort()) {
     const dir = join(skills, tier, name);
     if (!statSync(dir).isDirectory()) continue;
+    if (only && half(name) !== only) continue;
     const { response, coverage, content } = await evaluateSkill(dir, { skillName: name });
     // Coverage failure stops the gate before scoring. Score the inspected
     // content for every skill, so a decision can be attributed to coverage or

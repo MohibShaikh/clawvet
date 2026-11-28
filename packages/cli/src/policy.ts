@@ -39,6 +39,7 @@ export const RULES = {
   "manifest-limit": { message: "Manifest exceeds inspection limit or contains binary content", strict: "block", default: "block" },
   "nesting-limit": { message: "Nested inline execution exceeds the static inspection depth limit", strict: "block", default: "block" },
   "missing-skill": { message: "Cannot read skill directory", strict: "block", default: "block" },
+  // No longer emitted (since 0.19.0 --remote scans the whole bundle); kept so old baselines and reports still parse.
   "remote-manifest": { message: "Remote scan fetched only the manifest; stage the full skill locally before approving installation", strict: "block", default: "block" },
   "missing-file": { message: "Referenced script is not in the skill; find out where it comes from before approving", strict: "block", default: "ask" },
   // Code outside the skill, or a bundled file swapped at run time.

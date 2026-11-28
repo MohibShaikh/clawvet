@@ -30,8 +30,9 @@ clawvet scan ./my-skill/
 # JSON output + CI failure threshold
 clawvet scan ./my-skill/ --format json --fail-on high
 
-# Fetch a manifest preview from ClawHub (incomplete coverage; stage locally to clear)
+# Download and scan the whole bundle from ClawHub or GitHub
 clawvet scan weather-forecast --remote
+clawvet scan https://github.com/owner/repo/tree/main/skills/weather --remote
 
 # Watch skill directories for new installs
 clawvet watch --threshold 50

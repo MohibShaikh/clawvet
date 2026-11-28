@@ -133,7 +133,7 @@ program
 program
   .command("scan")
   .description("Scan a skill for security threats")
-  .argument("<target>", "Path to skill folder or SKILL.md file")
+  .argument("<target>", "Skill or plugin folder, or SKILL.md file; with --remote, a ClawHub name or GitHub URL")
   .addOption(new Option("--format <format>", "Output format").choices(["terminal", "json", "sarif"]).default("terminal"))
   .addOption(new Option("--fail-on <severity>", "Exit 1 if findings at this severity or above").choices(["critical", "high", "medium", "low"]))
   .option("--semantic", "Add an LLM judge with your own key (ANTHROPIC_API_KEY, or CLAWVET_LLM_* for OpenAI-compatible and local models)")
@@ -146,7 +146,7 @@ program
   .option("--expires <iso>", "Expiry for --write-baseline entries, e.g. 2027-01-01T00:00:00Z")
   .option("--osv", "Look up pinned dependencies on OSV.dev (network)")
   .option("--osv-cache", "Cache OSV results under ~/.cache/clawvet")
-  .option("--remote", "Fetch skill from ClawHub by name instead of local path")
+  .option("--remote", "Download the whole bundle from ClawHub (name or owner/name) or a GitHub URL, then scan it")
   .option("-q, --quiet", "Suppress all output, exit code only (0=pass, 1=fail, 2=could not scan)")
   .option("--strict", "Fail on every gap in inspection coverage, not only clear evidence")
   .option("--subscribe", "Open a prefilled GitHub issue to send feedback")

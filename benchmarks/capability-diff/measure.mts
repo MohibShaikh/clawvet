@@ -8,7 +8,7 @@
 // Pairs split into tune and test halves by a hash of the skill family, as in
 // gate-eval. Only read: nothing in a sample is executed.
 //
-//   npx tsx benchmarks/capability-diff/measure.mts <clawhub-cache> <MSB>/Dataset/Skills <out.jsonl>
+//   [MSB_HALF=tune] npx tsx benchmarks/capability-diff/measure.mts <clawhub-cache> <MSB>/Dataset/Skills <out.jsonl>
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,6 +57,8 @@ for (const line of readFileSync(join(msb, "malware/_source_inventory.txt"), "utf
   if (!m) continue;
   const seed = m[1].replace(/__(?:CI|PI|MIXED)_B\d+$/, "");
   const before = join(msb, "benign", seed), after = join(msb, "malware", m[1]);
+  // MSB_HALF=tune leaves the held-out MalSkillBench half unread.
+  if (process.env.MSB_HALF && half(seed) !== process.env.MSB_HALF) continue;
   if (existsSync(join(before, "SKILL.md")) && existsSync(join(after, "SKILL.md"))) pairs.push({ set: "malicious", family: seed, label: m[2], before, after });
 }
 

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `scan --remote` downloads and scans the whole bundle from ClawHub (`name`
+  or `owner/name`) or a GitHub URL, so a complete bundle can now pass. It used
+  to read only the manifest and always exit 1. The archive is checked before
+  anything is written: path escapes, symlinks, device files, duplicates, and
+  limits of 32 MiB download, 1,024 entries, 32 MiB unpacked, 8 MiB per file
+  and a 200x compression ratio. A fetch, archive or limit problem exits 2 with
+  empty stdout. JSON `skillSource` is `"clawhub"` or `"url"` for remote scans.
+- The Playground accepts a ClawHub skill name. A CI test checks that the
+  Playground and the CLI agree on score, grade and findings for all 110
+  committed fixtures. The two intended differences are documented: the
+  browser scans one file (no bundle assembly) and has no coverage pass.
+- `scripts/bench-scoreboard.mjs` writes `docs/scoreboard.md`: a reproducible,
+  sandboxed scoreboard with aggregate numbers and dataset provenance. It is a
+  local release step because the datasets cannot be committed.
 - `clawvet audit` reads more of what agents load:
   - Codex `hooks.json` and `config.toml` (`[hooks]`, `[mcp_servers.*]`, honouring `CODEX_HOME`)
   - Cursor `hooks.json`
