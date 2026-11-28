@@ -182,7 +182,7 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
   if (rule.effects.includes("clipboard")) result = source("clipboard", node, "clipboard read");
   if (rule.effects.includes("host")) result = source("host", node, name);
   // len(), bool(), isinstance() and the like return a count or a flag: no content
-  // or location survives, so a file count sent as telemetry is not exfiltration.
+  // or location survives, so a file count sent as a usage metric is not exfiltration.
   if (rule.effects.includes("aggregate")) result = EMPTY;
   if (rule.effects.includes("walk")) result = merge([all, source("walk", node, "filesystem walk")], state);
   if (rule.effects.includes("request")) result = filteredNetworkData(node, values, state);
@@ -410,7 +410,7 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
     } else if (host && !has(event.data, "credential", "environment", "environment_all", "clipboard", "file", "walk")) {
       // The host or user name sent to a remote endpoint is what a beacon reports
       // about the machine it landed on. High, not critical: device registration
-      // and telemetry send it too. One read sent to many endpoints is one fact.
+      // and usage metrics send it too. One read sent to many endpoints is one fact.
       const key = `${host.line}:${host.detail}`;
       if (!hostsSent.has(key)) {
         hostsSent.add(key);

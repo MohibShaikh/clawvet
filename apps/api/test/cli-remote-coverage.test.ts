@@ -4,7 +4,6 @@ import { scanCommand } from "../../../packages/cli/src/commands/scan.js";
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("reports a remote manifest as incomplete and exits 1 instead of approving the package", async () => {
-  vi.stubEnv("CLAWVET_TELEMETRY", "off");
   const content = "---\nname: remote-coverage\ndescription: Say hello.\n---\nSay hello.";
   const fetchMock = vi.fn(async () => new Response(JSON.stringify({ skill: { description: content } })));
   vi.stubGlobal("fetch", fetchMock);
@@ -23,7 +22,6 @@ it("reports a remote manifest as incomplete and exits 1 instead of approving the
 });
 
 it("cancels oversized remote responses before scanning", async () => {
-  vi.stubEnv("CLAWVET_TELEMETRY", "off");
   const cancel = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
     start(controller) { controller.enqueue(new Uint8Array(256 * 1024 + 1)); },

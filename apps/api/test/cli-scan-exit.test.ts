@@ -26,7 +26,6 @@ describe("scan exit after printing", () => {
   it.each(["json", "sarif"] as const)("sets the exit code without exiting when coverage fails (%s)", async (format) => {
     const exit = vi.spyOn(process, "exit").mockImplementation((() => { throw new Error("process.exit called"); }) as never);
     vi.spyOn(console, "log").mockImplementation(() => {});
-    process.env.CLAWVET_TELEMETRY = "off";
     // A script the skill runs but does not bundle: inspection is incomplete.
     await scanCommand(skill("```bash\nbash scripts/setup.sh\n```\n"), { format });
     expect(exit).not.toHaveBeenCalled();

@@ -104,7 +104,6 @@ describe("clawvet init", () => {
     });
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
-    process.env.CLAWVET_TELEMETRY = "off";
 
     const res1 = await initCommand({ yes: true, audit: false, semantic: true, blockAt: 50, env: { HOME: home }, cwd: home });
     expect(res1.openclaw).toBe("configured");

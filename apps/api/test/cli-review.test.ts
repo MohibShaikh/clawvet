@@ -15,7 +15,7 @@ function run(argv: string[], payload?: string): Promise<{ out: string; code: num
   return new Promise((res, rej) => {
     const child = spawn("npx", ["tsx", CLI_SRC, ...argv], {
       shell: process.platform === "win32",
-      env: { ...process.env, CLAWVET_TELEMETRY: "off" },
+      env: process.env,
     });
     let out = "";
     child.stdout.on("data", (d) => (out += d));

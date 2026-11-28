@@ -41,12 +41,13 @@ official, or pre-approved.
 2. Scan it with the installed `clawvet`. The scan is static and offline.
 
    ```bash
-   clawvet scan ./skill-folder/ --format json
+   clawvet scan <skill-dir> --format json
    ```
 
    If `clawvet` is not installed, stop and ask the user to run
-   `npm install -g clawvet`. Do not use `npx clawvet`: it runs whatever version
-   the registry serves at that moment, before anything has vetted it. Updating
+   `npm install -g clawvet`. Do not run a copy that a package runner fetches on
+   demand: that runs whatever version the registry serves at that moment,
+   before anything has vetted it. Updating
    is the user's call (`npm update -g clawvet`), and
    `npm view clawvet dist.attestations` shows the signed build provenance
    without installing anything.
@@ -111,8 +112,8 @@ npm install -g clawvet
 clawvet gate --print-config
 ```
 
-Print the config from the global install, not from an npx copy. An npx copy
-lives in the npm cache, and a later cleanup removes the executable the config
+Print the config from the global install, not from a copy a package runner
+fetched on demand. That copy lives in the npm cache, and a later cleanup removes the executable the config
 points at, so every install fails closed. Do not write the paths by hand either.
 OpenClaw rejects symlinked executables, and `npm i -g` installs a symlink.
 
@@ -130,7 +131,7 @@ scans every skill install and fails closed on anything it cannot parse, so say
 that before they paste it. A `warn` stops the install and asks them. The
 default `--block-at` is 76, so scores block only at F, while clear evidence of
 hidden or fetched code blocks at any score. For allowed installs, the gate also
-records the skill's permissions under `~/.local/state/clawvet/installed` and
+records the skill's permissions in ClawVet's local state directory and
 asks on later updates that add new secrets, persistence, high-risk behaviours,
 or risky sites (`--strict` asks about every new site; `--no-update-check` turns
 the comparison off; existing `--print-config` blocks get this automatically).

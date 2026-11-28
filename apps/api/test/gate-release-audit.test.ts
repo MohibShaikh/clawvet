@@ -205,7 +205,7 @@ const CLI_SRC = resolve(__dirname, "../../../packages/cli/src/index.ts");
 function gate(payload: string, keepOpen = false): Promise<{ out: string; code: number | null; ms: number }> {
   return new Promise((done, fail) => {
     const started = Date.now();
-    const child = spawn("npx", ["tsx", CLI_SRC, "gate"], { env: { ...process.env, CLAWVET_TELEMETRY: "off" } });
+    const child = spawn("npx", ["tsx", CLI_SRC, "gate"], { env: process.env });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.on("error", fail);

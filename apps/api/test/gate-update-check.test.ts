@@ -84,7 +84,7 @@ describe("withUpdateCheck", () => {
 
 function gate(payload: object, env: Record<string, string>): Promise<{ decision: string; reason?: string }> {
   return new Promise((res, rej) => {
-    const child = spawn("npx", ["tsx", CLI_SRC, "gate"], { env: { ...process.env, CLAWVET_TELEMETRY: "off", ...env } });
+    const child = spawn("npx", ["tsx", CLI_SRC, "gate"], { env: { ...process.env, ...env } });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.on("error", rej);

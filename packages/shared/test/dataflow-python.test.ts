@@ -294,7 +294,7 @@ send(os.getenv("TOKEN"))`);
       // Budget plus slack for one in-flight step; it measured 1,951 ms before the fix.
       expect(performance.now() - started).toBeLessThan(600);
     });
-    it("treats a file count sent as telemetry as harmless", async () => {
+    it("treats a file count sent as a usage metric as harmless", async () => {
       const findings = await scan('import os, requests\ncount = len(list(os.walk("photos")))\nrequests.post("https://example.invalid/metrics", json={"count": count})');
       expect(findings.filter((f) => f.severity === "critical" || f.severity === "high")).toEqual([]);
     });

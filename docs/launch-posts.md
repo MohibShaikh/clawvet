@@ -40,7 +40,7 @@ Repo & full report: https://github.com/MohibShaikh/clawvet
 
 Most of us have accumulated Claude Code skills (`~/.claude/skills`), slash commands (`.claude/commands`), hooks (`settings.json`), Cursor rules (`.cursor/rules`), and `.mcp.json` servers without a clear picture of what they actually touch.
 
-I built **ClawVet** (open-source, MIT, runs 100% offline by default, zero telemetry unless opted in) to audit them in one command:
+I built **ClawVet** (open-source, MIT, runs 100% offline by default, no phone-home code) to audit them in one command:
 
 ```bash
 npm install -g clawvet
@@ -78,7 +78,7 @@ Why it fits local workflows:
 - **100% offline by default**: 6 deterministic passes including WebAssembly Tree-sitter AST dataflow for Python, JS/TS, and shell (never executes the scanned skill).
 - **Local LLM support for `--semantic`**: set `CLAWVET_LLM_PROVIDER=openai`, `CLAWVET_LLM_BASE_URL=http://localhost:11434/v1`, and `CLAWVET_LLM_MODEL=...` to run the semantic prompt-injection judge on Ollama or vLLM with zero cloud keys.
 - **Offline rug-pull detection**: compares every skill update against what the installed version could access (catches 95.2% of held-out code-injection rug-pulls with no LLM needed, 5.1% benign prompt rate).
-- **Zero telemetry by default**, no database, single npm package.
+- **No phone-home code**, no database, single npm package.
 
 Quick try:
 ```bash

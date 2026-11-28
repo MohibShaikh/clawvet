@@ -49,7 +49,6 @@ describe("0.16.2 CLI regressions", () => {
     writeFileSync(join(skillDir, ".clawvetignore"), "Known malicious IP\ndata_exfiltration\n");
 
     process.chdir(skillDir);
-    process.env.CLAWVET_TELEMETRY = "off";
     const logs: string[] = [];
     const errs: string[] = [];
     vi.spyOn(console, "log").mockImplementation((...args) => { logs.push(args.join(" ")); });

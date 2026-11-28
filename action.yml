@@ -84,6 +84,9 @@ runs:
         [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Invalid version: $version" >&2; exit 1; }
         prefix="$RUNNER_TEMP/clawvet-cli"
         npm install --prefix "$prefix" --no-save --ignore-scripts --no-audit --no-fund "clawvet@$version" >&2
+        # Check the registry signatures of everything installed and the
+        # provenance attestation clawvet is published with, before running it.
+        npm audit signatures --prefix "$prefix" >&2 || { echo "clawvet@$version failed npm signature verification" >&2; exit 1; }
         cli="$prefix/node_modules/clawvet/dist/index.js"
         set +e
         if [ "$CLAWVET_FORMAT" = sarif ]; then

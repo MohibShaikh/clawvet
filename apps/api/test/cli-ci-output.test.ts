@@ -32,7 +32,6 @@ const manifest = (name: string, body = "") => `---\nname: ${name}\ndescription: 
 function stdout(): () => string {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
-  process.env.CLAWVET_TELEMETRY = "off";
   return () => log.mock.calls.map((call) => call.join(" ")).join("\n");
 }
 

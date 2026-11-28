@@ -25,7 +25,6 @@ function makeTree(files: Record<string, string>): string {
 function captureConsole(): { stdout: () => string; stderr: () => string } {
   const out = vi.spyOn(console, "log").mockImplementation(() => {});
   const err = vi.spyOn(console, "error").mockImplementation(() => {});
-  process.env.CLAWVET_TELEMETRY = "off";
   return {
     stdout: () => out.mock.calls.map((c) => c.join(" ")).join("\n"),
     stderr: () => err.mock.calls.map((c) => c.join(" ")).join("\n"),

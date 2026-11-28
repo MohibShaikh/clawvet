@@ -6,11 +6,9 @@ import { rescore, scanSkill } from "@clawvet/shared";
 import { locateCapabilities, printScanResult } from "../output/terminal.js";
 import { printJsonResult } from "../output/json.js";
 import { printSarifResult } from "../output/sarif.js";
-import { sendTelemetry, hasBeenAsked, setTelemetry, isTelemetryEnabled, getScanCount } from "../telemetry.js";
 import { assembleSkill, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
 import { RULES } from "../policy.js";
-import { FEEDBACK_DISPLAY_URL } from "../feedback.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig } from "../semantic/judge.js";
 import { buildEvidence, classifyV2, createJudgeV2, type JudgedV2 } from "../semantic/judge2.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
@@ -353,36 +351,6 @@ export async function scanCommand(
     } else {
       printScanResult(result);
     }
-  }
-
-  // Telemetry: first-run opt-in prompt (only in interactive TTY)
-  const isInteractive = !options.quiet && options.format !== "json" && options.format !== "sarif";
-  if (isInteractive) {
-    if (!hasBeenAsked() && !isTelemetryEnabled() && process.stdin.isTTY) {
-      const readline = await import("node:readline");
-      const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
-      const answer = await new Promise<string>((resolve) => {
-        rl.question(
-          chalk.dim("Help improve ClawVet — send anonymous usage stats? (y/n) "),
-          (a) => { rl.close(); resolve(a.trim().toLowerCase()); }
-        );
-      });
-      setTelemetry(answer === "y" || answer === "yes");
-    }
-
-  }
-
-  // Await telemetry so it completes before any process.exit()
-  if (result.status === "complete") await sendTelemetry(result);
-
-  // Show feedback CTA every 5th scan (after increment)
-  if (isInteractive && getScanCount() % 5 === 0) {
-    console.log(
-      chalk.dim("  ") +
-      chalk.cyan("Got feedback? → ") +
-      chalk.underline.cyan(FEEDBACK_DISPLAY_URL)
-    );
-    console.log();
   }
 
   // Set the code and return rather than exit: process.exit() here cut piped

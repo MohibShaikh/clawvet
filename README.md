@@ -81,6 +81,13 @@ repos:
         # args: [--fail-on, medium]   # default is --fail-on high
 ```
 
+A tag can be moved, a commit SHA cannot. To pin both, use the full SHA the tag
+points at (`git ls-remote https://github.com/MohibShaikh/clawvet v0.18.0`) as
+`rev` for pre-commit and after the `@` for the Action, and keep the tag in a
+comment. `pre-commit autoupdate --freeze` writes the SHA for you. The Action
+checks the npm registry signatures and provenance of the `clawvet` package it
+installs (`npm audit signatures`) and fails if they don't verify.
+
 For a repository of skills, run `clawvet audit --dir skills --format json --fail-on high` in CI.
 
 ## How it works
@@ -122,7 +129,7 @@ All untrusted skill benchmarks run inside the no-network Docker sandbox ([benchm
 
 Full benchmark tables, tune vs test splits, MalSkillBench trade-offs, historical `0.9-0.15` corpora, and prior work are in [docs/benchmarks.md](docs/benchmarks.md).
 
-## Monorepo, development & telemetry
+## Monorepo and development
 
 The published npm package `clawvet` contains only `packages/cli` and `packages/shared`, with zero database, Redis, or OAuth dependencies.
 
@@ -162,20 +169,6 @@ GET    /api/v1/auth/github    # GitHub OAuth flow
 
 </details>
 
-<details>
-<summary>Opt-in telemetry details (off unless you opt in)</summary>
-
-Control with `CLAWVET_TELEMETRY=off` or `on` (stored in `~/.clawvet/config.json`). Never sent: raw skill names, file contents, source code, file paths, env vars, API keys, or PII.
-
-| Field | Example | Purpose |
-|---|---|---|
-| `deviceId` | `a1b2c3d4-...` | Random UUID, not tied to identity |
-| `scanCount` | `42` | Scans run on this device |
-| `ts`, `os`, `osVersion`, `cliVersion`, `environment` | `linux`, `0.17.0`, `production` | Runtime context (dev/CI filtered out) |
-| `skillHash` | `9f2a...` (SHA-256) | Hash of skill name (raw name never sent) |
-| `riskScore`, `riskGrade`, `findingsCount`, `cached` | `15`, `B`, `3`, `false` | Aggregate scan outcome |
-
-</details>
 
 ## License
 

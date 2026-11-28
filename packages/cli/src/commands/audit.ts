@@ -11,7 +11,6 @@ import {
   type AuditScanEntry,
 } from "../audit-scanners.js";
 import { printScanResult } from "../output/terminal.js";
-import { sendAuditTelemetry } from "../telemetry.js";
 
 const isDirectory = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 
@@ -71,7 +70,6 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
     ),
   );
 
-  const startedAt = Date.now();
   let totalScanned = 0;
   let totalThreats = 0;
   let incomplete = 0;
@@ -128,14 +126,6 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
       ),
     );
   }
-
-  // One session-level telemetry event for the whole audit (best-effort).
-  await sendAuditTelemetry({
-    skillsScanned: totalScanned,
-    findingsTotal: totalThreats,
-    grades,
-    durationMs: Date.now() - startedAt,
-  });
 
   const failOn = options.failOn;
   if (incomplete || (failOn && skills.some((result) => failsAt(result, failOn)))) process.exitCode = 1;

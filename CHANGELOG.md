@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- The CLI no longer contains any phone-home code. `telemetry.ts`, the first-run
+  "send anonymous usage stats?" prompt, the `CLAWVET_TELEMETRY` switch and the
+  `~/.clawvet/config.json` scan counter are gone. The only network calls left
+  are the ones you ask for: `--semantic`, `--osv` and `scan --remote`.
+- The GitHub Action runs `npm audit signatures` on the `clawvet` package it
+  installs and stops if the registry signatures or the provenance attestation
+  don't verify. The README now shows how to pin the Action and the pre-commit
+  hook to a commit SHA instead of a tag.
+- The `clawvet` and `clawvet-guard` skills no longer name a package-runner
+  command or example local paths. ClawHub's SkillSpector read the warning
+  "do not use npx clawvet" as an unpinned MCP server and flagged both listings.
+
 ## 0.18.0
 
 Multi-agent machine auditing, one-command `clawvet init`, sticky PR Permissions Diff GitHub Action comments, empirical launch report, and a zero-install client-side Web Playground.

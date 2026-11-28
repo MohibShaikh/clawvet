@@ -45,7 +45,7 @@ repo="$PWD"
 status=0
 while IFS= read -r skill; do
   [ -n "$skill" ] || continue
-  (cd "$here" && CLAWVET_TELEMETRY=off npm_config_ignore_scripts=true \
+  (cd "$here" && npm_config_ignore_scripts=true \
     npx --yes --package "clawvet@$version" -- \
     sh -c 'cd "$1" && shift && exec clawvet scan "$@"' sh "$repo" "${options[@]}" -- "$skill") || status=1
 done <<< "$skills"

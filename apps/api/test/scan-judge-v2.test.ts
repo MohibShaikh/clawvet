@@ -27,7 +27,6 @@ beforeAll(async () => {
   vi.stubEnv("CLAWVET_LLM_PROVIDER", "openai");
   vi.stubEnv("CLAWVET_LLM_BASE_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`);
   vi.stubEnv("CLAWVET_LLM_MODEL", "fake");
-  vi.stubEnv("CLAWVET_TELEMETRY", "off");
 });
 afterAll(() => { server.close(); vi.unstubAllEnvs(); });
 

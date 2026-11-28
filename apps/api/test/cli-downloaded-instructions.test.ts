@@ -27,7 +27,7 @@ async function gate(root: string, blockAt?: number) {
     if (blockAt !== undefined) args.push("--block-at", String(blockAt));
     const child = spawn("npx", args, {
       shell: process.platform === "win32",
-      env: { ...process.env, CLAWVET_TELEMETRY: "off" },
+      env: process.env,
     });
     let out = "", err = "";
     child.stdout.on("data", data => { out += data; });
