@@ -1,0 +1,66 @@
+# ClawVet in ClawScan
+
+[`clawscan.yml`](clawscan.yml) runs ClawVet as a [ClawScan](https://github.com/openclaw/clawscan) user-defined scanner. It uses the custom-command profile format from ClawScan's `docs/scanners.md`, "Profile scanner configuration", and was checked against ClawScan v0.4.0.
+
+The profile reads ClawVet's documented JSON output. The fields, exit codes and stability promise are in [`docs/json-schema.md`](../../docs/json-schema.md).
+
+## Run it
+
+1. Install the pinned ClawVet into the directory the profile mounts. Use the exact version, without install scripts, and check the registry signatures:
+
+   ```bash
+   sudo mkdir -p /opt/clawvet-0.19.0 && sudo chown "$USER" /opt/clawvet-0.19.0
+   npm install --prefix /opt/clawvet-0.19.0 --ignore-scripts --no-save clawvet@0.19.0
+   npm audit signatures --prefix /opt/clawvet-0.19.0
+   ```
+
+2. Run ClawScan with the profile:
+
+   ```bash
+   clawscan ./my-skill --config integrations/clawscan/clawscan.yml --profile clawvet
+   ```
+
+   ClawScan runs the command in its Docker sandbox and mounts `/opt/clawvet-0.19.0` read-only. The runtime image ships Node 24, and ClawVet needs Node 22 or later.
+
+3. Read `gate` and `gateRules` in the artifact, `./clawscan-results/artifact.json` by default.
+
+To pin another version, install it into a directory named for it and change the path in both places in `clawscan.yml`. Do not point the profile at `npx clawvet` or an unpinned global install: the scanner would change under you between runs, and `npx` would need the network inside the sandbox.
+
+## What the profile runs
+
+```text
+node /opt/clawvet-0.19.0/node_modules/clawvet/dist/index.js scan --format json -- <target>
+```
+
+- No `--semantic`, `--osv` or `--remote`. Those are the only ClawVet options that use the network, so this command never makes a request. ClawScan's Docker sandbox itself starts containers with `--network bridge`, so the sandbox does not enforce this; ClawVet's command line does.
+- No `--fail-on`. The result is in `verdict`, and an exit of 1 then always comes with a JSON report.
+- No API keys, so no `env` or `secretEnv`.
+- Targets `skill` and `plugin`. A plugin directory that ClawVet cannot scan exits 2 and ClawScan records the scanner as failed.
+
+## How results map
+
+| ClawVet | ClawScan | Why |
+|---|---|---|
+| `verdict: "malicious"` | gate rule `clawvet-malicious`, `block` | The findings themselves block: score 76 or more, or a known-bad indicator. |
+| `verdict: "suspicious"` | gate rule `clawvet-suspicious`, `warn` | Findings worth review, or inspection that was incomplete. |
+| `status: "failed"` | gate rule `clawvet-incomplete-inspection`, `warn` | Part of the skill went uninspected. It fires next to one of the two rules above, so the artifact says why. |
+| `verdict: "clean"` | no rule fires, `gate: "pass"` | Inspection complete and approved. |
+| exit 2, empty stdout | scanner `failed`, run `complete: false`, `gate: "error"` | ClawVet did not scan. ClawScan treats empty stdout as a failed scanner, and failed scanners never fire gate rules or count as clean. |
+
+For benchmarks, ClawScan takes a scanner's prediction from the top-level JSON keys `prediction`, `verdict` and `status`, in that order, and accepts `clean`, `suspicious` and `malicious` (`internal/runner/benchmark.go`, `predictionFromObject`, at v0.4.0). ClawVet's `verdict` holds exactly those labels. Its `status` (`complete` or `failed`) is not one of them, which is why `verdict` exists.
+
+## Checked locally
+
+Measured on 2026-11-28 with ClawScan v0.4.0 built from source and this profile file unchanged. ClawScan ran with `--sandbox off` inside a `node:22.16.0-slim` container started with `--network none`, so ClawVet had no network at all. Targets are fixtures committed to this repo.
+
+| Target | ClawVet exit | Scanner | Gate | Rules fired | ClawScan prediction |
+|---|---|---|---|---|---|
+| `apps/api/test/fixtures/benign-weather` | 0 | completed | pass | none | clean |
+| `apps/api/test/fixtures/sneaky-injection` | 0 | completed | warn | suspicious | suspicious |
+| `packages/cli/test/fixtures/split-payload` | 0 | completed | block | malicious | malicious |
+| `benchmarks/hard-negatives/curl-installer` | 1 | completed | warn | suspicious, incomplete-inspection | suspicious |
+| `apps/api/test/fixtures/malicious-stealer` | 1 | completed | block | malicious, incomplete-inspection | malicious |
+| a folder with no `SKILL.md` | 2 | failed | error | none | none, case abstains |
+| a plugin folder with `openclaw.plugin.json` | 2 | failed | error | none | none, case abstains |
+
+The prediction column comes from ClawScan's own `benchmarkCasePrediction` run on those artifacts.

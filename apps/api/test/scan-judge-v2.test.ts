@@ -79,11 +79,11 @@ describe("scan --semantic with judge v2", () => {
     expect(report.recommendation).toBe("warn");
   });
 
-  it("reports nothing and exits 1 when the judge's reply is not a verdict", async () => {
+  it("reports nothing and exits 2 when the judge's reply is not a verdict", async () => {
     reply = () => ({});
     const { report, code } = await scanJson(skill("Formats dates.\n"));
     expect(report).toBeUndefined();
-    expect(code).toBe(1);
+    expect(code).toBe(2);
   });
 
   it("agrees with the gate", async () => {

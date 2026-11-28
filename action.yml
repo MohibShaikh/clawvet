@@ -43,7 +43,7 @@ inputs:
 
 outputs:
   exit-code:
-    description: "The scan's exit code: 0 pass, 1 findings at fail-on or incomplete inspection"
+    description: "The scan's exit code: 0 pass, 1 findings at fail-on or incomplete inspection, 2 the scan could not run"
     value: ${{ steps.scan.outputs.exit-code }}
   sarif-file:
     description: "Path of the SARIF file, when one was written"

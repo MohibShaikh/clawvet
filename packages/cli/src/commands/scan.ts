@@ -14,6 +14,7 @@ import { buildEvidence, classifyV2, createJudgeV2, type JudgedV2 } from "../sema
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { createBaseline, loadBaselines, type SuppressedItem } from "../suppress.js";
 import { writeDocument } from "../review.js";
+import { EXIT_ERROR } from "../exit-codes.js";
 
 export interface ScanOptions {
   format?: "terminal" | "json" | "sarif";
@@ -124,7 +125,7 @@ export async function scanCommand(
     } catch (err) {
       console.error(`Semantic analysis unavailable: ${err instanceof Error ? err.message : "invalid configuration"} No scan was performed.`);
       console.error("Set ANTHROPIC_API_KEY, or CLAWVET_LLM_PROVIDER=openai with CLAWVET_LLM_MODEL and CLAWVET_LLM_BASE_URL for an OpenAI-compatible or local model.");
-      process.exitCode = 1;
+      process.exitCode = EXIT_ERROR;
       return;
     }
   }
@@ -152,7 +153,7 @@ export async function scanCommand(
       console.error(
         err instanceof Error ? err.message : "Failed to fetch remote skill"
       );
-      process.exit(1);
+      process.exit(EXIT_ERROR);
     }
   } else {
     const skillPath = resolve(target);
@@ -171,7 +172,7 @@ export async function scanCommand(
     if (!existsSync(skillFile) || statSync(skillFile).isDirectory()) {
       console.error(`Error: Cannot find SKILL.md at ${skillFile}`);
       console.error(`Hint: If this is a directory of skills, use 'clawvet audit --dir ${target}' instead.`);
-      process.exit(1);
+      process.exit(EXIT_ERROR);
     }
 
     skillRoot = skillDir || dirname(skillFile);
@@ -246,12 +247,12 @@ export async function scanCommand(
   // Baselines bind to files in a local bundle; a remote scan has none.
   if ((options.baseline || options.writeBaseline) && !skillRoot) {
     console.error("Baselines need a local skill folder or SKILL.md; --remote has no files to bind to.");
-    process.exitCode = 1;
+    process.exitCode = EXIT_ERROR;
     return;
   }
   if (options.writeBaseline && !options.reason?.trim()) {
     console.error("--write-baseline needs --reason: say why these findings are accepted.");
-    process.exitCode = 1;
+    process.exitCode = EXIT_ERROR;
     return;
   }
   const passes: PassOptions = { skillRoot, ...(options.osv ? { osv: { cache: options.osvCache } } : {}) };
@@ -259,7 +260,7 @@ export async function scanCommand(
     try { passes.baseline = loadBaselines(options.baseline, { skillRoot: skillRoot! }); }
     catch (err) {
       console.error(err instanceof Error ? err.message : "Cannot load baseline");
-      process.exitCode = 1;
+      process.exitCode = EXIT_ERROR;
       return;
     }
   }
@@ -293,7 +294,7 @@ export async function scanCommand(
   } catch (err) {
     if (!judging) throw err;
     console.error(`Semantic analysis failed: ${err instanceof Error ? err.message : "unknown error"} No result was reported.`);
-    process.exitCode = 1;
+    process.exitCode = EXIT_ERROR;
     return;
   }
   const finished = await finishScan(scanned, assembly, osv, passes);
@@ -308,7 +309,7 @@ export async function scanCommand(
       console.error(`Wrote baseline accepting ${scanned.findings.length} findings and ${assembly.coverage.issues.length + assembly.coverage.warnings.length} coverage gaps to ${options.writeBaseline}.`);
     } catch (err) {
       console.error(`Cannot write baseline: ${err instanceof Error ? err.message : "unknown error"}`);
-      process.exitCode = 1;
+      process.exitCode = EXIT_ERROR;
       return;
     }
   }
@@ -323,7 +324,7 @@ export async function scanCommand(
     try { judged = await judgeV2(content, evidence); }
     catch (err) {
       console.error(`Semantic analysis failed: ${err instanceof Error ? err.message : "unknown error"} No result was reported.`);
-      process.exitCode = 1;
+      process.exitCode = EXIT_ERROR;
       return;
     }
     const toAction = { approve: "allow", warn: "warn", block: "block" } as const;

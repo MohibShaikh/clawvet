@@ -1,4 +1,4 @@
-import { Command, InvalidArgumentError, Option } from "commander";
+import { Command, type CommanderError, InvalidArgumentError, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import { reviewCommand, approveCommand } from "./commands/review.js";
 import { gateCommand } from "./commands/gate.js";
 import { initCommand, claudeHookCommand } from "./commands/init.js";
 import { FEEDBACK_URL, FEEDBACK_DISPLAY_URL } from "./feedback.js";
+import { EXIT_ERROR } from "./exit-codes.js";
 
 // Open a URL in the user's browser without going through a shell. Using
 // execFile (not exec) means the URL is passed as an argument, never
@@ -65,6 +66,17 @@ function parseOnError(value: string): "warn" | "ignore" {
   return value;
 }
 
+// A scan that never ran exits 2, so a caller can tell it from a scan that
+// ran and failed (1). Bad arguments count: nothing was scanned.
+function scanUsageError(err: CommanderError): never {
+  process.exit(err.exitCode === 0 ? 0 : EXIT_ERROR);
+}
+
+function scanCrashed(err: unknown): void {
+  console.error(`clawvet scan failed: ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = EXIT_ERROR;
+}
+
 const program = new Command();
 
 program
@@ -113,7 +125,7 @@ program
   .command("scan")
   .description("Scan a skill for security threats")
   .argument("<target>", "Path to skill folder or SKILL.md file")
-  .option("--format <format>", "Output format: terminal, json, or sarif", "terminal")
+  .addOption(new Option("--format <format>", "Output format").choices(["terminal", "json", "sarif"]).default("terminal"))
   .addOption(new Option("--fail-on <severity>", "Exit 1 if findings at this severity or above").choices(["critical", "high", "medium", "low"]))
   .option("--semantic", "Add an LLM judge with your own key (ANTHROPIC_API_KEY, or CLAWVET_LLM_* for OpenAI-compatible and local models)")
   .option("--semantic-runs <n>", "Judge runs to majority-vote (1-5)", parseRuns)
@@ -126,12 +138,13 @@ program
   .option("--osv", "Look up pinned dependencies on OSV.dev (network)")
   .option("--osv-cache", "Cache OSV results under ~/.cache/clawvet")
   .option("--remote", "Fetch skill from ClawHub by name instead of local path")
-  .option("-q, --quiet", "Suppress all output, exit code only (0=pass, 1=fail)")
+  .option("-q, --quiet", "Suppress all output, exit code only (0=pass, 1=fail, 2=could not scan)")
   .option("--strict", "Fail on every gap in inspection coverage, not only clear evidence")
   .option("--subscribe", "Open a prefilled GitHub issue to send feedback")
+  .exitOverride(scanUsageError)
   .action(async (target, opts) => {
     if (opts.subscribe) {
-      console.log(`Opening ${FEEDBACK_DISPLAY_URL} ...`);
+      console.error(`Opening ${FEEDBACK_DISPLAY_URL} ...`);
       openUrl(FEEDBACK_URL);
     }
     await scanCommand(target, {
@@ -150,7 +163,7 @@ program
       remote: opts.remote,
       quiet: opts.quiet,
       strict: opts.strict,
-    });
+    }).catch(scanCrashed);
   });
 
 program

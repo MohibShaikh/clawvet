@@ -55,9 +55,10 @@ describe("CLI integration", { timeout: 30000 }, () => {
     expect(stdout).toContain("watch");
   });
 
-  it("clawvet scan with nonexistent path exits 1", async () => {
-    const { exitCode } = await run("scan /nonexistent/path/to/skill");
-    expect(exitCode).toBe(1);
+  it("clawvet scan with nonexistent path exits 2: the scan did not run", async () => {
+    const { stdout, exitCode } = await run("scan /nonexistent/path/to/skill --format json");
+    expect(exitCode).toBe(2);
+    expect(stdout).toBe("");
   });
 
   it("clawvet scan benign-weather --format json produces valid JSON", async () => {

@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/openclaw/clawscan/v0.4.0/schemas/clawscan.schema.json
+#
+# ClawVet as a ClawScan user-defined scanner. See README.md in this directory.
+# Install the pinned version first:
+#   npm install --prefix /opt/clawvet-0.19.0 --ignore-scripts --no-save clawvet@0.19.0
+# To pin another version, change the directory name in both places below.
+
+version: 1
+
+profiles:
+  clawvet:
+    sandbox:
+      mounts:
+        - /opt/clawvet-0.19.0
+    scanners:
+      - id: clawvet
+        # Static scan only: no --semantic, --osv or --remote, so ClawVet makes
+        # no network requests. No --fail-on either: the verdict field carries
+        # the result, and exit 1 always comes with a JSON report.
+        command: node /opt/clawvet-0.19.0/node_modules/clawvet/dist/index.js scan --format json -- {{target}}
+        targets:
+          - skill
+          - plugin
+        gate:
+          rules:
+            - id: clawvet-malicious
+              path: verdict
+              equals: malicious
+              action: block
+            - id: clawvet-suspicious
+              path: verdict
+              equals: suspicious
+              action: warn
+            - id: clawvet-incomplete-inspection
+              path: status
+              equals: failed
+              action: warn

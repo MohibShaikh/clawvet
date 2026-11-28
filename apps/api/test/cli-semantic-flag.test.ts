@@ -36,7 +36,7 @@ describe("CLI semantic flag wiring", () => {
 
     try {
       await scanCommand(skillPath, { format: "json", semantic: true });
-      expect(process.exitCode).toBe(1);
+      expect(process.exitCode).toBe(2);
       expect(scanSkillMock).not.toHaveBeenCalled();
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -30,6 +30,8 @@ clawvet scan ./my-skill/
 clawvet scan ./my-skill/ --format json --fail-on high
 ```
 
+`scan --format json` has a versioned schema and fixed exit codes: 0 pass, 1 the scan ran and failed, 2 the scan could not run. See [docs/json-schema.md](docs/json-schema.md). To run ClawVet as a ClawScan scanner, see [integrations/clawscan](integrations/clawscan/README.md).
+
 Install globally rather than running `npx clawvet`: a fresh `npx` fetch executes whatever version the registry serves at that moment, and cache cleanup breaks `gate` configs. Update deliberately with `npm update -g clawvet`, and verify signed npm provenance with `npm view clawvet dist.attestations`.
 
 ## Install-time gate & update checks
