@@ -157,11 +157,12 @@ describe("clawvet gate - OpenClaw installPolicy contract", { timeout: 30000 }, (
     expect(res.reason).toMatch(/SKILL\.md/i);
   });
 
-  it("still allows a plugin target with no SKILL.md", async () => {
+  it("blocks a plugin target with no plugin manifest", async () => {
     const req = JSON.parse(request(stage(undefined)));
     req.targetType = "plugin";
     const res = await gate(JSON.stringify(req));
-    expect(res.decision).toBe("allow");
+    expect(res.decision).toBe("block");
+    expect(res.reason).toMatch(/plugin manifest/i);
   });
 
   it("findings use installPolicy severities, never ClawVet's own", async () => {
@@ -175,9 +176,9 @@ describe("clawvet gate - OpenClaw installPolicy contract", { timeout: 30000 }, (
     }
   });
 
-  it("--print-config emits skill-only targets, exec source, and no symlinked paths", async () => {
+  it("--print-config emits skill and plugin targets, exec source, and no symlinked paths", async () => {
     const cfg = JSON.parse(await run(["gate", "--print-config"]));
-    expect(cfg.security.installPolicy.targets).toEqual(["skill"]);
+    expect(cfg.security.installPolicy.targets).toEqual(["skill", "plugin"]);
     expect(cfg.security.installPolicy.exec.source).toBe("exec");
     for (const p of [cfg.security.installPolicy.exec.command, cfg.security.installPolicy.exec.args[0]]) {
       expect(realpathSync(p)).toBe(p);
