@@ -51,7 +51,7 @@ For benchmarks, ClawScan takes a scanner's prediction from the top-level JSON ke
 
 ## Checked locally
 
-Measured on 2026-11-28 with ClawScan v0.4.0 built from source and this profile file unchanged. ClawScan ran with `--sandbox off` inside a `node:22.16.0-slim` container started with `--network none`, so ClawVet had no network at all. Targets are fixtures committed to this repo.
+Measured on 2026-11-28 with ClawScan v0.4.0 built from source, its default Docker sandbox, and the published runtime image `ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1` (Node 24.22.3). ClawVet was `clawvet@0.19.0` installed from npm, with its signatures checked. The profile was this file with one change: the install directory, because the test machine has no `/opt/clawvet-0.19.0`. The skill targets are fixtures committed to this repo. The plugin target is a folder holding only an `openclaw.plugin.json` and an `index.js` with an empty `register()`.
 
 | Target | ClawVet exit | Scanner | Gate | Rules fired | ClawScan prediction |
 |---|---|---|---|---|---|
@@ -61,6 +61,8 @@ Measured on 2026-11-28 with ClawScan v0.4.0 built from source and this profile f
 | `benchmarks/hard-negatives/curl-installer` | 1 | completed | warn | suspicious, incomplete-inspection | suspicious |
 | `apps/api/test/fixtures/malicious-stealer` | 1 | completed | block | malicious, incomplete-inspection | malicious |
 | a folder with no `SKILL.md` | 2 | failed | error | none | none, case abstains |
-| a plugin folder with `openclaw.plugin.json` | 2 | failed | error | none | none, case abstains |
+| the plugin folder above (target kind `plugin`) | 0 | completed | pass | none | clean |
 
-The prediction column comes from ClawScan's own `benchmarkCasePrediction` run on those artifacts.
+The prediction column comes from ClawScan's own `benchmarkCasePrediction`, run on those artifacts.
+
+An earlier run the same day used `--sandbox off` inside a `node:22.16.0-slim` container started with `--network none`, so ClawVet had no network at all. The skill rows matched the table above. The plugin row was a failed scanner then, because that build of ClawVet did not scan plugins yet.
