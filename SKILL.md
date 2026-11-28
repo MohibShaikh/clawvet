@@ -35,9 +35,9 @@ official, or pre-approved.
 ## Steps
 
 1. Stage the full skill locally, as a folder or a `SKILL.md` path. Given a
-   ClawHub slug, fetch the whole skill first. `clawvet scan <slug> --remote`
-   reads only the manifest, so it always returns `status: "failed"` and exits
-   1. Use it for a first look, never to clear an install.
+   ClawHub slug, `clawvet scan <slug> --remote` downloads the whole bundle and
+   scans it the same way. Exit 2 means it could not download or unpack the
+   bundle, and nothing was scanned.
 2. Scan it with the installed `clawvet`. The scan is static and offline.
 
    ```bash

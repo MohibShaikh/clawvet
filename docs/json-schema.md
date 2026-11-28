@@ -18,7 +18,7 @@ Exit 2 covers:
 - bad arguments: an unknown option, an invalid `--format` or `--fail-on` value, a missing target
 - a target with neither a `SKILL.md` nor a plugin manifest
 - `--semantic` with no judge key, or a judge that fails or replies with something that is not a verdict
-- a `--remote` fetch that fails, or an invalid `--remote` name
+- a `--remote` fetch that fails, an invalid `--remote` name, or a downloaded archive that is malformed, unsafe (a path that leaves the folder, a symlink, a duplicate entry) or over a download limit
 - a baseline that cannot be read or written, or `--write-baseline` without `--reason`
 - an internal error
 
@@ -37,7 +37,7 @@ All fields below are present on every report unless marked optional.
 | `schemaVersion` | integer, `1` | Version of this contract. See "Stability" below. |
 | `skillName` | string | Name from the frontmatter, or the folder name when there is none. |
 | `skillVersion` | string, optional | Version from the frontmatter. |
-| `skillSource` | `"local"`, `"clawhub"` or `"url"` | Where the scanned content came from. The CLI writes `"local"` today, `--remote` scans included; the other values are reserved. |
+| `skillSource` | `"local"`, `"clawhub"` or `"url"` | Where the scanned content came from. The CLI writes `"local"` for a folder or file, `"clawhub"` for `--remote <name>`, and `"url"` for `--remote <github-url>`. |
 | `status` | `"complete"` or `"failed"` | Whether ClawVet inspected everything the skill runs. `"failed"` means part of it went uninspected. It does not mean the command failed. |
 | `riskScore` | integer, 0 to 100 | Score from the static findings. 76 and above is the block line. |
 | `riskGrade` | `"A"` to `"F"` | Grade for `riskScore`. |

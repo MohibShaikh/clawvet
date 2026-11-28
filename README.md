@@ -28,6 +28,9 @@ clawvet scan ./my-skill/
 
 # JSON output for CI/CD
 clawvet scan ./my-skill/ --format json --fail-on high
+
+# Download a whole bundle from ClawHub (or a GitHub URL) and scan it
+clawvet scan weather-forecast --remote
 ```
 
 `scan --format json` has a versioned schema and fixed exit codes: 0 pass, 1 the scan ran and failed, 2 the scan could not run. See [docs/json-schema.md](docs/json-schema.md). To run ClawVet as a ClawScan scanner, see [integrations/clawscan](integrations/clawscan/README.md).

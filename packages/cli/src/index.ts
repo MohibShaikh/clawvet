@@ -137,7 +137,7 @@ program
   .option("--expires <iso>", "Expiry for --write-baseline entries, e.g. 2027-01-01T00:00:00Z")
   .option("--osv", "Look up pinned dependencies on OSV.dev (network)")
   .option("--osv-cache", "Cache OSV results under ~/.cache/clawvet")
-  .option("--remote", "Fetch skill from ClawHub by name instead of local path")
+  .option("--remote", "Download the whole bundle from ClawHub (name or owner/name) or a GitHub URL, then scan it")
   .option("-q, --quiet", "Suppress all output, exit code only (0=pass, 1=fail, 2=could not scan)")
   .option("--strict", "Fail on every gap in inspection coverage, not only clear evidence")
   .option("--subscribe", "Open a prefilled GitHub issue to send feedback")

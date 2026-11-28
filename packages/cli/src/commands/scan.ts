@@ -9,13 +9,13 @@ import { printSarifResult } from "../output/sarif.js";
 import { assembleSkill, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
-import { RULES } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig } from "../semantic/judge.js";
 import { buildEvidence, classifyV2, createJudgeV2, type JudgedV2 } from "../semantic/judge2.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { createBaseline, loadBaselines, type SuppressedItem } from "../suppress.js";
 import { writeDocument } from "../review.js";
 import { EXIT_ERROR } from "../exit-codes.js";
+import { fetchRemoteBundle } from "../remote.js";
 
 export interface ScanOptions {
   format?: "terminal" | "json" | "sarif";
@@ -31,77 +31,11 @@ export interface ScanOptions {
   osv?: boolean;
   osvCache?: boolean;
   remote?: boolean;
+  /** Set by the --remote path: the slug or repo the bundle came from. */
+  remoteName?: string;
+  remoteSource?: "clawhub" | "url";
   quiet?: boolean;
   strict?: boolean;
-}
-
-const SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-
-async function readRemoteResponse(res: Response): Promise<string> {
-  const reader = res.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > ASSEMBLY_LIMITS.fileBytes) {
-        await reader.cancel();
-        throw new Error("Remote manifest exceeds the 256 KiB inspection limit");
-      }
-      chunks.push(chunk.value);
-    }
-    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-async function fetchRemoteSkill(slug: string): Promise<string> {
-  if (!SLUG_PATTERN.test(slug)) {
-    throw new Error(
-      `Invalid skill name "${slug}". Must be 1-64 chars, alphanumeric + dash/underscore.`
-    );
-  }
-
-  const encoded = encodeURIComponent(slug);
-  // The ClawHub catalog API returns the skill record as JSON, with the full
-  // SKILL.md content in `skill.description`. The other sources serve raw
-  // markdown. Try the catalog first, then fall back to raw endpoints.
-  const sources: Array<{ url: string; json: boolean }> = [
-    { url: `https://clawhub.ai/api/v1/skills/${encoded}`, json: true },
-    { url: `https://clawhub.ai/api/v1/skills/${encoded}/raw`, json: false },
-    {
-      url: `https://raw.githubusercontent.com/openclaw/skills/main/${encoded}/SKILL.md`,
-      json: false,
-    },
-  ];
-
-  for (const { url, json } of sources) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) continue;
-
-      const text = await readRemoteResponse(res);
-      if (!json) return text;
-
-      const body = JSON.parse(text) as {
-        skill?: { description?: string };
-      };
-      const content = body?.skill?.description;
-      if (typeof content === "string" && content.includes("---")) {
-        return content;
-      }
-    } catch {
-      // try next
-    }
-  }
-
-  throw new Error(
-    `Could not fetch skill "${slug}" from ClawHub. Check the skill name and try again.`
-  );
 }
 
 export async function scanCommand(
@@ -130,6 +64,8 @@ export async function scanCommand(
       return;
     }
   }
+  // The judge is resolved first so a missing key fails before any download.
+  if (options.remote) return scanRemote(target, options);
   let content: string;
   let assembly: AssemblyResult | undefined;
   let fallbackName: string | undefined;
@@ -138,27 +74,7 @@ export async function scanCommand(
   // A directory with no SKILL.md and a plugin manifest is scanned as a plugin.
   let plugin = false;
 
-  if (options.remote) {
-    try {
-      process.stderr.write(`Fetching "${target}" from ClawHub...\n`);
-      content = await fetchRemoteSkill(target);
-      fallbackName = target;
-      assembly = {
-        content,
-        coverage: {
-          complete: false,
-          files: [{ path: "SKILL.md", startLine: 1, endLine: content.split("\n").length }],
-          issues: [{ path: target, rule: "remote-manifest", reason: RULES["remote-manifest"].message }],
-          warnings: [],
-        },
-      };
-    } catch (err) {
-      console.error(
-        err instanceof Error ? err.message : "Failed to fetch remote skill"
-      );
-      process.exit(EXIT_ERROR);
-    }
-  } else {
+  { // A local folder or SKILL.md; --remote arrives here with its extracted bundle.
     const skillPath = resolve(target);
     let skillFile = skillPath;
     let skillDir: string | undefined;
@@ -191,7 +107,7 @@ export async function scanCommand(
     skillRoot = skillDir || dirname(skillFile);
     assembly = plugin ? assemblePlugin(skillRoot, pluginInfo) : assembleSkill(skillRoot, undefined, basename(skillFile));
     content = assembly.content;
-    fallbackName = plugin ? pluginInfo?.id ?? basename(skillRoot) : basename(dirname(skillFile));
+    fallbackName = plugin ? pluginInfo?.id ?? options.remoteName ?? basename(skillRoot) : options.remoteName ?? basename(dirname(skillFile));
   }
 
   // Load .clawvetban — block skills by name, author, or slug (even without frontmatter)
@@ -204,7 +120,7 @@ export async function scanCommand(
 
     const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     const fmText = fmMatch ? fmMatch[1].toLowerCase() : "";
-    const targetLower = target.toLowerCase();
+    const targetLower = (options.remoteName ?? target).toLowerCase();
     const fallbackLower = (fallbackName ?? "").toLowerCase();
     for (const ban of banEntries) {
       if (
@@ -257,12 +173,6 @@ export async function scanCommand(
     }
   }
 
-  // Baselines bind to files in a local bundle; a remote scan has none.
-  if ((options.baseline || options.writeBaseline) && !skillRoot) {
-    console.error("Baselines need a local skill folder or SKILL.md; --remote has no files to bind to.");
-    process.exitCode = EXIT_ERROR;
-    return;
-  }
   if (options.writeBaseline && !options.reason?.trim()) {
     console.error("--write-baseline needs --reason: say why these findings are accepted.");
     process.exitCode = EXIT_ERROR;
@@ -363,6 +273,7 @@ export async function scanCommand(
   // what it accepted.
   const result = {
     ...covered,
+    ...(options.remoteSource ? { skillSource: options.remoteSource } : {}),
     ...(suppressed.length ? { suppressed } : {}),
     ...(plugin ? { target: "plugin" as const, advisory } : {}),
   };
@@ -389,4 +300,37 @@ export async function scanCommand(
 
   const failOn = options.failOn || (options.quiet ? "high" : undefined);
   if (failOn && failsAt(result, failOn)) process.exitCode = 1;
+}
+
+// Download the whole bundle into a private temp dir and scan it as a local
+// folder, so a complete remote bundle can pass. Fetch, archive and limit
+// problems mean nothing was inspected: exit 2 with empty stdout.
+async function scanRemote(target: string, options: ScanOptions): Promise<void> {
+  let bundle: Awaited<ReturnType<typeof fetchRemoteBundle>>;
+  try {
+    bundle = await fetchRemoteBundle(target, { log: (line) => process.stderr.write(line) });
+  } catch (err) {
+    console.error(`Remote scan did not run: ${err instanceof Error ? err.message : "fetch failed"}`);
+    process.exitCode = EXIT_ERROR;
+    return;
+  }
+  // Remove the download on every way out: return, throw, process.exit (the
+  // ban list exits directly) and Ctrl-C.
+  const interrupted = (signal: NodeJS.Signals) => { bundle.cleanup(); process.exit(signal === "SIGINT" ? 130 : 143); };
+  process.once("SIGINT", interrupted);
+  process.once("SIGTERM", interrupted);
+  process.once("exit", bundle.cleanup);
+  try {
+    if (!existsSync(join(bundle.root, "SKILL.md")) && !detectPlugin(bundle.root)) {
+      console.error(`Remote scan did not run: the downloaded bundle for "${target}" has no SKILL.md or plugin manifest at its root.`);
+      process.exitCode = EXIT_ERROR;
+      return;
+    }
+    await scanCommand(bundle.root, { ...options, remote: false, remoteName: bundle.name, remoteSource: bundle.source });
+  } finally {
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
+    process.off("exit", bundle.cleanup);
+    bundle.cleanup();
+  }
 }
