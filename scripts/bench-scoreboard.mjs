@@ -61,11 +61,17 @@ function sha256Tree(root) {
   return { sha256: hash.digest("hex"), files };
 }
 
-function sandbox(env, args) {
-  const started = Date.now();
-  const res = spawnSync(SANDBOX, args, { cwd: REPO, env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] });
-  if (res.status !== 0) throw new Error(`sandbox run failed (${res.status}): ${args.join(" ")}`);
-  return Math.round((Date.now() - started) / 1000);
+// Runs one stage in the sandbox unless its output is already in the run
+// directory, and returns the stage's measured wall-clock seconds either way.
+function stage(out, env, args) {
+  const timing = `${out}.seconds`;
+  if (!existsSync(out)) {
+    const started = Date.now();
+    const res = spawnSync(SANDBOX, args, { cwd: REPO, env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] });
+    if (res.status !== 0) throw new Error(`sandbox run failed (${res.status}): ${args.join(" ")}`);
+    writeFileSync(timing, String(Math.round((Date.now() - started) / 1000)));
+  }
+  return existsSync(timing) ? Number(readFileSync(timing, "utf8")) : null;
 }
 
 // ---- Provenance --------------------------------------------------------------
@@ -111,10 +117,8 @@ async function ensureSkillTrustBench() {
 async function runSkillTrustBench() {
   await ensureSkillTrustBench();
   const out = join(runDir, "stb-tune.jsonl");
-  if (!existsSync(out)) {
-    board.runtimeSeconds.skillTrustBenchTune = sandbox({ SKILLS: join(STB, "tune"), OUT: runDir, MEM: "8g" },
-      ["npx", "tsx", "benchmarks/security-signals/run.mts", "/skills", "/out/stb-tune.jsonl"]);
-  }
+  board.runtimeSeconds.skillTrustBenchTune = stage(out, { SKILLS: join(STB, "tune"), OUT: runDir, MEM: "8g" },
+    ["npx", "tsx", "benchmarks/security-signals/run.mts", "/skills", "/out/stb-tune.jsonl"]);
   const scored = JSON.parse(sh("python3", ["-I", join(REPO, "benchmarks/security-signals/score-skilltrustbench.py"), join(STB, "tune-labels.json"), out, "--json"]));
   board.benchmarks.skillTrustBench = {
     dataset: `${STB_REPO}@${STB_REV} (CC BY-NC-SA 4.0)`,
@@ -137,13 +141,11 @@ function msbProvenance() {
 }
 
 function runMalSkillBench() {
-  const prov = sh("npx", ["tsx", "benchmarks/gate-eval/evaluate.mts", "-", "-"], { env: { ...process.env, PROVENANCE_ONLY: "1" } }).trim();
+  const prov = sh("npx", ["tsx", "benchmarks/gate-eval/evaluate.mts", msbSkills, "-"], { env: { ...process.env, PROVENANCE_ONLY: "1" } }).trim();
   const halves = includeMsbTest ? ["tune", "test"] : ["tune"];
   const out = join(runDir, includeMsbTest ? "msb-all.jsonl" : "msb-tune.jsonl");
-  if (!existsSync(out)) {
-    board.runtimeSeconds.malSkillBench = sandbox({ SKILLS: msbSkills, OUT: runDir, MEM: "8g", PROVENANCE: prov, ...(includeMsbTest ? {} : { HALF: "tune" }) },
-      ["npx", "tsx", "benchmarks/gate-eval/evaluate.mts", "/skills", `/out/${out.split("/").pop()}`]);
-  }
+  board.runtimeSeconds.malSkillBench = stage(out, { SKILLS: msbSkills, OUT: runDir, MEM: "8g", PROVENANCE: prov, ...(includeMsbTest ? {} : { HALF: "tune" }) },
+    ["npx", "tsx", "benchmarks/gate-eval/evaluate.mts", "/skills", `/out/${out.split("/").pop()}`]);
   const result = {};
   for (const half of halves) {
     const { counts } = JSON.parse(sh("node", [join(REPO, "benchmarks/gate-eval/report.mjs"), out, half, "--json"]));
@@ -162,10 +164,8 @@ function runMalSkillBench() {
 // ---- Capability diff: benign ClawHub updates and MalSkillBench rug-pulls ------------
 function runCapabilityDiff() {
   const out = join(runDir, "capdiff.jsonl");
-  if (!existsSync(out)) {
-    board.runtimeSeconds.capabilityDiff = sandbox({ SKILLS: CLAWHUB, MSB: msbSkills, OUT: runDir, MEM: "8g", MSB_HALF: "tune" },
-      ["npx", "tsx", "benchmarks/capability-diff/measure.mts", "/skills", "/msb", "/out/capdiff.jsonl"]);
-  }
+  board.runtimeSeconds.capabilityDiff = stage(out, { SKILLS: CLAWHUB, MSB: msbSkills, OUT: runDir, MEM: "8g", MSB_HALF: "tune" },
+    ["npx", "tsx", "benchmarks/capability-diff/measure.mts", "/skills", "/msb", "/out/capdiff.jsonl"]);
   const rows = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const ok = rows.filter((r) => !r.error);
   const benign = ok.filter((r) => r.set === "benign");
@@ -239,7 +239,8 @@ function markdown(b) {
     for (const [label, x] of Object.entries(r.result)) lines.push(`| ${label} | ${x.pairs} | ${x.gateStoppedPct}% | ${x.gatePlusDiffStoppedPct}% |`);
     lines.push("");
   }
-  lines.push("## Runtime", "", Object.entries(b.runtimeSeconds).map(([k, v]) => `- ${k}: ${v} s`).join("\n") || "- reused cached runs", "");
+  lines.push("## Runtime", "", "Measured wall-clock seconds per sandbox stage, and for the invocation that wrote this file.", "",
+    Object.entries(b.runtimeSeconds).map(([k, v]) => `- ${k}: ${v ?? "not recorded"} s`).join("\n"), "");
   return lines.join("\n");
 }
 
@@ -251,7 +252,7 @@ if ((only.has("msb") || only.has("capdiff")) && !existsSync(join(msbSkills, "mal
 }
 if (only.has("msb")) runMalSkillBench();
 if (only.has("capdiff")) runCapabilityDiff();
-board.runtimeSeconds.total = Math.round((Date.now() - started) / 1000);
+board.runtimeSeconds.thisInvocation = Math.round((Date.now() - started) / 1000);
 writeFileSync(join(REPO, "docs/scoreboard.json"), `${JSON.stringify(board, null, 2)}\n`);
 writeFileSync(join(REPO, "docs/scoreboard.md"), markdown(board));
-log(`wrote docs/scoreboard.json and docs/scoreboard.md (${board.runtimeSeconds.total} s)`);
+log(`wrote docs/scoreboard.json and docs/scoreboard.md (${board.runtimeSeconds.thisInvocation} s)`);
