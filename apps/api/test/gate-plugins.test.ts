@@ -339,9 +339,9 @@ describe("plugin config and scan", { timeout: 30000 }, () => {
     expect(result.coverage.files.map((f: { path: string }) => f.path)).toContain("dist/server.js");
   });
 
-  it("still reports a directory with neither SKILL.md nor a plugin manifest", async () => {
+  it("exits 2 for a directory with neither SKILL.md nor a plugin manifest: nothing was scanned", async () => {
     const { err, code } = await run(["scan", stage({ "README.md": "placeholder\n" })]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(err).toMatch(/Cannot find SKILL\.md/);
   });
 });
