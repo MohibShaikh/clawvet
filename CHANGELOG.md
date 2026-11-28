@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- `clawvet gate` now covers OpenClaw plugins. `--print-config` emits
+  `targets: ["skill", "plugin"]` (still `["skill"]` with `--approval`, since
+  approvals bind to a `SKILL.md`). Before, a plugin with no `SKILL.md` was
+  allowed without a scan.
+- Plugin package, bundle and git requests are scanned with `node_modules`
+  skipped, under 4 MiB per file, 8 MiB total, 4,096 entries and depth 24. Over
+  a limit, a symlink leaving the plugin, unreadable content, or a scan predicted
+  to miss the host timeout all block. The npm preflight file and the
+  dependency-tree request are allowed with a note on stderr: OpenClaw always
+  sends the unpacked package before committing, and installs dependencies
+  with `--ignore-scripts`. Other plugin request shapes fail closed.
+- Plugin code has its own coverage rules (`plugin-process`, `plugin-eval`,
+  `plugin-fetch-run`, `plugin-docs`, `plugin-reference`). Line-rule findings in
+  plugin JavaScript, README and JSON are reported as advisory; dataflow,
+  known indicators, typosquat and OSV hits, and critical exfiltration, mining,
+  tampering and reverse-shell rules still decide. Measured on 30 published
+  `@openclaw/*` npm plugins: 27 allow, 3 warn, 0 block.
+- Plugin updates go through the same capability diff as skills, keyed by
+  plugin id. `registerHttpRoute` and prompt hooks are recorded as
+  capabilities, so an update that adds one asks.
+- `clawvet scan <dir>` scans a plugin folder that has no `SKILL.md`. JSON adds
+  `target: "plugin"` and `advisory`; SARIF is unchanged.
+- Bundle assembly is no longer quadratic in bundle size: an 8 MB bundle took
+  24 s to assemble. On 949 ClawHub skill versions the assembled output is
+  byte-identical and total time fell from 38.5 s to 32.0 s (measured).
 - `scan --format json` has a documented, versioned schema
   (`docs/json-schema.md`, `docs/clawvet-scan.schema.json`). Every report
   carries `schemaVersion: 1`, and within a version fields are only added.

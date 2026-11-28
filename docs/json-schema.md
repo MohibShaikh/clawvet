@@ -16,7 +16,7 @@ Read the exit code first.
 Exit 2 covers:
 
 - bad arguments: an unknown option, an invalid `--format` or `--fail-on` value, a missing target
-- a target with no `SKILL.md`
+- a target with neither a `SKILL.md` nor a plugin manifest
 - `--semantic` with no judge key, or a judge that fails or replies with something that is not a verdict
 - a `--remote` fetch that fails, or an invalid `--remote` name
 - a baseline that cannot be read or written, or `--write-baseline` without `--reason`
@@ -49,6 +49,8 @@ All fields below are present on every report unless marked optional.
 | `capabilities` | array, optional | What the skill's code can do: network sites, secret stores, secret env vars, persistence, risky behaviour. Each has `kind`, `value`, and optionally `file`, `line`, `declared`, `severity`, `risky`. |
 | `coverage` | object | `complete` (boolean), `files` (every bundled file read, with its line range in the scanned content), `issues` (gaps that leave code uninspected) and `warnings` (reviewable gaps such as dependency installs). Each gap has `path`, `rule`, `reason`, and optionally `line` and `source`. |
 | `suppressed` | array, optional | Findings and gaps a `--baseline` accepted, each with its rule, path, reason and `status` (`"suppressed"` or `"expired"`). Present only when a baseline matched something. |
+| `target` | `"plugin"`, optional | Present when ClawVet scanned the target as an OpenClaw plugin: a folder with no `SKILL.md` and a plugin manifest. Absent for skills. |
+| `advisory` | array, optional | Plugin scans only. Line-rule findings in plugin code, README or JSON, in the same shape as `findings`. They are reported but do not change `riskScore`, `recommendation` or `verdict`. |
 | `semantic` | object, optional | `verdict` (`"benign"`, `"suspicious"` or `"malicious"`) and `why`, from the `--semantic` judge under the default profile. |
 
 ### Findings

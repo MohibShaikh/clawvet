@@ -103,9 +103,11 @@ inspection.
 ## Making it automatic
 
 Scanning only helps when someone remembers to do it. If the user runs OpenClaw,
-`clawvet gate` hooks into `security.installPolicy` and scans every skill
-install before it completes, with no agent in the loop. Print a config with the
-paths already resolved and hand it to them:
+`clawvet gate` hooks into `security.installPolicy` and scans every skill and
+plugin install before it completes, with no agent in the loop. For a plugin it
+reads the plugin's own code, manifests, hooks and embedded skills; third-party
+dependencies in node_modules are out of scope. Print a config with the paths
+already resolved and hand it to them:
 
 ```bash
 npm install -g clawvet
@@ -124,14 +126,14 @@ judge decides each install from the skill and ClawVet's evidence; content
 ClawVet cannot read still blocks, and code fetched at run time or anything the
 static findings would block still asks. If
 the judge cannot answer, the install waits for the user instead of going
-through.
+through. The judge reads skills; plugins get the static checks.
 
 The gate is persistent. Once the block is in the user's OpenClaw config it
-scans every skill install and fails closed on anything it cannot parse, so say
+scans every skill and plugin install and fails closed on anything it cannot parse, so say
 that before they paste it. A `warn` stops the install and asks them. The
 default `--block-at` is 76, so scores block only at F, while clear evidence of
 hidden or fetched code blocks at any score. For allowed installs, the gate also
-records the skill's permissions in ClawVet's local state directory and
+records the skill's or plugin's permissions in ClawVet's local state directory and
 asks on later updates that add new secrets, persistence, high-risk behaviours,
 or risky sites (`--strict` asks about every new site; `--no-update-check` turns
 the comparison off; existing `--print-config` blocks get this automatically).

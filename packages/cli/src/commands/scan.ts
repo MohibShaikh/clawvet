@@ -7,6 +7,7 @@ import { locateCapabilities, printScanResult } from "../output/terminal.js";
 import { printJsonResult } from "../output/json.js";
 import { printSarifResult } from "../output/sarif.js";
 import { assembleSkill, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
+import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
 import { RULES } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig } from "../semantic/judge.js";
@@ -134,6 +135,8 @@ export async function scanCommand(
   let fallbackName: string | undefined;
   // Set only for a local bundle: baselines bind to its files.
   let skillRoot: string | undefined;
+  // A directory with no SKILL.md and a plugin manifest is scanned as a plugin.
+  let plugin = false;
 
   if (options.remote) {
     try {
@@ -169,16 +172,26 @@ export async function scanCommand(
       skillFile = join(skillPath, "SKILL.md");
     }
 
-    if (!existsSync(skillFile) || statSync(skillFile).isDirectory()) {
+    let pluginInfo: ReturnType<typeof detectPlugin>;
+    if (!skillDir && existsSync(skillPath) && statSync(skillPath).isDirectory() && (pluginInfo = detectPlugin(skillPath))) {
+      plugin = true;
+      skillDir = skillPath;
+      if (judge || judgeV2) {
+        console.error("Semantic analysis reads skills; this plugin gets the static checks only.");
+        judge = judgeV2 = undefined;
+      }
+    }
+
+    if (!plugin && (!existsSync(skillFile) || statSync(skillFile).isDirectory())) {
       console.error(`Error: Cannot find SKILL.md at ${skillFile}`);
       console.error(`Hint: If this is a directory of skills, use 'clawvet audit --dir ${target}' instead.`);
       process.exit(EXIT_ERROR);
     }
 
     skillRoot = skillDir || dirname(skillFile);
-    assembly = assembleSkill(skillRoot, undefined, basename(skillFile));
+    assembly = plugin ? assemblePlugin(skillRoot, pluginInfo) : assembleSkill(skillRoot, undefined, basename(skillFile));
     content = assembly.content;
-    fallbackName = basename(dirname(skillFile));
+    fallbackName = plugin ? pluginInfo?.id ?? basename(skillRoot) : basename(dirname(skillFile));
   }
 
   // Load .clawvetban — block skills by name, author, or slug (even without frontmatter)
@@ -299,6 +312,15 @@ export async function scanCommand(
   }
   const finished = await finishScan(scanned, assembly, osv, passes);
   suppressed = [...suppressed, ...finished.suppressed];
+  // A plugin is scored on the findings that mean something in plugin code, as
+  // in the gate; the rest stay visible in JSON as `advisory`.
+  let advisory: typeof scanned.findings = [];
+  if (plugin && assembly) {
+    const split = splitPluginFindings(finished.result.findings, assembly.coverage.files);
+    advisory = split.advisory;
+    finished.result = rescore(finished.result, split.decisive);
+    if (finished.result.capabilities) finished.result.capabilities = [...finished.result.capabilities, ...pluginCapabilities(assembly)];
+  }
   if (finished.osvErrors.length) console.error(`OSV lookup incomplete: ${finished.osvErrors.join("; ")}`);
 
   if (options.writeBaseline && assembly && skillRoot) {
@@ -339,7 +361,11 @@ export async function scanCommand(
   }
   // Accepted items stay visible in machine output, so a baseline never hides
   // what it accepted.
-  const result = suppressed.length ? { ...covered, suppressed } : covered;
+  const result = {
+    ...covered,
+    ...(suppressed.length ? { suppressed } : {}),
+    ...(plugin ? { target: "plugin" as const, advisory } : {}),
+  };
 
   if (!options.quiet) {
     if (options.format === "sarif") {

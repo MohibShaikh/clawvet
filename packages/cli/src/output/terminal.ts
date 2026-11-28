@@ -69,7 +69,8 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
   console.log(chalk.bold("━".repeat(60)));
   console.log();
 
-  console.log(`  Skill:   ${chalk.bold(sanitizeTerminal(String(result.skillName ?? "unknown")))}`);
+  const label = (result as { target?: string }).target === "plugin" ? "Plugin: " : "Skill:  ";
+  console.log(`  ${label} ${chalk.bold(sanitizeTerminal(String(result.skillName ?? "unknown")))}`);
   if (result.skillVersion) {
     console.log(`  Version: ${sanitizeTerminal(String(result.skillVersion))}`);
   }

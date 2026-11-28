@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -50,6 +51,18 @@ describe("scan --format json contract", { timeout: 120000 }, () => {
       expect(result).toMatchObject({ schemaVersion: 1, verdict: expected.verdict, status: expected.status });
       expect(run.code, expected.path).toBe(expected.code);
     });
+  });
+
+  it("scans a plugin folder into the same schema, marked target: plugin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawvet-plugin-json-"));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "inert-plugin", version: "1.0.0", type: "module", openclaw: { extensions: ["./index.js"] } }));
+    writeFileSync(join(dir, "openclaw.plugin.json"), JSON.stringify({ id: "inert-plugin", configSchema: { type: "object", properties: {} } }));
+    writeFileSync(join(dir, "index.js"), 'export default function register(api) { api.registerTool({ name: "hello", run: () => "placeholder" }); }\n');
+    const run = await scan([dir, "--format", "json"]);
+    const result = JSON.parse(run.stdout);
+    expect(validate(result), JSON.stringify(validate.errors)).toBe(true);
+    expect(result).toMatchObject({ schemaVersion: 1, target: "plugin", verdict: "clean", status: "complete" });
+    expect(run.code).toBe(0);
   });
 
   it("keeps the --fail-on exit separate from the verdict", async () => {

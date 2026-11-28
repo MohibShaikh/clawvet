@@ -5,8 +5,9 @@ import { fileURLToPath } from "node:url";
 import { diffCapabilities, newPermissions, rescore, scanSkill } from "@clawvet/shared";
 import type { Capability, Finding, Recommendation } from "@clawvet/shared";
 import { describePermission, locateCapabilities } from "../capabilities.js";
-import { ledgerDir, ledgerKey, readEntry, writeEntry } from "../ledger.js";
+import { ledgerDir, ledgerKey, pluginLedgerKey, readEntry, writeEntry } from "../ledger.js";
 import { assembleSkill, coverageReason, coverageWarning, type AssemblyResult } from "../assemble.js";
+import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyProfile, type Profile } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, SemanticUnavailableError, type SemanticJudgment } from "../semantic/judge.js";
 import { buildEvidence, classifyV2, createJudgeV2, type EvidenceItem, type JudgedV2 } from "../semantic/judge2.js";
@@ -37,12 +38,14 @@ interface PolicyRequest {
   targetName?: string;
   sourcePath?: string;
   sourcePathKind?: "directory" | "file";
-  origin?: { type?: string; slug?: string; version?: string; registry?: string; ownerHandle?: string };
+  origin?: { type?: string; slug?: string; version?: string; registry?: string; ownerHandle?: string; packageName?: string };
   // "install" or "update"; an update is checked against what was allowed before.
   request?: { kind?: string; mode?: string };
   // Set when OpenClaw is installing one of the skill's dependencies
   // (metadata.openclaw.install[]): the spec it is about to run.
   skill?: { installId?: string; installSpec?: unknown };
+  // Set for every plugin request (dist/install-security-scan.runtime-DfJP8qAt.mjs:463-592).
+  plugin?: { contentType?: string; pluginId?: string; packageName?: string };
 }
 
 type Decision = "allow" | "warn" | "block";
@@ -183,6 +186,10 @@ export interface GateOptions {
   ledgerDir?: string;
 }
 
+// From the gate's start to a plugin verdict, inside OpenClaw's 10 s default
+// timeout with room for process start (measured at about 0.1 s from dist) and output.
+export const PLUGIN_TIME_BUDGET_MS = 8500;
+
 // The judge must answer inside the host's install timeout, with room left for
 // assembly and the static passes.
 export const DEFAULT_SEMANTIC_TIMEOUT_MS = 8000;
@@ -265,7 +272,7 @@ export interface BuiltGateConfig {
     security: {
       installPolicy: {
         enabled: true;
-        targets: ["skill"];
+        targets: ["skill", "plugin"] | ["skill"];
         exec: {
           source: "exec";
           command: string;
@@ -310,11 +317,11 @@ export function buildGateConfig(blockAt = DEFAULT_BLOCK_AT, options: GateOptions
     security: {
       installPolicy: {
         enabled: true,
-        // Only "skill". ClawVet reads SKILL.md and the files it references. A
-        // plugin with no SKILL.md has no instruction layer to inspect and is
-        // allowed through, so listing "plugin" here would claim a protection
-        // that does not exist yet.
-        targets: ["skill"],
+        // Skills, and plugins: a plugin's own code, manifests, hooks and
+        // embedded skills are scanned (see gatePlugin). --approval binds an
+        // approval to a skill's SKILL.md, and no plugin can carry one, so that
+        // mode stays skill-only rather than block every plugin.
+        targets: approval ? ["skill"] : ["skill", "plugin"],
         exec: {
           // OpenClaw requires exec.source == "exec"; omit it and config
           // validation rejects the block as-is.
@@ -390,7 +397,11 @@ export async function gateCommand(options: GateOptions = {}): Promise<void> {
   if ((req.protocolVersion !== undefined && typeof req.protocolVersion !== "number") ||
       (req.sourcePath !== undefined && typeof req.sourcePath !== "string") ||
       (req.targetType !== undefined && typeof req.targetType !== "string") ||
-      (req.targetName !== undefined && typeof req.targetName !== "string")) {
+      (req.targetName !== undefined && typeof req.targetName !== "string") ||
+      (req.plugin !== undefined && (typeof req.plugin !== "object" || req.plugin === null || Array.isArray(req.plugin) ||
+        (req.plugin.contentType !== undefined && typeof req.plugin.contentType !== "string"))) ||
+      (req.origin !== undefined && (typeof req.origin !== "object" || req.origin === null || Array.isArray(req.origin) ||
+        (req.origin.type !== undefined && typeof req.origin.type !== "string")))) {
     blockWith("ClawVet gate received install metadata with fields of the wrong type.");
   }
   try {
@@ -416,6 +427,7 @@ async function gateRequest(req: PolicyRequest, blockAt: number, options: GateOpt
   if (lstatSync(sourcePath).isSymbolicLink()) {
     blockWith("ClawVet gate refuses a staged source that is a symlink.");
   }
+  if (req.targetType === "plugin") return gatePlugin(req, sourcePath, blockAt, options, startedAt);
   let skillFile = sourcePath;
   let skillDir: string | undefined;
   if (statSync(sourcePath).isDirectory()) {
@@ -424,13 +436,8 @@ async function gateRequest(req: PolicyRequest, blockAt: number, options: GateOpt
   }
 
   if (!existsSync(skillFile) || statSync(skillFile).isDirectory()) {
-    // Plugins can legitimately ship without SKILL.md, so a plugin target passes.
-    // installPolicy only targets skills, though, and a skill with no instruction
-    // layer is either not a skill or installs its payload without saying what it
-    // does. Block on the way through so the gap cannot be leaned on.
-    if (req.targetType === "plugin") {
-      emit({ protocolVersion: PROTOCOL_VERSION, decision: "allow" });
-    }
+    // A skill with no instruction layer is either not a skill or installs its
+    // payload without saying what it does. Block so the gap cannot be leaned on.
     blockWith(
       "ClawVet gate found no SKILL.md in the staged skill. A skill install must stage a SKILL.md to scan."
     );
@@ -464,6 +471,64 @@ async function gateRequest(req: PolicyRequest, blockAt: number, options: GateOpt
   emit(withUpdateCheck(dependencyVerdict(evaluation.response, req.skill?.installSpec), req, evaluation.capabilities, options));
 }
 
+// What OpenClaw sends for a plugin, and what the gate does with each
+// (openclaw 2026.11.6, dist/install-security-scan.runtime-DfJP8qAt.mjs):
+// - an unpacked package, bundle, or git checkout (origin plugin-package,
+//   plugin-bundle, plugin-git; :463-505, :580-592): scanned.
+// - the npm preflight (origin plugin-npm, sourcePathKind "file"; :561-579): the
+//   file is the resolved npm metadata or the packed tarball, before anything is
+//   unpacked. Every caller goes on to `npm install --ignore-scripts` into a
+//   staging root and then sends the unpacked package before it commits
+//   (dist/install-DP0C0UDZ.mjs:241-262 then :530-543 and :95-118), so it is
+//   allowed here and the package is judged in that second request.
+// - the dependency tree (contentType "dependency-tree"; :516-560): node_modules
+//   after the install. Third-party dependencies are out of scope, as in
+//   ClawScan; installed with --ignore-scripts none of them ran, and the
+//   plugin's own code was scanned in the request before (install-DP0C0UDZ.mjs:
+//   165-200, 1209-1228 call it only after validatePackagePluginInstallSource).
+//   Allowed with a note.
+// Any other plugin shape fails closed.
+async function gatePlugin(req: PolicyRequest, sourcePath: string, blockAt: number, options: GateOptions, startedAt: number): Promise<void> {
+  const plugin = req.plugin ?? {};
+  const name = req.targetName || plugin.pluginId || plugin.packageName || basename(sourcePath);
+  if (!statSync(sourcePath).isDirectory()) {
+    if (req.origin?.type === "plugin-npm" && (plugin.contentType ?? "package") === "package") {
+      process.stderr.write(`clawvet: allowing the npm preflight for plugin "${name}"; OpenClaw stages the unpacked package next and ClawVet scans it before the install commits.\n`);
+      emit({ protocolVersion: PROTOCOL_VERSION, decision: "allow" });
+    }
+    blockWith("ClawVet gate cannot inspect a plugin staged as a single file. Install it from npm, a directory, or an archive OpenClaw unpacks.");
+  }
+  if (plugin.contentType === "dependency-tree" || req.origin?.type === "plugin-dependency-tree") {
+    process.stderr.write(`clawvet: allowing the dependency tree of plugin "${name}"; third-party dependencies are out of scope, installed with --ignore-scripts, and the plugin's own code was scanned before.\n`);
+    emit({ protocolVersion: PROTOCOL_VERSION, decision: "allow" });
+  }
+  if (plugin.contentType !== undefined && plugin.contentType !== "package" && plugin.contentType !== "bundle") {
+    blockWith(`ClawVet gate does not know plugin content type "${plugin.contentType.slice(0, 40)}". Upgrade clawvet.`);
+  }
+  if (options.approval) {
+    blockWith("ClawVet approvals cover skills only, so a plugin cannot be approved under --approval. Remove \"plugin\" from installPolicy.targets or run the gate without --approval.");
+  }
+  if (!detectPlugin(sourcePath)) {
+    blockWith("ClawVet gate found no plugin manifest (package.json with openclaw.extensions, openclaw.plugin.json, or a bundle plugin.json) in the staged plugin.");
+  }
+  if (options.semantic) process.stderr.write("clawvet: the semantic judge reads skills; this plugin gets the static checks only.\n");
+  let passes: PassOptions = { skillRoot: sourcePath };
+  if (options.baseline) {
+    try { passes.baseline = loadBaselines(options.baseline, { skillRoot: sourcePath }); }
+    catch (err) { blockWith(`ClawVet baseline unusable: ${err instanceof Error ? err.message : "invalid baseline"}`); }
+  }
+  if (options.osv) passes = { ...passes, osv: { cache: options.osvCache } };
+  const evaluation = await evaluateSkill(sourcePath, {
+    blockAt,
+    target: "plugin",
+    deadline: startedAt + PLUGIN_TIME_BUDGET_MS,
+    profile: options.strict ? "strict" : "default",
+    skillName: name,
+    passes,
+  });
+  emit(withUpdateCheck(evaluation.response, req, evaluation.capabilities, options));
+}
+
 /**
  * The rug-pull check. A skill that was clean when it was installed can turn in
  * a later version, and a score alone misses that when the update changed only a
@@ -473,16 +538,20 @@ async function gateRequest(req: PolicyRequest, blockAt: number, options: GateOpt
  * nothing. Under --strict every new site asks, not only risky ones.
  */
 export function withUpdateCheck(response: PolicyResponse, req: PolicyRequest, capabilities: Capability[] | undefined, options: GateOptions): PolicyResponse {
-  if (options.updateCheck === false || !capabilities || req.targetType === "plugin") return response;
+  if (options.updateCheck === false || !capabilities) return response;
+  const isPlugin = req.targetType === "plugin";
+  // A git checkout is scanned again once its dependencies are installed, with
+  // the plugin id from its manifest; that request is the one compared.
+  if (isPlugin && req.origin?.type === "plugin-git") return response;
   const dir = options.ledgerDir ?? ledgerDir();
-  const key = ledgerKey(req.origin, req.targetName);
+  const key = isPlugin ? pluginLedgerKey(req.plugin, req.origin) : ledgerKey(req.origin, req.targetName);
   if (!dir || !key) return response;
   const previous = readEntry(dir, key);
   let result = response;
   if (previous) {
     const asks = newPermissions(diffCapabilities(previous.capabilities as Capability[], capabilities), options.strict ? "all" : "quiet", { owner: req.origin?.ownerHandle });
     if (asks.length) {
-      const name = req.targetName || req.origin?.slug || "This skill";
+      const name = req.targetName || req.origin?.slug || req.plugin?.pluginId || (isPlugin ? "This plugin" : "This skill");
       const versions = previous.version && req.origin?.version && previous.version !== req.origin.version ? ` ${previous.version} -> ${req.origin.version}` : "";
       const list = asks.slice(0, 4).map(describePermission).join("; ") + (asks.length > 4 ? `; +${asks.length - 4} more` : "");
       const line = `${name}${versions} can do more than the installed version: ${list}. Approve only if you expected this.`;
@@ -544,8 +613,14 @@ export interface Evaluation {
  */
 export async function evaluateSkill(
   skillDir: string,
-  options: { blockAt?: number; entryFile?: string; skillName?: string; profile?: Profile; semantic?: SemanticGate; passes?: PassOptions } = {},
+  options: {
+    blockAt?: number; entryFile?: string; skillName?: string; profile?: Profile; semantic?: SemanticGate; passes?: PassOptions;
+    target?: "skill" | "plugin";
+    /** Epoch ms by which a plugin verdict must be ready; a scan predicted to overrun it blocks instead. */
+    deadline?: number;
+  } = {},
 ): Promise<Evaluation> {
+  const plugin = options.target === "plugin";
   const blockAt = options.blockAt ?? DEFAULT_BLOCK_AT;
   const block = (reason: string, assembly?: AssemblyResult): Evaluation => ({
     response: { protocolVersion: PROTOCOL_VERSION, decision: "block", reason: reason.slice(0, REASON_MAX) },
@@ -558,7 +633,15 @@ export async function evaluateSkill(
   let judgment: SemanticJudgment | undefined;
   try {
     if (lstatSync(skillDir).isSymbolicLink()) return block("ClawVet gate refuses a staged source that is a symlink.");
-    assembly = assembleSkill(skillDir, undefined, options.entryFile ?? "SKILL.md");
+    const assembling = Date.now();
+    assembly = plugin ? assemblePlugin(skillDir) : assembleSkill(skillDir, undefined, options.entryFile ?? "SKILL.md");
+    // The scan takes up to about 2.6 times as long as assembly (measured on
+    // published plugins); on a machine slow enough to overrun the host timeout,
+    // answer with a reason rather than be killed mid-scan.
+    const now = Date.now();
+    if (options.deadline !== undefined && now + 3 * (now - assembling) > options.deadline) {
+      return block("ClawVet could not inspect this plugin within the install timeout. Run `clawvet scan` on the plugin directory for the full result.", assembly);
+    }
     const passes = options.passes ?? {};
     assembly = acceptCoverage(assembly, passes).assembly;
     const coverage = applyProfile(assembly.coverage, options.profile);
@@ -576,7 +659,9 @@ export async function evaluateSkill(
     const semantic = options.semantic;
     const judging = semantic?.judge ? semantic.judge(assembly.content, semantic.timeoutMs) : undefined;
     judging?.catch(() => {}); // Settled below; never an unhandled rejection meanwhile.
-    result = await scanSkill(assembly.content, { skillName: options.skillName ?? basename(skillDir), files: assembly.coverage.files });
+    result = await scanSkill(assembly.content, { skillName: options.skillName ?? basename(skillDir), files: assembly.coverage.files,
+      // A plugin is one large scan per process; hashing it for a cache costs seconds.
+      ...(plugin ? { skipCache: true } : {}) });
     if (judging) {
       try {
         judgment = await judging;
@@ -591,9 +676,18 @@ export async function evaluateSkill(
     result = finished.result;
     if (finished.osvErrors.length) process.stderr.write(`clawvet: OSV lookup incomplete: ${finished.osvErrors.join("; ")}\n`);
   } catch (err) {
-    return block(`ClawVet gate failed to scan the staged skill: ${err instanceof Error ? err.message : "unknown error"}`);
+    return block(`ClawVet gate failed to scan the staged ${plugin ? "plugin" : "skill"}: ${err instanceof Error ? err.message : "unknown error"}`);
   }
-  const evaluated = { coverage: assembly.coverage, content: assembly.content, capabilities: locateCapabilities(result.capabilities, assembly.coverage.files) };
+  // A plugin is decided on the findings that mean something in plugin code;
+  // the rest are passed on as info (see splitPluginFindings).
+  let advisory: PolicyFinding[] = [];
+  if (plugin) {
+    const split = splitPluginFindings(result.findings, assembly.coverage.files);
+    advisory = policyFindings(split.advisory, assembly).map((f) => ({ ...f, severity: "info" as const }));
+    result = rescore(result, split.decisive);
+  }
+  const located = locateCapabilities(plugin && result.capabilities ? [...result.capabilities, ...pluginCapabilities(assembly)] : result.capabilities, assembly.coverage.files);
+  const evaluated = { coverage: assembly.coverage, content: assembly.content, capabilities: located };
 
   // A disqualifying indicator is a verdict on its own, independent of score.
   const disqualified = result.findings.some((f) => f.disqualifying);
@@ -610,7 +704,7 @@ export async function evaluateSkill(
   // a skill put in a finding.
   // Lines are positions in the assembled bundle; the operator needs the file and
   // the line inside it. Most severe first, so the notice budget keeps those.
-  const findings = policyFindings(result.findings, assembly);
+  const findings = [...policyFindings(result.findings, assembly), ...advisory].slice(0, 20);
 
   if (decision === "allow") {
     // The operator asked for a semantic check and did not get one. Under "warn"

@@ -36,7 +36,7 @@ Install globally rather than running `npx clawvet`: a fresh `npx` fetch executes
 
 ## Install-time gate & update checks
 
-`clawvet gate` hooks into OpenClaw's [`security.installPolicy`](https://docs.openclaw.ai/tools/skills-config) so every staged skill is vetted before installation completes, without relying on an agent to remember to scan.
+`clawvet gate` hooks into OpenClaw's [`security.installPolicy`](https://docs.openclaw.ai/tools/skills-config) so every staged skill and plugin is vetted before installation completes, without relying on an agent to remember to scan.
 
 Run `clawvet gate --print-config` and paste the printed block into your OpenClaw config. It resolves through npm's symlink to the real `dist/index.js` and `node` binary, emits `source: "exec"`, and warns on stderr if any path needs `chmod go-w`.
 
@@ -49,6 +49,7 @@ Run `clawvet gate --print-config` and paste the printed block into your OpenClaw
 - **Permissions & rug-pull update diff (on by default):** every scan extracts what the skill's code can do (connected sites, credential stores, secret env vars, persistence locations, and proved high-risk behaviours), printed under Permissions by `clawvet scan` and included as `capabilities` in JSON. `clawvet gate` records each allowed install under `~/.local/state/clawvet/installed` (using `XDG_STATE_HOME` or `os.homedir()`, so existing `--print-config` blocks get update checks unchanged). On an update for the same owner and slug, the gate asks (`warn`, naming each new permission) if it adds a secret read, persistence, a high-risk behaviour, or a risky site (the publisher's own GitHub/GitLab account is exempt). Use `--strict` to ask about every new site on updates, or `--no-update-check` to disable comparison.
 - **Optional LLM judge (`--semantic`):** sends static findings and coverage gaps to Anthropic or any OpenAI-compatible/local endpoint (Ollama, vLLM) on your own key. Every cleared gap must cite a real quote from the skill, and hard security floors still apply.
 - **Baselines (`--baseline <file-or-dir>`):** accept reviewed findings bound to file hashes (`clawvet scan <skill> --write-baseline <file> --reason "..."`).
+- **Plugins:** the printed config targets `["skill", "plugin"]`. For a plugin package, bundle, or git checkout the gate reads the plugin's own code (including `dist/` and `build/`), `package.json`, its manifest, hooks, and embedded skills, with `node_modules` skipped and larger limits than a skill's. The npm preflight request (the metadata file before unpacking) and the dependency-tree request are allowed with a note on stderr, because OpenClaw scans the unpacked package before it commits and installs dependencies with `--ignore-scripts`. `clawvet scan <dir>` scans a plugin directory that has no `SKILL.md`. The LLM judge reads skills only, and `--approval` keeps the gate skill-only.
 
 Full setup details, `chmod g-w,o-w` troubleshooting, coverage profiles (`default` vs `--strict`), limits, and known gaps are in [docs/gate-and-coverage.md](docs/gate-and-coverage.md).
 

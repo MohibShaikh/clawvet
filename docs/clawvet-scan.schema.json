@@ -18,119 +18,348 @@
     "coverage"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
-    "skillName": { "type": "string" },
-    "skillVersion": { "type": "string" },
-    "skillSource": { "enum": ["local", "clawhub", "url"] },
-    "status": { "enum": ["complete", "failed"] },
-    "riskScore": { "type": "integer", "minimum": 0, "maximum": 100 },
-    "riskGrade": { "enum": ["A", "B", "C", "D", "F"] },
+    "schemaVersion": {
+      "const": 1
+    },
+    "skillName": {
+      "type": "string"
+    },
+    "skillVersion": {
+      "type": "string"
+    },
+    "skillSource": {
+      "enum": [
+        "local",
+        "clawhub",
+        "url"
+      ]
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "failed"
+      ]
+    },
+    "riskScore": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "riskGrade": {
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "F"
+      ]
+    },
     "findingsCount": {
       "type": "object",
-      "required": ["critical", "high", "medium", "low"],
+      "required": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ],
       "properties": {
-        "critical": { "type": "integer", "minimum": 0 },
-        "high": { "type": "integer", "minimum": 0 },
-        "medium": { "type": "integer", "minimum": 0 },
-        "low": { "type": "integer", "minimum": 0 }
+        "critical": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "high": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "medium": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "low": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
-    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
-    "recommendation": { "enum": ["approve", "warn", "block"] },
-    "verdict": { "enum": ["clean", "suspicious", "malicious"] },
-    "summary": { "type": "string" },
-    "capabilities": { "type": "array", "items": { "$ref": "#/$defs/capability" } },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "recommendation": {
+      "enum": [
+        "approve",
+        "warn",
+        "block"
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "clean",
+        "suspicious",
+        "malicious"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/capability"
+      }
+    },
     "coverage": {
       "type": "object",
-      "required": ["complete", "files", "issues", "warnings"],
+      "required": [
+        "complete",
+        "files",
+        "issues",
+        "warnings"
+      ],
       "properties": {
-        "complete": { "type": "boolean" },
+        "complete": {
+          "type": "boolean"
+        },
         "files": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["path", "startLine", "endLine"],
+            "required": [
+              "path",
+              "startLine",
+              "endLine"
+            ],
             "properties": {
-              "path": { "type": "string" },
-              "startLine": { "type": "integer" },
-              "endLine": { "type": "integer" },
-              "executed": { "type": "boolean" }
+              "path": {
+                "type": "string"
+              },
+              "startLine": {
+                "type": "integer"
+              },
+              "endLine": {
+                "type": "integer"
+              },
+              "executed": {
+                "type": "boolean"
+              }
             }
           }
         },
-        "issues": { "type": "array", "items": { "$ref": "#/$defs/coverageGap" } },
-        "warnings": { "type": "array", "items": { "$ref": "#/$defs/coverageGap" } }
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/coverageGap"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/coverageGap"
+          }
+        }
       }
     },
     "suppressed": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["kind", "rule", "path", "fingerprint", "fileSha256", "reason", "createdAt", "status"],
+        "required": [
+          "kind",
+          "rule",
+          "path",
+          "fingerprint",
+          "fileSha256",
+          "reason",
+          "createdAt",
+          "status"
+        ],
         "properties": {
-          "kind": { "enum": ["finding", "coverage"] },
-          "rule": { "type": "string" },
-          "path": { "type": "string" },
-          "fingerprint": { "type": "string" },
-          "fileSha256": { "type": "string" },
-          "reason": { "type": "string" },
-          "createdAt": { "type": "string" },
-          "expiresAt": { "type": "string" },
-          "status": { "enum": ["suppressed", "expired"] }
+          "kind": {
+            "enum": [
+              "finding",
+              "coverage"
+            ]
+          },
+          "rule": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "fileSha256": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "suppressed",
+              "expired"
+            ]
+          }
         }
       }
     },
     "semantic": {
       "type": "object",
-      "required": ["verdict", "why"],
+      "required": [
+        "verdict",
+        "why"
+      ],
       "properties": {
-        "verdict": { "enum": ["benign", "suspicious", "malicious"] },
-        "why": { "type": "string" }
+        "verdict": {
+          "enum": [
+            "benign",
+            "suspicious",
+            "malicious"
+          ]
+        },
+        "why": {
+          "type": "string"
+        }
       }
+    },
+    "target": {
+      "const": "plugin",
+      "description": "Present when the target was scanned as an OpenClaw plugin (no SKILL.md, a plugin manifest)."
+    },
+    "advisory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "description": "Plugin scans only: line-rule findings in plugin code, README or JSON that are reported but do not move the verdict."
     }
   },
   "$defs": {
     "finding": {
       "type": "object",
-      "required": ["category", "severity", "title", "description", "analysisPass"],
+      "required": [
+        "category",
+        "severity",
+        "title",
+        "description",
+        "analysisPass"
+      ],
       "properties": {
-        "category": { "type": "string" },
-        "severity": { "$ref": "#/$defs/severity" },
-        "title": { "type": "string" },
-        "description": { "type": "string" },
-        "evidence": { "type": "string" },
-        "lineNumber": { "type": ["integer", "null"] },
-        "file": { "type": "string" },
-        "analysisPass": { "type": "string" },
-        "confidence": { "type": "number" },
-        "fix": { "type": "string" },
-        "disqualifying": { "type": "boolean" }
+        "category": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "lineNumber": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "analysisPass": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "fix": {
+          "type": "string"
+        },
+        "disqualifying": {
+          "type": "boolean"
+        }
       }
     },
     "capability": {
       "type": "object",
-      "required": ["kind", "value"],
+      "required": [
+        "kind",
+        "value"
+      ],
       "properties": {
-        "kind": { "enum": ["network", "secret", "env", "persistence", "behavior"] },
-        "value": { "type": "string" },
-        "file": { "type": "string" },
-        "line": { "type": "integer" },
-        "declared": { "type": "boolean" },
-        "severity": { "$ref": "#/$defs/severity" },
-        "risky": { "type": "boolean" }
+        "kind": {
+          "enum": [
+            "network",
+            "secret",
+            "env",
+            "persistence",
+            "behavior"
+          ]
+        },
+        "value": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "declared": {
+          "type": "boolean"
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "risky": {
+          "type": "boolean"
+        }
       }
     },
     "coverageGap": {
       "type": "object",
-      "required": ["path", "rule", "reason"],
+      "required": [
+        "path",
+        "rule",
+        "reason"
+      ],
       "properties": {
-        "path": { "type": "string" },
-        "rule": { "type": "string" },
-        "reason": { "type": "string" },
-        "line": { "type": "integer" },
-        "source": { "type": "string" }
+        "path": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        }
       }
     },
-    "severity": { "enum": ["critical", "high", "medium", "low"] }
+    "severity": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ]
+    }
   }
 }

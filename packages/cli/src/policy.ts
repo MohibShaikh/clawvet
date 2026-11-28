@@ -69,6 +69,20 @@ export const RULES = {
   "install-from-url": { message: "Installs a package from a URL or archive, outside local inspection coverage; review it before installing", strict: "ask", default: "quiet" },
   "trusted-installer": { message: "Pipes a vendor installer into a shell; review it before installing", strict: "ask", default: "quiet" },
   "outside-document": { message: "Linked document is outside the skill; review it before installing", strict: "ask", default: "quiet" },
+  // The same gaps found in a plugin's own JavaScript or TypeScript (plugin.ts).
+  // A plugin runs inside the gateway with Node's full privileges, so a spawn or
+  // an eval is not how it would get past the gate: its code is all inspected.
+  // Spawning a configured program is ordinary plugin work; evaluated code and a
+  // fetched installer ask. In a plugin's shell scripts and Markdown the skill
+  // rules above apply unchanged.
+  "plugin-process": { message: "Plugin code starts a program chosen at run time; review what it runs", strict: "ask", default: "quiet" },
+  "plugin-eval": { message: "Plugin code evaluates code built at run time; review where that code comes from", strict: "block", default: "ask" },
+  "plugin-fetch-run": { message: "Plugin code downloads and runs an installer or script at run time; review it before installing", strict: "block", default: "ask" },
+  // A plugin's README, docs and package.json are read by people and npm, not by
+  // the agent, and OpenClaw installs with --ignore-scripts; an absolute path in
+  // plugin code is data, not a file the plugin ships.
+  "plugin-docs": { message: "Plugin documentation, which OpenClaw does not load, describes a step ClawVet cannot inspect", strict: "ask", default: "quiet" },
+  "plugin-reference": { message: "Plugin documentation, package.json or code names a path that is outside the plugin or not shipped with it", strict: "ask", default: "quiet" },
 } satisfies Record<string, Rule>;
 
 export type RuleId = keyof typeof RULES;

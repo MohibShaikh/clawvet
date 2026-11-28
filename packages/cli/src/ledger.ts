@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Capability } from "@clawvet/shared";
 
-// What each installed skill was allowed to do, so an update can be compared
+// What each installed skill or plugin was allowed to do, so an update can be compared
 // with it. One small file per skill, written by the gate when it allows an
 // install. Kept outside every skill directory, under the user's state dir.
 //
@@ -40,6 +40,18 @@ export function ledgerKey(origin: Origin | undefined, targetName: string | undef
   const slug = str(origin?.slug);
   if (slug) return `${str(origin?.registry) ?? str(origin?.type) ?? "registry"}:${str(origin?.ownerHandle) ?? ""}/${slug}`;
   return targetName ? `name:${targetName}` : undefined;
+}
+
+/**
+ * A plugin is its plugin id, the key OpenClaw configures it under, whatever
+ * source it came from; failing that, its npm package name. Every skill key has
+ * a "/" after its first ":" or starts with "name:", and the id is
+ * percent-encoded here, so the two can never collide.
+ */
+export function pluginLedgerKey(plugin: { pluginId?: unknown; packageName?: unknown } | undefined, origin: { packageName?: unknown } | undefined): string | undefined {
+  const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const id = str(plugin?.pluginId) ?? str(plugin?.packageName) ?? str(origin?.packageName);
+  return id ? `plugin::${encodeURIComponent(id)}` : undefined;
 }
 
 const fileFor = (dir: string, key: string) => join(dir, `${createHash("sha256").update(key).digest("hex").slice(0, 32)}.json`);

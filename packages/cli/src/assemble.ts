@@ -74,6 +74,32 @@ function mentions(text: string, path: string): boolean {
   return false;
 }
 
+// Path-shaped substrings of `text` that are in `lookup`: every run of "/"
+// separated segments inside a run of [\w.\-/] characters, plus the same with
+// one trailing "." dropped at the end of a run. Any `mentions` hit for a path
+// made only of those characters is among them, so calling `mentions` only on
+// these gives the same answer in one pass over the text instead of one pass
+// per bundled file, which was quadratic in bundle size. `maxSegments` bounds
+// the work on long runs such as base64 with many slashes.
+const PATH_RUN = /[\w.\-/]+/g;
+const PATH_CHARS = /^[\w.\-/]+$/;
+function pathHits(text: string, lookup: ReadonlySet<string>, maxSegments: number): Set<string> {
+  const hits = new Set<string>();
+  for (const match of text.matchAll(PATH_RUN)) {
+    const segments = match[0].split("/");
+    const last = segments.length - 1;
+    for (let i = 0; i <= last; i++) {
+      let path = "";
+      for (let j = i; j <= last && j - i < maxSegments; j++) {
+        path = j === i ? segments[i] : `${path}/${segments[j]}`;
+        if (lookup.has(path)) hits.add(path);
+        if (j === last && path.endsWith(".") && lookup.has(path.slice(0, -1))) hits.add(path.slice(0, -1));
+      }
+    }
+  }
+  return hits;
+}
+
 // This is static reference discovery, not a shell/JS interpreter. Existing
 // filenames are matched separately, including extensionless helpers. Extract
 // concrete script paths and Markdown links as well so missing references are
@@ -193,7 +219,7 @@ const UNRESOLVED = new Set<RuleId>(["dynamic-loading", "dynamic-module", "dynami
 // binary content.
 const RUNS_ON_INSTALL = /(?:^|\/)(?:package\.json|pyproject\.toml)$/i;
 const MANIFEST = /(?:^|\/)(?:(?:requirements|constraints)[^/]*\.txt|package(?:-lock)?\.json|pyproject\.toml|poetry\.lock|Pipfile(?:\.lock)?)$/i;
-const NOT_CODE = /\.(?:png|jpe?g|gif|webp|ico|bmp|svg|pdf|woff2?|ttf|otf|eot|mp3|wav|ogg|flac|m4a|mp4|webm|mov|mkv)$/i;
+export const NOT_CODE = /\.(?:png|jpe?g|gif|webp|ico|bmp|svg|pdf|woff2?|ttf|otf|eot|mp3|wav|ogg|flac|m4a|mp4|webm|mov|mkv)$/i;
 const EXECUTABLE = /\.(?:sh|bash|zsh|ps1|psm1|bat|cmd|py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|rb|pl|lua|php|go|rs)$/i;
 
 // Linked documents are read, never run. One outside the skill is worth a look
@@ -218,6 +244,37 @@ function pythonModules(text: string): string[] {
   return modules.map((module) => module.split(".").join("/")).filter(Boolean);
 }
 
+export interface AssemblyLimits {
+  fileBytes: number;
+  totalBytes: number;
+  entries: number;
+  depth: number;
+}
+
+/** How a bundle other than a skill is assembled (see plugin.ts). */
+export interface BundleOptions {
+  limits?: AssemblyLimits;
+  /** Reasons for the limit rules, which name the limits in force. */
+  messages?: Partial<Record<RuleId, string>>;
+  /** Directory names, at any depth, that are not inventoried at all. */
+  skipDirs?: ReadonlySet<string>;
+  /** Files inspected from the start, beside bundled code and manifests. */
+  seeds?: (files: ReadonlySet<string>) => string[];
+  /**
+   * A symlink that resolves to a file inside the root, outside every skipped
+   * directory, is read through its target. Any other symlink is still a
+   * coverage failure. Skills keep refusing every symlink.
+   */
+  inRootLinks?: boolean;
+  /**
+   * Files that cannot run (media, source maps, type declarations): not
+   * inspected as bundled code, and read only if something runs them.
+   */
+  inert?: RegExp;
+  /** Re-file a gap under another rule, by the file it was found in and the path it names. */
+  remap?: (rule: RuleId, file: string, path: string) => RuleId;
+}
+
 /**
  * Inventory the canonical skill root, then follow recognized references to a
  * fixed point. Limits and unsupported filesystem objects are coverage failures,
@@ -228,21 +285,25 @@ export function assembleSkill(
   skillDir: string,
   skillMd?: string,
   entryFile = "SKILL.md",
+  options: BundleOptions = {},
 ): AssemblyResult {
+  const LIMITS = options.limits ?? ASSEMBLY_LIMITS;
+  const skipDirs = options.skipDirs;
   const result: AssemblyResult = {
     content: "",
     coverage: { complete: true, files: [], issues: [], warnings: [] },
   };
   // issues are what strict blocks on, warnings what it asks about; the profile
   // decides what the gate does with each (see policy.ts).
-  const issue = (path: string, rule: RuleId, line?: number, source?: string) => {
+  const issue = (path: string, found: RuleId, line?: number, source?: string) => {
+    const rule = options.remap ? options.remap(found, source ?? path, path) : found;
     const ask = RULES[rule].strict === "ask";
     const list = ask ? result.coverage.warnings : result.coverage.issues;
     if (!ask) result.coverage.complete = false;
     // Cap repeats of each rule, never the rule set.
     const same = list.filter((i) => i.rule === rule);
     if (same.length < 5 && !same.some((i) => i.path === path)) {
-      list.push({ path, rule, reason: RULES[rule].message, ...(line ? { line } : {}), ...(source ? { source } : {}) });
+      list.push({ path, rule, reason: options.messages?.[rule] ?? RULES[rule].message, ...(line ? { line } : {}), ...(source ? { source } : {}) });
     }
   };
   let root: string;
@@ -252,11 +313,13 @@ export function assembleSkill(
     const rel = relative(root, path);
     return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   };
+  // Inside the root and outside every skipped directory.
+  const inScope = (path: string) => inside(path) && !(skipDirs && relative(root, path).split(sep).some((part) => skipDirs.has(part)));
   const files = new Set<string>();
   const directories = new Set<string>([root]);
   let entries = 0;
   function walk(dir: string, depth: number): void {
-    if (depth > ASSEMBLY_LIMITS.depth) {
+    if (depth > LIMITS.depth) {
       issue(relative(root, dir), "depth-limit"); return;
     }
     let handle;
@@ -266,15 +329,26 @@ export function assembleSkill(
       }
       handle = opendirSync(dir);
       for (let entry = handle.readSync(); entry; entry = handle.readSync()) {
-        if (++entries > ASSEMBLY_LIMITS.entries) {
+        if (++entries > LIMITS.entries) {
           issue(".", "entry-limit"); break;
         }
         const path = join(dir, entry.name);
         const rel = relative(root, path).split(sep).join("/");
-        if (entry.isDirectory()) { directories.add(path); walk(path, depth + 1); }
-        else if (entry.isFile()) files.add(rel);
-        else issue(rel, "special-file");
-        if (entries > ASSEMBLY_LIMITS.entries) break;
+        if (entry.isDirectory()) {
+          if (skipDirs?.has(entry.name)) continue;
+          directories.add(path); walk(path, depth + 1);
+        } else if (entry.isFile()) files.add(rel);
+        else if (options.inRootLinks && entry.isSymbolicLink()) {
+          // A link to a file in scope is that file under a second name. A link
+          // to an in-scope directory adds nothing: its files are inventoried
+          // where they are. Anything else leaves what the gate reads.
+          let target: string | undefined;
+          try { target = realpathSync(path); } catch { /* dangling */ }
+          if (!target || !inScope(target)) issue(rel, "symlink-escape");
+          else if (lstatSync(target).isFile()) files.add(rel);
+          else if (!lstatSync(target).isDirectory()) issue(rel, "special-file");
+        } else issue(rel, "special-file");
+        if (entries > LIMITS.entries) break;
       }
     } catch { issue(relative(root, dir) || ".", "unreadable-directory"); }
     finally { handle?.closeSync(); }
@@ -288,32 +362,37 @@ export function assembleSkill(
   function read(path: string, quiet = false): string | undefined {
     let fd: number | undefined;
     try {
-      const absolute = resolve(root, path);
-      if (!inside(absolute) || realpathSync(absolute) !== absolute) {
-        issue(path, "symlink-escape"); return;
+      let absolute = resolve(root, path);
+      if (!inside(absolute)) { issue(path, "symlink-escape"); return; }
+      const real = realpathSync(absolute);
+      if (real !== absolute) {
+        if (!options.inRootLinks || !inScope(real)) { issue(path, "symlink-escape"); return; }
+        absolute = real;
       }
       fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const stat = fstatSync(fd);
       if (!stat.isFile() || !(stat.mode & 0o444)) {
         issue(path, "not-regular-file"); return;
       }
-      if (stat.size > ASSEMBLY_LIMITS.fileBytes) {
+      if (stat.size > LIMITS.fileBytes) {
         if (!(quiet && NOT_CODE.test(path))) issue(path, "file-limit");
         return;
       }
-      // Read at most the limit + 1 even if the file grows after fstat.
-      const buffer = Buffer.alloc(ASSEMBLY_LIMITS.fileBytes + 1);
+      // Read one byte past the size fstat gave, so a file that grows while it
+      // is read is noticed; sized to the file, not the limit, which zero-filled
+      // a limit-sized buffer for every file.
+      const buffer = Buffer.alloc(stat.size + 1);
       let length = 0;
       while (length < buffer.length) {
         const count = readSync(fd, buffer, length, buffer.length - length, null);
         if (!count) break;
         length += count;
       }
-      if (length > ASSEMBLY_LIMITS.fileBytes) {
-        issue(path, "file-limit"); return;
+      if (length > stat.size) {
+        issue(path, "unreadable"); return;
       }
       totalBytes += length;
-      if (totalBytes > ASSEMBLY_LIMITS.totalBytes) {
+      if (totalBytes > LIMITS.totalBytes) {
         issue(path, "total-limit"); return;
       }
       const bytes = buffer.subarray(0, length);
@@ -337,19 +416,34 @@ export function assembleSkill(
 
   if (skillMd !== undefined) {
     totalBytes = Buffer.byteLength(skillMd);
-    if (totalBytes > ASSEMBLY_LIMITS.fileBytes || skillMd.includes("\0")) {
+    if (totalBytes > LIMITS.fileBytes || skillMd.includes("\0")) {
       issue(entryFile, "manifest-limit"); return result;
     }
   }
   const manifest = skillMd ?? read(entryFile);
   if (manifest === undefined) return result;
   result.content = manifest;
+  // Tracked rather than read back: endsWith on the growing string flattened it
+  // on every file, quadratic in bundle size.
+  let endsWithNewline = manifest.endsWith("\n");
   let contentLines = countNewlines(manifest);
   result.coverage.files.push({ path: entryFile, startLine: 1, endLine: contentLines + 1 });
   const visited = new Set([entryFile]);
   const queue = [{ path: entryFile, text: manifest }];
   const candidates = [...files].sort();
-  const candidateEntries = candidates.map((candidate) => [candidate, basename(candidate)] as const);
+  // Paths and basenames made of path characters are found through pathHits,
+  // then confirmed with mentions; the rest (spaces, unicode) are checked with
+  // mentions directly. Each name maps to the bundled files it can select.
+  const byName = new Map<string, string[]>();
+  const irregular: Array<readonly [string, string]> = [];
+  let maxSegments = 1;
+  for (const candidate of candidates) {
+    const base = basename(candidate);
+    if (!PATH_CHARS.test(candidate)) { irregular.push([candidate, base]); continue; }
+    for (const name of new Set([candidate, base])) byName.set(name, [...(byName.get(name) ?? []), candidate]);
+    maxSegments = Math.max(maxSegments, candidate.split("/").length);
+  }
+  const lookup: ReadonlySet<string> = new Set(byName.keys());
   const downloads: Array<{ path: string; target: string; line: number }> = [];
   const executedFiles: Array<{ path: string; target: string }> = [];
   const quietFiles = new Set<string>();
@@ -360,6 +454,7 @@ export function assembleSkill(
     places(a.path, a.target).some((place) => places(b.path, b.target).includes(place));
   const instructionFiles: Array<{ path: string; target: string }> = [];
   let unresolved = false;
+  let selectedAll = false;
   // Only a path into an installed copy of this skill maps back to the bundle.
   const skillNames = new Set([basename(root), manifest.match(/^name:\s*["']?([\w.-]+)/m)?.[1] ?? ""]
     .filter(Boolean).map((name) => name.toLowerCase()));
@@ -399,7 +494,8 @@ export function assembleSkill(
   // code is inspected whether or not the manifest names it.
   // Git never runs its *.sample hooks; a live hook without the suffix stays in.
   const bundledCode = candidates.filter((file) => !/(?:^|\/)\.git\/hooks\/[^/]+\.sample$/.test(file) &&
-    (EXECUTABLE.test(file) || shebang(file)));
+    !options.inert?.test(file) && (EXECUTABLE.test(file) || shebang(file)));
+  const seeds = options.seeds?.(files).filter((file) => files.has(file)) ?? [];
   // Dependency manifests say what installing the skill pulls in. Inspect them
   // whether or not SKILL.md names them. package.json and pyproject.toml can run
   // code on install (lifecycle scripts, build backends), so read() reports one
@@ -408,7 +504,7 @@ export function assembleSkill(
   const executedPaths = new Set<string>();
   const manifests = candidates.filter((file) => MANIFEST.test(file) && !/(?:^|\/)node_modules\//.test(file) &&
     (RUNS_ON_INSTALL.test(file) || (() => {
-      try { return lstatSync(resolve(root, file)).size <= ASSEMBLY_LIMITS.fileBytes; } catch { return false; }
+      try { return lstatSync(resolve(root, file)).size <= LIMITS.fileBytes; } catch { return false; }
     })()));
   for (let index = 0; index < queue.length; index++) {
     const source = queue[index];
@@ -423,11 +519,16 @@ export function assembleSkill(
     executedFiles.push(...runtime.executedFiles.map((target) => ({ path: source.path, target: ownCopy(target, true) })));
     instructionFiles.push(...runtime.instructionFiles.map(target => ({ path: source.path, target: ownCopy(target, true) })));
     const selected = new Set<string>();
-    for (const [candidate, base] of candidateEntries) {
+    const said = new Map<string, boolean>();
+    const mentioned = (name: string) => {
+      let yes = said.get(name);
+      if (yes === undefined) said.set(name, yes = mentions(text, name));
+      return yes;
+    };
+    const maybe = [...pathHits(text, lookup, maxSegments)].flatMap((hit) => byName.get(hit) ?? []);
+    for (const [candidate, base] of [...maybe.map((c) => [c, basename(c)] as const), ...irregular]) {
       if (visited.has(candidate)) continue;
-      if (mentions(text, candidate) || (base !== candidate && mentions(text, base))) {
-        selected.add(candidate);
-      }
+      if (mentioned(candidate) || (base !== candidate && mentioned(base))) selected.add(candidate);
     }
     const modules = /\.py$/i.test(source.path)
       ? pythonModules(text)
@@ -482,12 +583,14 @@ export function assembleSkill(
       // folder or a dotfile, cannot hide code and needs no operator decision.
       // A file the skill downloads is not missing from the bundle; whether it
       // is run or followed is checked against the download below.
-      const downloaded = downloads.some((download) => same(download, { path: source.path, target: ownCopy(original, true) }));
+      // Checked last: comparing every reference with every download was the
+      // slowest part of assembling a large bundle.
+      const downloaded = () => downloads.some((download) => same(download, { path: source.path, target: ownCopy(original, true) }));
       // A file only mentioned, such as "Node.js" or "Three.js" in prose, cannot
       // hide code. Missing matters when something runs it.
       // A word with no "/" or "." ("node after recovery") is prose, not a path,
       // and nothing in the bundle can hide behind it.
-      if (!matches.length && !downloaded && runs && /[/.]/.test(ref) && !SHELL_SETUP.test(ref)) {
+      if (!matches.length && runs && /[/.]/.test(ref) && !SHELL_SETUP.test(ref) && !downloaded()) {
         issue(ref, "missing-file", undefined, source.path);
       }
       if (runs) for (const path of matches) executedPaths.add(relative(root, path).split(sep).join("/"));
@@ -495,32 +598,37 @@ export function assembleSkill(
         if (directories.has(path)) {
           const prefix = relative(root, path).split(sep).join("/");
           for (const file of candidates) {
-            if (!prefix || file.startsWith(prefix + "/")) selected.add(file);
+            if (!visited.has(file) && (!prefix || file.startsWith(prefix + "/"))) selected.add(file);
           }
         } else selected.add(relative(root, path).split(sep).join("/"));
       }
     }
     // A dynamic reference could run any bundled file, and the default profile
     // does not block on it. So inspect every file that could be the target.
-    if (unresolved) {
+    // Once is enough: every candidate is then visited or skipped for good, and
+    // re-adding them for each later file made large bundles quadratic.
+    if (unresolved && !selectedAll) {
+      selectedAll = true;
       for (const file of candidates) {
         if (!selected.has(file) && !visited.has(file)) quietFiles.add(file);
         selected.add(file);
       }
     }
-    if (index === 0) for (const file of [...bundledCode, ...manifests]) selected.add(file);
-    for (const path of [...selected].sort()) {
-      if (visited.has(path)) continue;
+    if (index === 0) for (const file of [...bundledCode, ...manifests, ...seeds]) selected.add(file);
+    for (const path of [...selected].filter((file) => !visited.has(file)).sort()) {
+      // Not marked visited: a later file that runs it still gets it read.
+      if (options.inert?.test(path) && !executedPaths.has(path)) continue;
       visited.add(path);
-      if (totalBytes > ASSEMBLY_LIMITS.totalBytes) break;
+      if (totalBytes > LIMITS.totalBytes) break;
       const text = read(path, quietFiles.has(path));
       if (text === undefined) continue;
-      const separator = result.content.endsWith("\n") ? "\n" : "\n\n";
+      const separator = endsWithNewline ? "\n" : "\n\n";
       const prefix = `${separator}# [clawvet] referenced file: ${path}\n`;
       // Count lines as content grows: re-splitting all of it per file was quadratic.
       contentLines += countNewlines(prefix);
       const startLine = contentLines + 1;
       result.content += prefix + text;
+      endsWithNewline = text === "" || text.endsWith("\n");
       contentLines += countNewlines(text);
       result.coverage.files.push({ path, startLine, endLine: startLine + countNewlines(text) });
       queue.push({ path, text });
