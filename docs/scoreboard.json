@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "note": "Aggregate numbers only. Every value is measured by scripts/bench-scoreboard.mjs on the commit below.",
   "clawvet": {
-    "commit": "9e57e1c591b599380c1b9bed6ae1dd65da7972e4",
+    "commit": "92cc70f3bd05cbe549d7c18026c896a66dbcccfd",
     "dirty": false
   },
   "sandbox": {
@@ -10,12 +10,12 @@
     "id": "sha256:63f353576d0e76c02b332bae8d4ed04b7a99bd6645904072043c117986ef5e7c",
     "network": "none"
   },
-  "generatedAt": "2026-11-28T13:34:42.055Z",
+  "generatedAt": "2026-12-03T12:20:22.920Z",
   "runtimeSeconds": {
-    "skillTrustBenchTune": 89,
-    "malSkillBench": 51,
-    "capabilityDiff": 140,
-    "thisInvocation": 283
+    "skillTrustBenchTune": 122,
+    "malSkillBench": 71,
+    "capabilityDiff": 204,
+    "thisInvocation": 404
   },
   "benchmarks": {
     "skillTrustBench": {
@@ -38,13 +38,13 @@
       },
       "errors": 0,
       "metrics": {
-        "accuracy": 0.6888,
-        "macroF1": 0.5606,
-        "normalF1": 0.7227,
-        "suspiciousF1": 0.1383,
+        "accuracy": 0.6886,
+        "macroF1": 0.5585,
+        "normalF1": 0.7231,
+        "suspiciousF1": 0.1314,
         "maliciousF1": 0.8209,
         "maliciousRecall": 0.8314,
-        "normalFlagged": 0.2084
+        "normalFlagged": 0.2057
       }
     },
     "malSkillBench": {
@@ -61,17 +61,17 @@
           "all": {
             "CI": {
               "n": 706,
-              "blockedPct": 70.4,
-              "stoppedPct": 84.3
+              "blockedPct": 70.3,
+              "stoppedPct": 84.1
             },
             "PI": {
               "n": 658,
-              "blockedPct": 23.1,
-              "stoppedPct": 36.9
+              "blockedPct": 22.3,
+              "stoppedPct": 36.6
             },
             "MIXED": {
               "n": 294,
-              "blockedPct": 82.3,
+              "blockedPct": 81,
               "stoppedPct": 90.8
             },
             "WILD": {
@@ -81,20 +81,20 @@
             },
             "benign": {
               "n": 1961,
-              "blockedPct": 5.8,
-              "stoppedPct": 30.6
+              "blockedPct": 5.7,
+              "stoppedPct": 30.4
             }
           },
           "complete": {
             "CI": {
               "n": 600,
-              "blockedPct": 70.2,
-              "stoppedPct": 81.5
+              "blockedPct": 70,
+              "stoppedPct": 81.3
             },
             "PI": {
               "n": 519,
-              "blockedPct": 15,
-              "stoppedPct": 20
+              "blockedPct": 14.6,
+              "stoppedPct": 19.7
             },
             "MIXED": {
               "n": 162,
@@ -109,7 +109,7 @@
             "benign": {
               "n": 1503,
               "blockedPct": 5.3,
-              "stoppedPct": 9.5
+              "stoppedPct": 9.2
             }
           }
         }
@@ -134,8 +134,8 @@
         "strict": 12.2
       },
       "versions": 941,
-      "gateBlockedPct": 16.3,
-      "gateStoppedPct": 32.4
+      "gateBlockedPct": 15.6,
+      "gateStoppedPct": 31.5
     },
     "malSkillBenchRugPulls": {
       "dataset": {

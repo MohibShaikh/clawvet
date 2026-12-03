@@ -176,11 +176,11 @@ Full benchmark tables, tune vs test splits, MalSkillBench trade-offs, historical
 
 ## Cited in
 
-- Yinghan Hou and Zongyou Yang. [SkillSieve: A Hierarchical Triage Framework for Detecting Malicious AI Agent Skills](https://arxiv.org/abs/2604.06550). arXiv:2604.06550, 2026. ClawVet 0.6.0 is one of four baselines in the main results.
+- Yinghan Hou and Zongyou Yang. [SkillSieve: A Hierarchical Triage Framework for Detecting Malicious AI Agent Skills](https://arxiv.org/abs/2604.06550). arXiv:2604.06550, 2026. ClawVet 0.6.3 is one of four baselines in the main results. That release reports its own version as 0.6.0, so the paper labels it 0.6.0.
 - Ismail Hossain et al. [Benchmarking Security Risk Detection and Verification in Open Agentic Skill Ecosystems](https://arxiv.org/abs/2606.00925). arXiv:2606.00925, 2026. ClawVet is a baseline in the per-category results.
 - Tobias Kaiser and Aritra Dhar. [Pretext: Defeating Malicious Skill Detection Frameworks for AI Agents](https://arxiv.org/abs/2609.39607). arXiv:2609.39607, 2026. Cites ClawVet in related work.
 
-The two baseline measurements describe older releases: SkillSieve ran 0.6.0, and SkillVetBench does not name a version. The rules have changed a great deal since, so read their ClawVet numbers as numbers for that release.
+The two baseline measurements describe older releases: SkillSieve ran 0.6.3, and SkillVetBench does not name a version. [benchmarks/skillsieve-replication](benchmarks/skillsieve-replication/README.md) reruns SkillSieve's setup on later versions. The rules have changed a great deal since, so read their ClawVet numbers as numbers for that release.
 
 ## Monorepo and development
 

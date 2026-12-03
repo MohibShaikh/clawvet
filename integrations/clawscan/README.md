@@ -51,18 +51,18 @@ For benchmarks, ClawScan takes a scanner's prediction from the top-level JSON ke
 
 ## Checked locally
 
-Measured on 2026-11-28 with ClawScan v0.4.0 built from source, its default Docker sandbox, and the published runtime image `ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1` (Node 24.22.3). ClawVet was `clawvet@0.20.0` installed from npm, with its signatures checked. The profile was this file with one change: the install directory, because the test machine has no `/opt/clawvet-0.20.0`. The skill targets are fixtures committed to this repo. The plugin target is a folder holding only an `openclaw.plugin.json` and an `index.js` with an empty `register()`.
+Measured on 2026-12-03 with ClawScan v0.4.0 built from source, its default Docker sandbox, and the published runtime image `ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1` (Node 24.22.3). ClawVet was 0.20.0, packed with `npm pack` from the release commit and installed with `--ignore-scripts`. The profile was this file with one change: the install directory, because the test machine has no `/opt/clawvet-0.20.0`. The skill targets are fixtures committed to this repo. The plugin target is a folder holding only an `openclaw.plugin.json` and an `index.js` with an empty `register()`.
 
 | Target | ClawVet exit | Scanner | Gate | Rules fired | ClawScan prediction |
 |---|---|---|---|---|---|
 | `apps/api/test/fixtures/benign-weather` | 0 | completed | pass | none | clean |
 | `apps/api/test/fixtures/sneaky-injection` | 0 | completed | warn | suspicious | suspicious |
 | `packages/cli/test/fixtures/split-payload` | 0 | completed | block | malicious | malicious |
-| `benchmarks/hard-negatives/curl-installer` | 1 | completed | warn | suspicious, incomplete-inspection | suspicious |
+| `benchmarks/hard-negatives/curl-installer` | 1 | completed | block | malicious, incomplete-inspection | malicious |
 | `apps/api/test/fixtures/malicious-stealer` | 1 | completed | block | malicious, incomplete-inspection | malicious |
 | a folder with no `SKILL.md` | 2 | failed | error | none | none, case abstains |
 | the plugin folder above (target kind `plugin`) | 0 | completed | pass | none | clean |
 
 The prediction column comes from ClawScan's own `benchmarkCasePrediction`, run on those artifacts.
 
-An earlier run the same day used `--sandbox off` inside a `node:22.16.0-slim` container started with `--network none`, so ClawVet had no network at all. The skill rows matched the table above. The plugin row was a failed scanner then, because that build of ClawVet did not scan plugins yet.
+`curl-installer` is the one row that changed from 0.19.0, which gated on `verdict`. It pipes a downloaded script into a shell, so `clawvet gate` blocks it. As a `verdict` that is `suspicious`, because ClawVet never saw the downloaded code. As a `prediction` it is `malicious`, because the gate stops the install. The other six rows are the same as with 0.19.0.

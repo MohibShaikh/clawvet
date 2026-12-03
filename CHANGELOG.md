@@ -13,12 +13,15 @@ outside the skill. clawvet-guard is unchanged at 1.0.11.
   such as downloaded code piped into a shell, is `suspicious` as a `verdict`
   and `malicious` as a `prediction`, because the gate stops that install.
   ClawScan reads `prediction` before `verdict`, so its benchmark now scores
-  what ClawVet actually does. Through the ClawScan profile on the
-  SkillTrustBench tuning set, accuracy goes from 0.37 to 0.69, and the share
-  of malicious skills blocked goes from 4% to 83%. The cost shows on Security
-  Signals, a dataset that strips bundled files. There, 287 of 2,119 normal
-  skills are blocked because the scripts they name are missing. The field is
-  additive and `schemaVersion` stays 1 (`docs/json-schema.md`).
+  what ClawVet actually does. On the SkillTrustBench tuning set, `prediction`
+  scores 0.689 accuracy and blocks 83.1% of malicious skills and 5.6% of
+  normal ones. Read through `verdict`, as the 0.19.0 profile did, the same
+  set scored 0.37 accuracy (measured on the build before the final review
+  fixes), because most blocks there come from coverage gaps. The cost shows
+  on datasets that strip bundled files, such as ClawHub Security Signals: a
+  normal skill whose named scripts are missing is now blocked instead of
+  warned. The field is additive and `schemaVersion` stays 1
+  (`docs/json-schema.md`).
 - The ClawScan profile (`integrations/clawscan/`) gates on `prediction` and
   pins 0.20.0.
 - Security fixes for two bypasses that 0.19.0 and earlier had:
@@ -61,14 +64,15 @@ outside the skill. clawvet-guard is unchanged at 1.0.11.
   - In JavaScript and TypeScript, `${NAME}` is a template literal and is no
     longer reported as an undeclared environment variable.
 
-  Measured against 0.19.0 with `scripts/bench-scoreboard.mjs`, tuning sets
-  only. On SkillTrustBench, accuracy stays at 0.689 and malicious recall at
-  0.831, macro F1 goes from 0.561 to 0.558, and normal skills flagged go from
-  20.8% to 20.6%. Benign ClawHub versions blocked fall from 16.3% to 15.4%.
-  The cost is on the MalSkillBench tune half, where prompt-injection skills
-  blocked fall from 23.1% to 22.2% and code-injection skills from 70.4% to
-  70.0%. On the top 32 skills.sh skills, none come back malicious (0.19.0
-  marked 2).
+  Measured against 0.19.0 with `scripts/bench-scoreboard.mjs` on the release
+  commit, tuning sets only (`docs/scoreboard.md`). On SkillTrustBench,
+  accuracy stays at 0.689 and malicious recall at 0.831, macro F1 goes from
+  0.561 to 0.558, and normal skills flagged go from 20.8% to 20.6%. Benign
+  ClawHub versions blocked fall from 16.3% to 15.6%. The cost is on the
+  MalSkillBench tune half, where blocked malicious skills fall from 23.1% to
+  22.3% for prompt injection, 82.3% to 81.0% for mixed attacks and 70.4% to
+  70.3% for code injection. Benign MalSkillBench skills blocked go from 5.8%
+  to 5.7%.
 
 ## 0.19.0
 
