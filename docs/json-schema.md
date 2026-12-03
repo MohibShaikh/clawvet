@@ -45,6 +45,7 @@ All fields below are present on every report unless marked optional.
 | `findings` | array | One object per finding. See "Findings" below. |
 | `recommendation` | `"approve"`, `"warn"` or `"block"` | What to do with the skill. Coverage gaps can raise it past what the score alone says. |
 | `verdict` | `"clean"`, `"suspicious"` or `"malicious"` | One label for tools that want a prediction. See "Verdict" below. |
+| `prediction` | `"clean"`, `"suspicious"` or `"malicious"` | The install gate's decision as a label. Added in 0.20.0. See "Verdict" below. |
 | `summary` | string, optional | One line of explanation when coverage changed the recommendation. |
 | `capabilities` | array, optional | What the skill's code can do: network sites, secret stores, secret env vars, persistence, risky behaviour. Each has `kind`, `value`, and optionally `file`, `line`, `declared`, `severity`, `risky`. |
 | `coverage` | object | `complete` (boolean), `files` (every bundled file read, with its line range in the scanned content), `issues` (gaps that leave code uninspected) and `warnings` (reviewable gaps such as dependency installs). Each gap has `path`, `rule`, `reason`, and optionally `line` and `source`. |
@@ -57,7 +58,7 @@ All fields below are present on every report unless marked optional.
 
 Each finding has `category`, `severity` (`critical`, `high`, `medium`, `low`), `title`, `description` and `analysisPass`. Optional fields are `evidence`, `lineNumber` (a line in the scanned content, or `null`), `file`, `confidence` (0 to 1), `fix`, and `disqualifying` (a known-bad indicator that blocks on its own).
 
-`category` and `title` are free text. Rules are added and renamed between releases, so do not gate on their exact values. Gate on `severity`, `verdict`, `recommendation` or `status`.
+`category` and `title` are free text. Rules are added and renamed between releases, so do not gate on their exact values. Gate on `severity`, `prediction`, `verdict`, `recommendation` or `status`.
 
 ## Verdict
 
@@ -71,7 +72,9 @@ Each finding has `category`, `severity` (`critical`, `high`, `medium`, `low`), `
 
 Incomplete inspection is never `clean`. A block that comes only from a coverage gap, such as an unbundled script, is `suspicious`: ClawVet could not see the code, which is not the same as seeing malware.
 
-`verdict` does not depend on `--fail-on`. A clean skill scanned with `--fail-on low` can exit 1 because of a low finding and still report `clean`.
+`prediction` is the same decision `clawvet gate` makes, as a label: `malicious` when `recommendation` is `block`, `clean` when `status` is `complete` and `recommendation` is `approve`, and `suspicious` otherwise. The difference from `verdict` is a block that comes only from a coverage gap, such as downloaded code passed to `eval` or a script piped into a shell. `verdict` calls that `suspicious`, `prediction` calls it `malicious`, because the gate stops the install. Use `prediction` when the label decides what happens to the skill, as in ClawScan, which reads `prediction` before `verdict`. Use `verdict` when you want to tell what the findings show apart from what ClawVet could not read.
+
+`verdict` and `prediction` do not depend on `--fail-on`. A clean skill scanned with `--fail-on low` can exit 1 because of a low finding and still report `clean`.
 
 ## Stability
 
@@ -79,7 +82,7 @@ Within one `schemaVersion`, changes are additive only:
 
 - New top-level fields, new optional fields inside findings or coverage gaps, and new values in `capabilities[].kind` or `coverage.*[].rule` can appear in any release.
 - No field is removed or renamed, and no field changes type or meaning.
-- The `verdict`, `status`, `recommendation` and severity value sets do not change.
+- The `verdict`, `prediction`, `status`, `recommendation` and severity value sets do not change.
 - The exit codes above do not change.
 
 Anything else bumps `schemaVersion`. A consumer should ignore fields it does not know, and should refuse, or at least flag, a `schemaVersion` it was not written for.

@@ -1,4 +1,6 @@
-import type { Finding, ParsedSkill } from "../types.js";
+import type { BundledFile, Finding, ParsedSkill } from "../types.js";
+import { languageOf } from "./sources.js";
+import { lineIndex } from "./lines.js";
 
 const SEMVER_RE = /^\d+\.\d+\.\d+/;
 
@@ -8,7 +10,7 @@ const KNOWN_BINS = [
   "ffmpeg", "jq", "sed", "awk", "grep", "find",
 ];
 
-export function validateMetadata(skill: ParsedSkill): Finding[] {
+export function validateMetadata(skill: ParsedSkill, files: BundledFile[] = []): Finding[] {
   const findings: Finding[] = [];
   const fm = skill.frontmatter;
   const pass = "metadata-validator";
@@ -94,11 +96,21 @@ export function validateMetadata(skill: ParsedSkill): Finding[] {
     for (const m of skill.rawContent.matchAll(re)) assigned.add(m[1]);
   }
 
+  // In JavaScript and TypeScript, `${NAME}` is a template literal, not the
+  // environment: a test that builds `${NAME}=${key}` reads no env var NAME.
+  const lineOf = lineIndex(skill.rawContent);
+  const scripts = files.filter((f) => {
+    const language = languageOf(f.path);
+    return language === "javascript" || language === "typescript";
+  });
+  const inScript = (line: number) => scripts.some((f) => line >= f.startLine && line <= f.endLine);
+
   const envRe = /\$\{?([A-Z][A-Z0-9_]+)\}?/g;
   let match: RegExpExecArray | null;
 
   while ((match = envRe.exec(skill.rawContent)) !== null) {
     const envVar = match[1];
+    if (match[0].startsWith("${") && scripts.length && inScript(lineOf(match.index))) continue;
     if (!declaredEnv.has(envVar) && !assigned.has(envVar) && envVar.length > 2) {
       findings.push({
         category: "metadata",

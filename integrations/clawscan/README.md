@@ -9,9 +9,9 @@ The profile reads ClawVet's documented JSON output. The fields, exit codes and s
 1. Install the pinned ClawVet into the directory the profile mounts. Use the exact version, without install scripts, and check the registry signatures:
 
    ```bash
-   sudo mkdir -p /opt/clawvet-0.19.0 && sudo chown "$USER" /opt/clawvet-0.19.0
-   npm install --prefix /opt/clawvet-0.19.0 --ignore-scripts --no-save clawvet@0.19.0
-   npm audit signatures --prefix /opt/clawvet-0.19.0
+   sudo mkdir -p /opt/clawvet-0.20.0 && sudo chown "$USER" /opt/clawvet-0.20.0
+   npm install --prefix /opt/clawvet-0.20.0 --ignore-scripts --no-save clawvet@0.20.0
+   npm audit signatures --prefix /opt/clawvet-0.20.0
    ```
 
 2. Run ClawScan with the profile:
@@ -20,7 +20,7 @@ The profile reads ClawVet's documented JSON output. The fields, exit codes and s
    clawscan ./my-skill --config integrations/clawscan/clawscan.yml --profile clawvet
    ```
 
-   ClawScan runs the command in its Docker sandbox and mounts `/opt/clawvet-0.19.0` read-only. The runtime image ships Node 24, and ClawVet needs Node 22 or later.
+   ClawScan runs the command in its Docker sandbox and mounts `/opt/clawvet-0.20.0` read-only. The runtime image ships Node 24, and ClawVet needs Node 22 or later.
 
 3. Read `gate` and `gateRules` in the artifact, `./clawscan-results/artifact.json` by default.
 
@@ -29,11 +29,11 @@ To pin another version, install it into a directory named for it and change the 
 ## What the profile runs
 
 ```text
-node /opt/clawvet-0.19.0/node_modules/clawvet/dist/index.js scan --format json -- <target>
+node /opt/clawvet-0.20.0/node_modules/clawvet/dist/index.js scan --format json -- <target>
 ```
 
 - No `--semantic`, `--osv` or `--remote`. Those are the only ClawVet options that use the network, so this command never makes a request. ClawScan's Docker sandbox itself starts containers with `--network bridge`, so the sandbox does not enforce this; ClawVet's command line does.
-- No `--fail-on`. The result is in `verdict`, and an exit of 1 then always comes with a JSON report.
+- No `--fail-on`. The result is in `prediction`, and an exit of 1 then always comes with a JSON report.
 - No API keys, so no `env` or `secretEnv`.
 - Targets `skill` and `plugin`. A plugin directory that ClawVet cannot scan exits 2 and ClawScan records the scanner as failed.
 
@@ -41,17 +41,17 @@ node /opt/clawvet-0.19.0/node_modules/clawvet/dist/index.js scan --format json -
 
 | ClawVet | ClawScan | Why |
 |---|---|---|
-| `verdict: "malicious"` | gate rule `clawvet-malicious`, `block` | The findings themselves block: score 76 or more, or a known-bad indicator. |
-| `verdict: "suspicious"` | gate rule `clawvet-suspicious`, `warn` | Findings worth review, or inspection that was incomplete. |
+| `prediction: "malicious"` | gate rule `clawvet-malicious`, `block` | `clawvet gate` would block the install: score 76 or more, a known-bad indicator, or a coverage gap that blocks, such as downloaded code piped into a shell. |
+| `prediction: "suspicious"` | gate rule `clawvet-suspicious`, `warn` | `clawvet gate` would stop and ask: findings worth review, or inspection that was incomplete. |
 | `status: "failed"` | gate rule `clawvet-incomplete-inspection`, `warn` | Part of the skill went uninspected. It fires next to one of the two rules above, so the artifact says why. |
-| `verdict: "clean"` | no rule fires, `gate: "pass"` | Inspection complete and approved. |
+| `prediction: "clean"` | no rule fires, `gate: "pass"` | Inspection complete and approved. |
 | exit 2, empty stdout | scanner `failed`, run `complete: false`, `gate: "error"` | ClawVet did not scan. ClawScan treats empty stdout as a failed scanner, and failed scanners never fire gate rules or count as clean. |
 
-For benchmarks, ClawScan takes a scanner's prediction from the top-level JSON keys `prediction`, `verdict` and `status`, in that order, and accepts `clean`, `suspicious` and `malicious` (`internal/runner/benchmark.go`, `predictionFromObject`, at v0.4.0). ClawVet's `verdict` holds exactly those labels. Its `status` (`complete` or `failed`) is not one of them, which is why `verdict` exists.
+For benchmarks, ClawScan takes a scanner's prediction from the top-level JSON keys `prediction`, `verdict` and `status`, in that order, and accepts `clean`, `suspicious` and `malicious` (`internal/runner/benchmark.go`, `predictionFromObject`, at v0.4.0). ClawVet's `prediction` holds exactly those labels and is the same decision the gate rules above act on, so the benchmark scores what the profile does. `verdict` uses the same labels but calls a block that comes only from a coverage gap `suspicious`. It is there for tools that want to separate what the findings show from what ClawVet could not read (`docs/json-schema.md`).
 
 ## Checked locally
 
-Measured on 2026-11-28 with ClawScan v0.4.0 built from source, its default Docker sandbox, and the published runtime image `ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1` (Node 24.22.3). ClawVet was `clawvet@0.19.0` installed from npm, with its signatures checked. The profile was this file with one change: the install directory, because the test machine has no `/opt/clawvet-0.19.0`. The skill targets are fixtures committed to this repo. The plugin target is a folder holding only an `openclaw.plugin.json` and an `index.js` with an empty `register()`.
+Measured on 2026-11-28 with ClawScan v0.4.0 built from source, its default Docker sandbox, and the published runtime image `ghcr.io/openclaw/clawscan-runtime@sha256:c7723e88a47f4ff61530a7f3140b0c72f51293ab8514435c7c3aeb518a8000b1` (Node 24.22.3). ClawVet was `clawvet@0.20.0` installed from npm, with its signatures checked. The profile was this file with one change: the install directory, because the test machine has no `/opt/clawvet-0.20.0`. The skill targets are fixtures committed to this repo. The plugin target is a folder holding only an `openclaw.plugin.json` and an `index.js` with an empty `register()`.
 
 | Target | ClawVet exit | Scanner | Gate | Rules fired | ClawScan prediction |
 |---|---|---|---|---|---|

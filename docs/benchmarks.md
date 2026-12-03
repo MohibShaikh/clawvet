@@ -13,7 +13,7 @@ All untrusted skill evaluations run inside the no-network Docker sandbox ([bench
 
 The second row maps gate verdicts (`allow` / `warn` / `block`) to `normal` / `suspicious` / `malicious` with the gate floors active. The floor ensuring that static findings which would block always at least ask was added after the run and applied to saved verdicts without new model calls; it changed one decision (the frozen run scored `0.831` / `0.767`). For comparison, the published leaderboard lists Cisco Skill Scanner at `0.775` / `0.614`, NVIDIA SkillSpector at `0.712` / `0.511`, and Tencent A.I.G at `0.874` / `0.832` with the same Haiku model. Reproduction steps are in [benchmarks/security-signals/README.md](../benchmarks/security-signals/README.md).
 
-## Precision and prompt-injection rules (`0.19.0`, unreleased)
+## Precision and prompt-injection rules (`0.19.0`)
 
 All numbers measured in the no-network sandbox. "Before" is commit `8f2b689`, "after" is commit `d963379`. Tuning used only the SkillTrustBench tuning set (3,564 cases outside the 556-case subset and its skill names), the MalSkillBench tune half and the capability-diff tune half. The held-out halves were run once, after the rules were frozen at `d963379`.
 

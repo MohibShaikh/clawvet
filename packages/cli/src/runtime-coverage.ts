@@ -81,6 +81,31 @@ const DOWNLOADER_WORD = /\b(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmet
 const DOWNLOAD_VERB = /(?<![-\w])(?:download|fetch)\b(?!-)/i;
 const EXEC_VERB = /(?<![-\w])(?:run|execute|source|eval)\b(?!-)/i;
 const HTTP_URL = /https?:\/\//i;
+// Setup instructions hosted as a raw text document: a file on a raw host, or a
+// .md/.txt URL off any other host. GitHub, GitLab, Bitbucket and Hugging Face
+// pages render for people, so only their /raw/ URLs count. URLs are pulled out
+// of the line in one linear pass and judged one at a time: a single regex over
+// the whole line backtracked quadratically on long untrusted lines.
+const URL_TOKEN = /https?:\/\/[^\s)<>"'`]{1,2048}/gi;
+const RAW_HOST = /^https?:\/\/(?:raw\.githubusercontent\.com|gist\.githubusercontent\.com)\//i;
+const CODE_HOST = /^https?:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|huggingface\.co)\//i;
+const RAW_PATH = /\/(?:-\/)?raw\//i;
+const TEXT_FILE = /\.(?:md|markdown|txt)$/i;
+const NOT_INSTRUCTIONS = /^(?:licen[cs]e|copying|notice)(?:\.\w+)?$/i;
+
+function rawDocument(url: string): boolean {
+  // Drop the query, the fragment, and sentence punctuation after the URL.
+  const query = url.search(/[#?]/);
+  let end = query < 0 ? url.length : query;
+  while (end > 0 && ".,;:!".includes(url[end - 1])) end--;
+  url = url.slice(0, end);
+  const name = url.slice(url.lastIndexOf("/") + 1);
+  if (!name || NOT_INSTRUCTIONS.test(name)) return false;
+  if (RAW_HOST.test(url) || (CODE_HOST.test(url) && RAW_PATH.test(url))) return TEXT_FILE.test(name) || !name.includes(".");
+  return !CODE_HOST.test(url) && TEXT_FILE.test(name);
+}
+
+const SETUP_LINE = /\b(?:install(?:ation|ing|s)?|set\s*up|setup|getting\s+started|onboarding)\b/i;
 
 // Split bounded Python call arguments without evaluating expressions. Nested
 // expressions are retained as text; only an entire literal destination counts
@@ -479,7 +504,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           // Zero-argument `eval()` / `exec()` cannot run code and appears in
           // security checklists, and `def compile(self)` / `function compile()`
           // declares a function rather than calling the builtin.
-          const isDeclaration = /\b(?:def|function)\s+$/.test(text.slice(0, call.index!));
+          const isDeclaration = /\b(?:def|function)[ \t]+$/.test(text.slice(0, call.index!));
           let open = call.index! + call[0].length;
           while (open < text.length && /\s/.test(text[open])) open++;
           if (!isDeclaration && text[open] !== ")") add(lineNumber, "eval");
@@ -567,6 +592,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       line = line.replace(/`([^`\n]+)`/g, "$1");
       if (!line.trim()) inspectProse();
       else {
+        if (line.includes("://") && SETUP_LINE.test(line) && (line.match(URL_TOKEN) ?? []).some(rawDocument)) add(lineNumber, "remote-instructions");
         if (proseLength + line.length > 4096) inspectProse();
         prose.push(line); proseLength += line.length;
       }

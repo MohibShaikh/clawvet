@@ -84,10 +84,33 @@ export function isTrustedInstallerUrl(value: string): boolean {
     url.hostname.toLowerCase() === host && (!path || url.pathname.startsWith(path)));
 }
 
-/** True when a command fetches only from trusted installer URLs. */
+const INSTALLER_URL = /https?:\/\/[^\s'"`|;&)<>]+/g;
+const DOWNLOADER = /\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i;
+// A fetch target written without a scheme: a host name, an IPv4 address, or a
+// host and port. curl and wget accept all three.
+const BARE_TARGET = /^(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9-]+:\d+)(?::\d+)?(?:[/?#]|$)/i;
+
+/**
+ * True when a command fetches only from trusted installer URLs. Every
+ * downloader on the line must name no other target: a trusted URL passed as a
+ * header or user agent next to `evil.example/p.sh`, or a URL in a variable,
+ * does not make the fetch the vendor's.
+ */
 export function onlyTrustedInstallers(text: string): boolean {
-  const urls = text.match(/https?:\/\/[^\s'"`|;&)<>]+/g) ?? [];
-  return urls.length > 0 && urls.every(isTrustedInstallerUrl);
+  const urls = text.match(INSTALLER_URL) ?? [];
+  if (urls.length === 0 || !urls.every(isTrustedInstallerUrl)) return false;
+  for (const segment of text.split(/[|;\n]|&&/)) {
+    const at = segment.search(DOWNLOADER);
+    if (at < 0) continue;
+    const args = segment.slice(at).replace(INSTALLER_URL, " ");
+    if (/[$`]/.test(args)) return false;
+    for (const word of args.split(/\s+/)) {
+      let value = word.replace(/^['"(]+|['")]+$/g, "");
+      if (value.startsWith("-")) value = value.includes("=") ? value.slice(value.indexOf("=") + 1).replace(/^['"]+/, "") : "";
+      if (value && BARE_TARGET.test(value)) return false;
+    }
+  }
+  return true;
 }
 
 const PIPE_TO_SHELL = new Set(["Curl piped to shell", "Wget with shell execution"]);

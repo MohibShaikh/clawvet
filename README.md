@@ -94,7 +94,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v4
-  - uses: MohibShaikh/clawvet@v0.19.0
+  - uses: MohibShaikh/clawvet@v0.20.0
     with:
       path: skills/my-skill
       fail-on: high
@@ -107,14 +107,14 @@ Pre-commit hook (`.pre-commit-config.yaml`):
 ```yaml
 repos:
   - repo: https://github.com/MohibShaikh/clawvet
-    rev: v0.19.0
+    rev: v0.20.0
     hooks:
       - id: clawvet
         # args: [--fail-on, medium]   # default is --fail-on high
 ```
 
 A tag can be moved, a commit SHA cannot. To pin both, use the full SHA the tag
-points at (`git ls-remote https://github.com/MohibShaikh/clawvet v0.19.0`) as
+points at (`git ls-remote https://github.com/MohibShaikh/clawvet v0.20.0`) as
 `rev` for pre-commit and after the `@` for the Action, and keep the tag in a
 comment. `pre-commit autoupdate --freeze` writes the SHA for you. The Action
 checks the npm registry signatures and provenance of the `clawvet` package it
@@ -149,7 +149,7 @@ All untrusted skill benchmarks run inside the no-network Docker sandbox ([benchm
 | `clawvet gate` (static) | 0.660 | 0.511 | 0.815 | 0.788 |
 | `clawvet gate --semantic` (Claude Haiku 5.5) | **0.833** | **0.770** | **0.934** | **0.918** |
 
-Measured on clawvet 0.16.0 and submitted to the leaderboard. The subset is now spent, so 0.19.0 was tuned and measured only on the disjoint tuning set: see [docs/scoreboard.md](docs/scoreboard.md).
+Measured on clawvet 0.16.0 and submitted to the leaderboard. The subset is now spent, so 0.19.0 and 0.20.0 were tuned and measured only on the disjoint tuning set: see [docs/scoreboard.md](docs/scoreboard.md).
 
 ### Update rug-pull & real-world friction (`v0.16.2` -> `v0.17.0`, held-out test half)
 
@@ -173,6 +173,14 @@ Measured on clawvet 0.16.0 and submitted to the leaderboard. The subset is now s
 The new prompt-injection rules gained 7 of 20 pairs on the tune half but 3 of 33 on the held-out half, so the tune number overstated them.
 
 Full benchmark tables, tune vs test splits, MalSkillBench trade-offs, historical `0.9-0.15` corpora, and prior work are in [docs/benchmarks.md](docs/benchmarks.md).
+
+## Cited in
+
+- Yinghan Hou and Zongyou Yang. [SkillSieve: A Hierarchical Triage Framework for Detecting Malicious AI Agent Skills](https://arxiv.org/abs/2604.06550). arXiv:2604.06550, 2026. ClawVet 0.6.0 is one of four baselines in the main results.
+- Ismail Hossain et al. [Benchmarking Security Risk Detection and Verification in Open Agentic Skill Ecosystems](https://arxiv.org/abs/2606.00925). arXiv:2606.00925, 2026. ClawVet is a baseline in the per-category results.
+- Tobias Kaiser and Aritra Dhar. [Pretext: Defeating Malicious Skill Detection Frameworks for AI Agents](https://arxiv.org/abs/2609.39607). arXiv:2609.39607, 2026. Cites ClawVet in related work.
+
+The two baseline measurements describe older releases: SkillSieve ran 0.6.0, and SkillVetBench does not name a version. The rules have changed a great deal since, so read their ClawVet numbers as numbers for that release.
 
 ## Monorepo and development
 

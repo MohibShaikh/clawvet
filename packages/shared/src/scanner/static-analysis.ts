@@ -1,6 +1,6 @@
 import { THREAT_PATTERNS } from "../patterns.js";
 import type { BundledFile, Finding, ParsedSkill, Severity } from "../types.js";
-import { codeLines } from "./sources.js";
+import { codeLines, isCode, languageOf } from "./sources.js";
 import { countNewlines, lineIndex } from "./lines.js";
 
 const HEADING = /^\s*#{1,6}\s/;
@@ -63,6 +63,9 @@ export function runStaticAnalysis(
   const frontmatterEnd = frontmatter ? countNewlines(frontmatter[0]) + 1 : 0;
   // Fences in markdown files; bundled scripts contribute none.
   const inFence = (line: number) => skill.codeBlocks.some((b) => line >= b.lineStart && line <= b.lineEnd);
+  // Lines of bundled scripts, comments included: codeLines leaves comments out.
+  const scripts = files.filter((f) => isCode(languageOf(f.path)));
+  const inScript = (line: number) => scripts.some((f) => line >= f.startLine && line <= f.endLine);
 
   for (const threat of THREAT_PATTERNS) {
     if (threat.codeOnly && code.size === 0) continue;
@@ -85,6 +88,7 @@ export function runStaticAnalysis(
       }
 
       const inCode = isInCodeBlock(lineNumber);
+      if (threat.proseOnly && inScript(lineNumber)) continue;
       if (threat.directive && lineNumber > frontmatterEnd && (!inCode || inFence(lineNumber)) &&
         quoted(skill.rawContent, match.index)) continue;
       const inHeading = HEADING.test(lines[lineNumber - 1] ?? "");

@@ -15,6 +15,7 @@
     "findings",
     "recommendation",
     "verdict",
+    "prediction",
     "coverage"
   ],
   "properties": {
@@ -95,6 +96,14 @@
       ]
     },
     "verdict": {
+      "enum": [
+        "clean",
+        "suspicious",
+        "malicious"
+      ]
+    },
+    "prediction": {
+      "description": "The install gate's decision as a label: block is malicious, warn is suspicious, allow is clean. Added in 0.20.0.",
       "enum": [
         "clean",
         "suspicious",

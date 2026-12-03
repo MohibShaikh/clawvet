@@ -67,7 +67,7 @@ export async function scanSkill(
   const lines = content.split("\n");
   const code = codeLines(skill, files);
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
-  allFindings.push(...validateMetadata(skill));
+  allFindings.push(...validateMetadata(skill, files));
 
   if (options.semantic && options.semanticAnalyzer) {
     const semanticFindings = await options.semanticAnalyzer(content);

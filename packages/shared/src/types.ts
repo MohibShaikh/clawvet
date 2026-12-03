@@ -142,4 +142,10 @@ export interface ThreatPattern {
    * security skill listing attack phrases), so that match is skipped.
    */
   directive?: boolean;
+  /**
+   * An instruction to the person or agent reading the skill's documents. In a
+   * bundled script it is a code comment or a log string, so it is not matched
+   * there; SKILL.md, other Markdown and its fenced blocks still are.
+   */
+  proseOnly?: boolean;
 }

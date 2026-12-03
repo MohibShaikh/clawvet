@@ -70,6 +70,10 @@ export const RULES = {
   "install-from-url": { message: "Installs a package from a URL or archive, outside local inspection coverage; review it before installing", strict: "ask", default: "quiet" },
   "trusted-installer": { message: "Pipes a vendor installer into a shell; review it before installing", strict: "ask", default: "quiet" },
   "outside-document": { message: "Linked document is outside the skill; review it before installing", strict: "ask", default: "quiet" },
+  // A raw text page is something an agent fetches and follows, and it can be
+  // changed after this review. Ordinary documentation sites and GitHub pages
+  // are left alone; the rule is only links on a setup or install line.
+  "remote-instructions": { message: "Points to setup instructions hosted outside the skill, which the agent may fetch and follow; they can change after review, so read them before installing", strict: "block", default: "ask" },
   // The same gaps found in a plugin's own JavaScript or TypeScript (plugin.ts).
   // A plugin runs inside the gateway with Node's full privileges, so a spawn or
   // an eval is not how it would get past the gate: its code is all inspected.

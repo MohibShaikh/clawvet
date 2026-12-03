@@ -38,7 +38,8 @@ async function gate(root: string, blockAt?: number) {
   });
 }
 
-describe("downloaded instructions and code", () => {
+// Cold `npx tsx` starts are slow on CI runners and on a loaded machine.
+describe("downloaded instructions and code", { timeout: 30000 }, () => {
   const attacks = [
     {
       name: "url-python-write",

@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import Ajv2020 from "ajv/dist/2020.js";
 import { parse as parseYaml } from "yaml";
 import type { Finding, ScanResult } from "@clawvet/shared";
-import { scanVerdict } from "../../../packages/cli/src/output/json.js";
+import { scanPrediction, scanVerdict } from "../../../packages/cli/src/output/json.js";
 
 // The documented contract of `clawvet scan --format json` (docs/json-schema.md):
 // a scan that ran prints one JSON document matching the schema and exits 0 or 1;
@@ -36,19 +36,20 @@ const NO_JUDGE_KEY = Object.fromEntries(
 describe("scan --format json contract", { timeout: 120000 }, () => {
   it("prints schema-valid JSON with a verdict and exits 0 or 1 whenever the scan ran", async () => {
     const cases = [
-      { path: "apps/api/test/fixtures/benign-weather", verdict: "clean", status: "complete", code: 0 },
-      { path: "apps/api/test/fixtures/sneaky-injection", verdict: "suspicious", status: "complete", code: 0 },
-      { path: "packages/cli/test/fixtures/split-payload", verdict: "malicious", status: "complete", code: 0 },
-      // Incomplete inspection is never clean; a coverage block alone is not malice.
-      { path: "benchmarks/hard-negatives/curl-installer", verdict: "suspicious", status: "failed", code: 1 },
-      { path: "apps/api/test/fixtures/malicious-stealer", verdict: "malicious", status: "failed", code: 1 },
+      { path: "apps/api/test/fixtures/benign-weather", verdict: "clean", prediction: "clean", status: "complete", code: 0 },
+      { path: "apps/api/test/fixtures/sneaky-injection", verdict: "suspicious", prediction: "suspicious", status: "complete", code: 0 },
+      { path: "packages/cli/test/fixtures/split-payload", verdict: "malicious", prediction: "malicious", status: "complete", code: 0 },
+      // Incomplete inspection is never clean. A coverage block alone is not malice
+      // for verdict; prediction follows the gate, which blocks it.
+      { path: "benchmarks/hard-negatives/curl-installer", verdict: "suspicious", prediction: "malicious", status: "failed", code: 1 },
+      { path: "apps/api/test/fixtures/malicious-stealer", verdict: "malicious", prediction: "malicious", status: "failed", code: 1 },
     ];
     const runs = await Promise.all(cases.map((c) => scan([fixture(c.path), "--format", "json"])));
     runs.forEach((run, i) => {
       const expected = cases[i];
       const result = JSON.parse(run.stdout);
       expect(validate(result), `${expected.path}: ${JSON.stringify(validate.errors)}`).toBe(true);
-      expect(result).toMatchObject({ schemaVersion: 1, verdict: expected.verdict, status: expected.status });
+      expect(result).toMatchObject({ schemaVersion: 1, verdict: expected.verdict, prediction: expected.prediction, status: expected.status });
       expect(run.code, expected.path).toBe(expected.code);
     });
   });
@@ -128,6 +129,23 @@ describe("ClawScan profile", () => {
       expect(enumValues, rule.id).toContain(rule.equals);
     }
     expect(clawvet.gate.rules.map((r: { path: string; equals: string }) => `${r.path}=${r.equals}`).sort())
-      .toEqual(["status=failed", "verdict=malicious", "verdict=suspicious"]);
+      .toEqual(["prediction=malicious", "prediction=suspicious", "status=failed"]);
+  });
+});
+
+describe("scanPrediction", () => {
+  const base: ScanResult = {
+    skillName: "x", skillSource: "local", status: "complete", riskScore: 0, riskGrade: "A",
+    findingsCount: { critical: 0, high: 0, medium: 0, low: 0 }, findings: [], recommendation: "approve",
+  };
+
+  it("follows the gate: block is malicious, warn is suspicious, a complete approve is clean", () => {
+    expect(scanPrediction(base)).toBe("clean");
+    expect(scanPrediction({ ...base, recommendation: "warn" })).toBe("suspicious");
+    expect(scanPrediction({ ...base, status: "failed" })).toBe("suspicious");
+    expect(scanPrediction({ ...base, recommendation: "block", riskScore: 90 })).toBe("malicious");
+    // The case verdict leaves at suspicious: a coverage block under the score line.
+    expect(scanPrediction({ ...base, status: "failed", recommendation: "block", riskScore: 57 })).toBe("malicious");
+    expect(scanVerdict({ ...base, status: "failed", recommendation: "block", riskScore: 57 })).toBe("suspicious");
   });
 });

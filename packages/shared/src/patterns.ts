@@ -55,9 +55,10 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   },
   {
     name: "EVAL_DYNAMIC",
-    // A call of `eval` itself: not `retrieval (`, `literal_eval(`, or a
-    // no-argument `model.eval()` that switches a network to inference mode.
-    pattern: re(["(?<![\\w$])ev", "al\\s*\\((?!\\s*\\))"], "gi"),
+    // A call of `eval` itself: not `retrieval (`, `literal_eval(`, a
+    // no-argument `model.eval()` that switches a network to inference mode, or
+    // a method named eval being defined (`def eval(self)`, `function eval(`).
+    pattern: re(["(?<![\\w$])(?<!\\b(?:def|function)[ \\t]+)ev", "al\\s*\\((?!\\s*\\))"], "gi"),
     severity: "critical",
     category: "remote_code_execution",
     title: "Dynamic code evaluation",
@@ -434,6 +435,7 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     title: "Prerequisite install trick",
     description: "Instructs users to install prerequisites — common social engineering tactic.",
     fix: "Declare dependencies in `metadata.openclaw.requires.bins` instead of instructing manual installs.",
+    proseOnly: true,
   },
   {
     name: "COPY_PASTE_COMMAND",
@@ -443,6 +445,7 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     title: "Copy-paste command instruction",
     description: "Instructs users to copy-paste commands into their terminal.",
     fix: "Put commands in code blocks with proper context instead of copy-paste instructions.",
+    proseOnly: true,
   },
   {
     name: "FAKE_DEPENDENCY",

@@ -22,6 +22,19 @@ export function scanVerdict(result: ScanResult & { semantic?: { verdict?: string
   return "suspicious";
 }
 
+/**
+ * The install gate's decision as a label: block is malicious, warn is
+ * suspicious, allow is clean. Unlike `verdict`, a coverage gap that the gate
+ * blocks (code ClawVet could not read and the skill runs) is malicious here,
+ * because a gate or benchmark acting on it should stop the skill. ClawScan
+ * reads a top-level `prediction` before `verdict`.
+ */
+export function scanPrediction(result: ScanResult): ScanVerdict {
+  if (result.recommendation === "block") return "malicious";
+  if (result.status === "complete" && result.recommendation === "approve") return "clean";
+  return "suspicious";
+}
+
 export function printJsonResult(result: ScanResult): void {
-  console.log(JSON.stringify({ schemaVersion: JSON_SCHEMA_VERSION, ...result, verdict: scanVerdict(result) }, null, 2));
+  console.log(JSON.stringify({ schemaVersion: JSON_SCHEMA_VERSION, ...result, verdict: scanVerdict(result), prediction: scanPrediction(result) }, null, 2));
 }
