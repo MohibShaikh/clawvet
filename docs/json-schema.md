@@ -52,7 +52,7 @@ All fields below are present on every report unless marked optional.
 | `suppressed` | array, optional | Findings and gaps a `--baseline` accepted, each with its rule, path, reason and `status` (`"suppressed"` or `"expired"`). Present only when a baseline matched something. |
 | `target` | `"plugin"`, optional | Present when ClawVet scanned the target as an OpenClaw plugin: a folder with no `SKILL.md` and a plugin manifest. Absent for skills. |
 | `advisory` | array, optional | Plugin scans only. Line-rule findings in plugin code, README or JSON, in the same shape as `findings`. They are reported but do not change `riskScore`, `recommendation` or `verdict`. |
-| `semantic` | object, optional | `verdict` (`"benign"`, `"suspicious"` or `"malicious"`) and `why`, from the `--semantic` judge under the default profile. |
+| `semantic` | object, optional | `verdict` (`"benign"`, `"suspicious"` or `"malicious"`) and `why` (present under the default profile; omitted under `--strict`). `metrics` is present whenever a judge ran, `--strict` included: `provider`, `model`, `latencyMs`, `requests`, `cached` (a local cache hit reports 0 ms and 0 requests), and the token counts the provider returned (`inputTokens`, `outputTokens`, `cacheCreationInputTokens`, `cacheReadInputTokens`). |
 
 ### Findings
 

@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { evaluateSkill, type SemanticGate } from "../../../packages/cli/src/commands/gate.js";
 import { SemanticUnavailableError } from "../../../packages/cli/src/semantic/judge.js";
-import { parseVerdictV2, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
+import { parseVerdictV2, UNINSPECTABLE, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
+import { applyProfile } from "../../../packages/cli/src/policy.js";
+import type { AssemblyResult } from "../../../packages/cli/src/assemble.js";
 
 // The v2 judge decides the class; these pin the floors no judgment can lower.
 // The fake judge's replies go through the real parser and grounding check.
@@ -102,5 +104,25 @@ describe("gate with judge v2", () => {
   it("leaves --strict on the static coverage rules", async () => {
     const dir = skill({ "SKILL.md": fence("eval(code)", "js") });
     expect(await decide(dir, judge(benign("eval(code)")), "strict")).toBe("block");
+  });
+});
+
+// The gate skips the judge when part of the skill could not be read. That is
+// safe only while every such rule blocks on its own, in every profile.
+describe("gate skips the judge on uninspectable content", () => {
+  it.each([...UNINSPECTABLE])("%s blocks statically under both profiles", (rule) => {
+    const coverage = { issues: [{ path: "x", rule, reason: "test" }], warnings: [] } as unknown as AssemblyResult["coverage"];
+    for (const profile of ["default", "strict"] as const) {
+      expect(applyProfile(coverage, profile).block.map((i) => i.rule), profile).toEqual([rule]);
+    }
+  });
+
+  it.each([undefined, "strict"] as const)("blocks a skill with a binary file without calling the judge (profile %s)", async (profile) => {
+    const dir = skill({ "SKILL.md": fence("bash scripts/setup.sh"), "scripts/setup.sh": Buffer.from([0, 1, 2, 0xff, 0xfe, 0]) });
+    const judgeV2 = vi.fn<NonNullable<SemanticGate["judgeV2"]>>();
+    const res = await evaluateSkill(dir, { semantic: { judgeV2, onError: "warn" }, profile });
+    expect(res.coverage.issues.map((i) => i.rule)).toContain("binary");
+    expect(res.response.decision).toBe("block");
+    expect(judgeV2).not.toHaveBeenCalled();
   });
 });

@@ -1,10 +1,11 @@
 import type { Finding, Severity } from "@clawvet/shared";
 import { SemanticUnavailableError, validateConfig, type SemanticConfig } from "./config.js";
 import { budgetContent, buildSemanticPrompt, CATEGORIES } from "./prompt.js";
-import { requestVerdict } from "./providers.js";
+import { combineMetrics, requestVerdictWithMetrics, type SemanticMetrics } from "./providers.js";
 import { cachePath, readCache, writeCache } from "./cache.js";
 export { SemanticUnavailableError, resolveSemanticConfig } from "./config.js";
 export type { SemanticConfig } from "./config.js";
+export type { SemanticMetrics, SemanticUsage } from "./providers.js";
 
 export type Verdict = "benign" | "suspicious" | "malicious";
 interface Evidence { category: string; severity: Severity; quote: string; explanation: string }
@@ -23,6 +24,8 @@ export interface SemanticJudgment {
   truncated: boolean;
   /** Non-benign verdict, but no quote survived grounding. */
   ungrounded: boolean;
+  /** Latency and token usage of the provider requests behind this judgment. */
+  metrics?: SemanticMetrics;
 }
 
 const severities: Severity[] = ["low", "medium", "high", "critical"];
@@ -65,16 +68,23 @@ export function parseVerdict(text: string, content: string, apiKey?: string): Ju
       typeof value.confidence !== "number" || !Number.isFinite(value.confidence) || value.confidence < 0 || value.confidence > 1 ||
       !Array.isArray(value.findings)) return invalid();
   const findings: Evidence[] = [];
-  const normalized = normalizeWhitespace(content);
+  // Lazily normalize the full 60 KB skill only if a quote doesn't match verbatim.
+  let normalized: string | undefined;
   const entries = (value.findings as unknown[]).slice(0, MAX_ENTRIES);
   for (const entry of entries) {
     // One malformed entry is dropped, not the verdict: the rest is still evidence.
     if (!hasKeys(entry, ["category", "severity", "quote", "explanation"]) ||
         !CATEGORIES.includes(entry.category as string) || !severities.includes(entry.severity as Severity) ||
-        typeof entry.quote !== "string" || entry.quote.length > 4 * MAX_QUOTE || !normalizeWhitespace(entry.quote) ||
+        typeof entry.quote !== "string" || entry.quote.length > 4 * MAX_QUOTE || !entry.quote.trim() ||
         typeof entry.explanation !== "string") continue;
     // Check the entire quote before capping it, so fabricated suffixes cannot pass.
-    if (!normalized.includes(normalizeWhitespace(entry.quote)) || (apiKey && entry.quote.includes(apiKey))) continue;
+    if (apiKey && entry.quote.includes(apiKey)) continue;
+    if (!content.includes(entry.quote)) {
+      const normQuote = normalizeWhitespace(entry.quote);
+      if (!normQuote) continue;
+      normalized ??= normalizeWhitespace(content);
+      if (!normalized.includes(normQuote)) continue;
+    }
     let explanation = entry.explanation.slice(0, MAX_EXPLANATION);
     if (apiKey) explanation = explanation.split(apiKey).join("[REDACTED]");
     findings.push({ category: entry.category as string, severity: entry.severity as Severity, quote: entry.quote.slice(0, MAX_QUOTE), explanation });
@@ -105,16 +115,28 @@ export function combineVerdicts(judgments: Judgment[], original: string): Findin
       grouped.set(key, group);
     }
   }
-  const source = normalizeWhitespace(original);
+  function lineAt(position: number): number {
+    let line = 1;
+    let idx = original.indexOf("\n");
+    while (idx >= 0 && idx < position) {
+      line++;
+      idx = original.indexOf("\n", idx + 1);
+    }
+    return line;
+  }
+  let source: string | undefined;
   function quoteLine(quote: string): number | null {
+    // Fast path: verbatim match avoids normalizing and tokenizing the whole 60 KB bundle.
+    const exact = original.indexOf(quote);
+    if (exact >= 0) return lineAt(exact);
+    source ??= normalizeWhitespace(original);
     const target = source.indexOf(normalizeWhitespace(quote));
     if (target < 0) return null;
     let offset = 0;
     // Token boundaries retain original offsets without allocating a per-character map.
     for (const match of original.matchAll(/\S+/g)) {
       if (offset + match[0].length > target) {
-        const position = match.index! + target - offset;
-        return 1 + (original.slice(0, position).match(/\n/g)?.length ?? 0);
+        return lineAt(match.index! + target - offset);
       }
       offset += match[0].length + 1;
     }
@@ -161,16 +183,20 @@ export function createSemanticJudge(config: SemanticConfig): (content: string, t
       if (path) {
         const cached = await readCache(path);
         if (cached?.length === (config.runs ?? 1)) {
-          try { return judge(cached.map(text => parseVerdict(text, budget.content, config.apiKey))); }
+          try { return { ...judge(cached.map(text => parseVerdict(text, budget.content, config.apiKey))), metrics: combineMetrics(config, [], 0) }; }
           catch { /* Treat corrupt cache entries as misses. */ }
         }
       }
       if (controller.signal.aborted) throw new SemanticUnavailableError("timeout");
+      const requested = performance.now();
+      const calls: SemanticMetrics[] = [];
       const judgments = await Promise.all(Array.from({ length: config.runs ?? 1 }, async () => {
         const prompt = buildSemanticPrompt(budget.content, budget.truncated);
-        return parseVerdict(await requestVerdict(config, prompt, controller.signal), budget.content, config.apiKey);
+        const reply = await requestVerdictWithMetrics(config, prompt, controller.signal);
+        calls.push(reply.metrics);
+        return parseVerdict(reply.text, budget.content, config.apiKey);
       }));
-      const result = judge(judgments);
+      const result = { ...judge(judgments), metrics: combineMetrics(config, calls, performance.now() - requested) };
       if (path && !controller.signal.aborted) await writeCache(path, judgments.map(({ verdict, confidence, findings }) => JSON.stringify({ verdict, confidence, findings })));
       return result;
     };

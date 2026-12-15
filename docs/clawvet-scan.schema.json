@@ -223,10 +223,15 @@
     },
     "semantic": {
       "type": "object",
-      "required": [
-        "verdict",
-        "why"
-      ],
+      "minProperties": 1,
+      "dependentRequired": {
+        "verdict": [
+          "why"
+        ],
+        "why": [
+          "verdict"
+        ]
+      },
       "properties": {
         "verdict": {
           "enum": [
@@ -237,6 +242,54 @@
         },
         "why": {
           "type": "string"
+        },
+        "metrics": {
+          "type": "object",
+          "required": [
+            "provider",
+            "model",
+            "latencyMs",
+            "requests",
+            "cached"
+          ],
+          "properties": {
+            "provider": {
+              "enum": [
+                "anthropic",
+                "openai"
+              ]
+            },
+            "model": {
+              "type": "string"
+            },
+            "latencyMs": {
+              "type": "number",
+              "minimum": 0
+            },
+            "requests": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cached": {
+              "type": "boolean"
+            },
+            "inputTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "outputTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cacheCreationInputTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cacheReadInputTokens": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },

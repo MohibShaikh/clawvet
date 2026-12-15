@@ -9,7 +9,7 @@ import { printSarifResult } from "../output/sarif.js";
 import { assembleSkill, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
-import { createSemanticJudge, judgmentGap, resolveSemanticConfig } from "../semantic/judge.js";
+import { createSemanticJudge, judgmentGap, resolveSemanticConfig, type SemanticMetrics } from "../semantic/judge.js";
 import { buildEvidence, classifyV2, createJudgeV2, type JudgedV2 } from "../semantic/judge2.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { createBaseline, loadBaselines, type SuppressedItem } from "../suppress.js";
@@ -200,6 +200,8 @@ export async function scanCommand(
   const judging = judge?.(content);
   judging?.catch(() => {});
   let scanned: Awaited<ReturnType<typeof scanSkill>>;
+  // --strict's judge adds findings only; its cost still belongs in the JSON.
+  let strictMetrics: SemanticMetrics | undefined;
   try {
     scanned = await scanSkill(content, {
       ignorePatterns: ignorePatterns.length ? ignorePatterns : undefined,
@@ -209,6 +211,7 @@ export async function scanCommand(
     if (judging) {
       const judgment = await judging;
       const gap = judgmentGap(judgment);
+      strictMetrics = judgment.metrics;
       console.error(`Semantic judge: ${judgment.verdict} (confidence ${judgment.confidence.toFixed(2)})${gap ? `. Incomplete: ${gap}` : "."}`);
       if (judgment.findings.length) scanned = rescore(scanned, [...scanned.findings, ...judgment.findings]);
       // A non-benign verdict never reads as a pass, even when its findings score low.
@@ -267,7 +270,7 @@ export async function scanCommand(
     console.error(`Semantic judge: ${c.verdict} (${c.why}).`);
     const withFindings = judged.judgment.findings.length ? rescore(covered, [...covered.findings, ...judged.judgment.findings]) : covered;
     covered = { ...withFindings, status: covered.status, recommendation: ({ allow: "approve", warn: "warn", block: "block" } as const)[c.action],
-      semantic: { verdict: c.verdict, why: c.why } } as typeof covered;
+      semantic: { verdict: c.verdict, why: c.why, ...(judged.metrics ? { metrics: judged.metrics } : {}) } } as typeof covered;
   }
   // Accepted items stay visible in machine output, so a baseline never hides
   // what it accepted.
@@ -276,6 +279,7 @@ export async function scanCommand(
     ...(options.remoteSource ? { skillSource: options.remoteSource } : {}),
     ...(suppressed.length ? { suppressed } : {}),
     ...(plugin ? { target: "plugin" as const, advisory } : {}),
+    ...(strictMetrics ? { semantic: { metrics: strictMetrics } } : {}),
   };
 
   if (!options.quiet) {

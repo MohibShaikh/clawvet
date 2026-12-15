@@ -10,7 +10,7 @@ import { assembleSkill, coverageReason, coverageWarning, type AssemblyResult } f
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyProfile, type Profile } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, SemanticUnavailableError, type SemanticJudgment } from "../semantic/judge.js";
-import { buildEvidence, classifyV2, createJudgeV2, type EvidenceItem, type JudgedV2 } from "../semantic/judge2.js";
+import { buildEvidence, classifyV2, createJudgeV2, UNINSPECTABLE, type EvidenceItem, type JudgedV2 } from "../semantic/judge2.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { loadBaselines } from "../suppress.js";
 
@@ -771,9 +771,12 @@ async function evaluateWithJudge(
   let result = await scanSkill(assembly.content, { skillName: options.skillName ?? basename(skillDir), files: assembly.coverage.files });
   const gaps = [...assembly.coverage.issues, ...assembly.coverage.warnings];
   const evidence = buildEvidence(result, gaps);
+  // A disqualifying indicator or unreadable content blocks whatever the judge
+  // says (classifyV2, and every profile blocks UNINSPECTABLE rules), so don't ask it.
+  const skipJudge = result.findings.some((f) => f.disqualifying) || gaps.some((g) => UNINSPECTABLE.has(g.rule));
   // The judge starts before the network passes finish, so their waits overlap.
-  const judging = semantic.judgeV2!(assembly.content, evidence, semantic.timeoutMs);
-  judging.catch(() => {});
+  const judging = skipJudge ? undefined : semantic.judgeV2!(assembly.content, evidence, semantic.timeoutMs);
+  judging?.catch(() => {});
   const finished = await finishScan(result, assembly, osv, passes);
   result = finished.result;
   if (finished.osvErrors.length) process.stderr.write(`clawvet: OSV lookup incomplete: ${finished.osvErrors.join("; ")}\n`);
@@ -782,10 +785,12 @@ async function evaluateWithJudge(
   const staticAction: Decision = coverage.block.length || disqualified || result.riskScore >= blockAt ? "block"
     : DECISION[result.recommendation ?? "warn"] === "allow" && !coverage.ask.length ? "allow" : "warn";
   let judged: JudgedV2 | undefined, failure: string | undefined;
-  try { judged = await judging; }
-  catch (err) {
-    if (!(err instanceof SemanticUnavailableError)) throw err;
-    failure = err.message;
+  if (judging) {
+    try { judged = await judging; }
+    catch (err) {
+      if (!(err instanceof SemanticUnavailableError)) throw err;
+      failure = err.message;
+    }
   }
   const findingsBlock = result.riskScore >= blockAt || result.findings.some((f) => f.severity === "critical");
   const c = classifyV2({ judgment: judged?.judgment, truncated: judged?.truncated ?? false, staticAction, disqualified, gaps, evidence, findingsBlock });

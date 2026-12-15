@@ -8,14 +8,20 @@ export default defineConfig({
   target: "node22",
   outDir: "dist",
   clean: true,
-  splitting: false,
+  splitting: true,
+  // Whitespace and syntax only: identifiers stay readable in stack traces and
+  // for anyone auditing what a security tool ships.
+  minifyWhitespace: true,
+  minifySyntax: true,
   sourcemap: true,
   dts: true,
   banner: {
-    js: "#!/usr/bin/env node",
+    // Every chunk gets this: bundled CommonJS (commander) calls require. The
+    // shebang comes from src/index.ts, so only the entry has one.
+    js: 'import{createRequire as __clawvetCR}from"node:module";const require=__clawvetCR(import.meta.url);',
   },
-  noExternal: ["@clawvet/shared"],
-  external: ["commander", "chalk", "yaml", "fastest-levenshtein", "web-tree-sitter"],
+  noExternal: ["@clawvet/shared", "commander", "chalk", "yaml", "fastest-levenshtein", "smol-toml"],
+  external: ["web-tree-sitter"],
   async onSuccess() {
     const target = fileURLToPath(new URL("./dist/grammars/", import.meta.url));
     await mkdir(target, { recursive: true });
