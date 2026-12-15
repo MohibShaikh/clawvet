@@ -21,26 +21,40 @@ const browserNodeStubPlugin = {
       namespace: "node-stub",
     }));
     b.onLoad({ filter: /.*/, namespace: "node-stub" }, () => ({
-      contents: "export const access = async () => { throw new Error('Node fs unavailable in browser'); }; export const fileURLToPath = (u) => String(u); export default {};",
+      contents: "export const access = async () => { throw new Error('Node fs unavailable in browser'); }; export const readFile = access; export const fileURLToPath = (u) => String(u); export default {};",
       loader: "js",
     }));
   },
 };
 
-await build({
-  entryPoints: [resolve(here, "src/app.ts")],
+const sharedBuild = {
   bundle: true,
   format: "esm",
   platform: "browser",
   target: "es2022",
   minify: true,
   sourcemap: false,
-  outfile: resolve(dist, "app.js"),
   plugins: [browserNodeStubPlugin],
   alias: {
     "@clawvet/shared": resolve(root, "packages/shared/src/index.ts"),
   },
-});
+};
+
+// Keep the UI shell tiny (~25 KB) with code splitting for the rare main-thread
+// fallback, and bundle the scanner + Tree-sitter into a standalone Web Worker.
+await Promise.all([
+  build({
+    ...sharedBuild,
+    entryPoints: [resolve(here, "src/app.ts")],
+    splitting: true,
+    outdir: dist,
+  }),
+  build({
+    ...sharedBuild,
+    entryPoints: [resolve(here, "src/worker.ts")],
+    outfile: resolve(dist, "worker.js"),
+  }),
+]);
 
 await cp(resolve(here, "src/index.html"), resolve(dist, "index.html"));
 await cp(resolve(here, "src/style.css"), resolve(dist, "style.css"));

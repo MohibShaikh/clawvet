@@ -1,8 +1,10 @@
-import { configureDataflowParser } from "@clawvet/shared";
-import type { Capability, Finding, RiskGrade, ScanResult, Severity } from "@clawvet/shared";
+import type { Capability, DataflowParserTimings, Finding, RiskGrade, ScanPass, ScanResult, Severity } from "@clawvet/shared";
 import { DEMO_SAMPLES } from "./samples.js";
 import { resolveClawHubSkill, resolveSkillFetchUrls } from "./github-url.js";
-import { fallbackName as nameFromFile, scanPlayground } from "./scan.js";
+import type { PlaygroundSource } from "./scan.js";
+import type { WorkerRequest, WorkerResponse } from "./worker.js";
+import { fallbackName as nameFromFile } from "./names.js";
+import { onPerfChange, perf, recordParserEvent, recordScan, setPerfMode, startPerfObservers, type WasmResource } from "./perf.js";
 
 const REPO_URL = "https://github.com/MohibShaikh/clawvet";
 const CLI_COMMAND = "npm i -g clawvet && clawvet audit --summary";
@@ -46,10 +48,125 @@ const GAUGE_R = 50;
 const GAUGE_C = 2 * Math.PI * GAUGE_R;
 const GAUGE_ARC = GAUGE_C * 0.75;
 
-configureDataflowParser({
-  locateWasm: () => new URL("./wasm/web-tree-sitter.wasm", window.location.href).href,
-  resolveGrammar: (grammar) => new URL(`./grammars/tree-sitter-${grammar}.wasm`, window.location.href).href,
-});
+interface WorkerScanOutcome {
+  result: ScanResult;
+  parserTimings?: DataflowParserTimings;
+  resources?: WasmResource[];
+}
+
+// Scanning and Tree-sitter WASM run in a module Web Worker, so the UI never
+// waits on WASM compilation or parsing. A worker that dies or hangs is
+// terminated and the scan reruns on the main thread; after two such failures
+// the page stops spawning workers. A scanner error inside a healthy worker is
+// only that scan's error.
+const SCAN_TIMEOUT_MS = 15_000;
+const MAX_WORKER_FAILURES = 2;
+let scanWorker: Worker | null = null;
+let workerFailures = 0;
+let nextRequestId = 1;
+const pendingScans = new Map<number, { resolve: (out: WorkerScanOutcome) => void; reject: (err: Error) => void }>();
+const WORKER_LOST = "worker-lost";
+
+interface EarlyWorker {
+  worker: Worker;
+  events: Event[];
+  release(): void;
+}
+
+function dropWorker(worker: Worker): void {
+  if (worker !== scanWorker) return;
+  worker.terminate();
+  scanWorker = null;
+  workerFailures++;
+  for (const [, p] of pendingScans) p.reject(new Error(WORKER_LOST));
+  pendingScans.clear();
+}
+
+function getScanWorker(): Worker | null {
+  if (scanWorker) return scanWorker;
+  if (workerFailures >= MAX_WORKER_FAILURES || typeof Worker === "undefined") return null;
+  const early = (window as unknown as { __clawvetWorker?: EarlyWorker }).__clawvetWorker;
+  delete (window as unknown as { __clawvetWorker?: EarlyWorker }).__clawvetWorker;
+  let worker: Worker;
+  try {
+    worker = early?.worker ?? new Worker(new URL("./worker.js", window.location.href), { type: "module", name: "clawvet-scan" });
+  } catch {
+    workerFailures = MAX_WORKER_FAILURES;
+    return null;
+  }
+  scanWorker = worker;
+  const onMessage = (event: MessageEvent<WorkerResponse>) => {
+    const msg = event.data;
+    if (!msg) return;
+    if (msg.type === "timing") {
+      recordParserEvent(msg.event);
+      return;
+    }
+    const pending = pendingScans.get(msg.id);
+    if (!pending) return;
+    pendingScans.delete(msg.id);
+    if (msg.type === "result") pending.resolve({ result: msg.result, parserTimings: msg.parserTimings, resources: msg.resources });
+    else pending.reject(new Error(msg.message));
+  };
+  const onError = (event?: Event) => {
+    event?.preventDefault();
+    dropWorker(worker);
+  };
+  worker.addEventListener("message", onMessage);
+  worker.addEventListener("error", onError);
+  worker.addEventListener("messageerror", () => onError());
+  if (early) {
+    early.release();
+    for (const ev of early.events) {
+      if (ev.type === "message") onMessage(ev as MessageEvent<WorkerResponse>);
+      else onError(ev);
+    }
+  }
+  if (scanWorker !== worker) return null;
+  setPerfMode("worker");
+  return worker;
+}
+
+// Main-thread fallback, configured once: reconfiguring would drop the loaded grammars.
+let mainThreadScanner: Promise<{ scan: typeof import("./scan.js").scanPlayground; timings: typeof import("@clawvet/shared").getDataflowParserTimings }> | undefined;
+
+async function scanOnMainThread(content: string, src: PlaygroundSource): Promise<WorkerScanOutcome> {
+  setPerfMode("main-thread");
+  mainThreadScanner ??= Promise.all([import("@clawvet/shared"), import("./scan.js")]).then(([shared, { scanPlayground }]) => {
+    shared.configureDataflowParser({
+      locateWasm: () => new URL("./wasm/web-tree-sitter.wasm", window.location.href).href,
+      resolveGrammar: (grammar) => new URL(`./grammars/tree-sitter-${grammar}.wasm`, window.location.href).href,
+      onTiming: recordParserEvent,
+    });
+    return { scan: scanPlayground, timings: shared.getDataflowParserTimings };
+  });
+  const { scan, timings } = await mainThreadScanner;
+  const result = await scan(content, src, { timings: true });
+  return { result, parserTimings: timings() };
+}
+
+async function scanOffThread(content: string, src: PlaygroundSource): Promise<WorkerScanOutcome> {
+  const worker = getScanWorker();
+  if (!worker) return scanOnMainThread(content, src);
+  const id = nextRequestId++;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<WorkerScanOutcome>((resolve, reject) => {
+      pendingScans.set(id, { resolve, reject });
+      timer = setTimeout(() => dropWorker(worker), SCAN_TIMEOUT_MS);
+      worker.postMessage({ type: "scan", id, content, source: src, timings: true } satisfies WorkerRequest);
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === WORKER_LOST) return scanOnMainThread(content, src);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Spawn the worker as early as possible so it downloads/parses while the DOM finishes loading.
+getScanWorker();
+startPerfObservers();
 
 /* ───────── DOM helpers (textContent only, never innerHTML) ───────── */
 
@@ -116,7 +233,7 @@ function setEngine(state: "idle" | "loading" | "ready" | "flow" | "error", text:
 }
 
 function loadedGrammars(): string[] {
-  const names = new Set<string>();
+  const names = new Set<string>(Object.keys(perf.wasm.grammars));
   for (const entry of performance.getEntriesByType("resource")) {
     const m = /\/grammars\/tree-sitter-([a-z]+)\.wasm/.exec(entry.name);
     if (m) names.add(m[1]);
@@ -440,6 +557,73 @@ function renderShare(result: ScanResult): void {
   }
 }
 
+/* ───────── Performance panel ───────── */
+
+const PASS_LABELS: [ScanPass, string][] = [
+  ["parseSkill", "parse"], ["staticAnalysis", "static rules"], ["metadata", "metadata"], ["dependencies", "dependencies"],
+  ["typosquat", "typosquat"], ["dataflow", "AST dataflow"], ["context", "context"], ["riskScore", "score"], ["capabilities", "permissions"],
+];
+
+function ms(value: number): string {
+  return value >= 100 ? `${Math.round(value)} ms` : `${value.toFixed(value >= 10 ? 1 : 2)} ms`;
+}
+
+function perfRow(list: HTMLElement, label: string, value: string, note?: string): void {
+  const row = el("div", "perf-row");
+  row.append(el("dt", undefined, label));
+  const dd = el("dd", undefined, value);
+  if (note) dd.append(el("span", "perf-note", ` ${note}`));
+  row.append(dd);
+  list.append(row);
+}
+
+function perfGroup(body: HTMLElement, title: string): HTMLElement {
+  const list = el("dl", "perf-list");
+  body.append(el("h4", "perf-title", title), list);
+  return list;
+}
+
+function renderPerf(): void {
+  const details = document.getElementById("perf-details") as HTMLDetailsElement | null;
+  if (!details?.open) return;
+  const body = $<HTMLDivElement>("perf-body");
+  body.replaceChildren();
+
+  const last = perf.lastScan;
+  if (last?.timings) {
+    const scan = perfGroup(body, "Last scan");
+    perfRow(scan, "total", ms(last.timings.totalMs), `(${ms(last.elapsedMs)} with UI)`);
+    for (const [pass, label] of PASS_LABELS) {
+      const value = last.timings.passes[pass];
+      if (value !== undefined) perfRow(scan, label, ms(value));
+    }
+  }
+
+  const wasm = perfGroup(body, "WebAssembly (first load)");
+  const fetched = new Map(perf.wasm.resources.map((r) => [r.name, r]));
+  const fetchNote = (name: string) => {
+    const r = fetched.get(name);
+    if (!r) return undefined;
+    return r.source === "network" ? `(${formatBytes(r.transferBytes)} over network)` : r.source === "http-cache" ? "(HTTP cache)" : undefined;
+  };
+  perfRow(wasm, "tree-sitter runtime", perf.wasm.initMs === undefined ? "not loaded" : ms(perf.wasm.initMs), fetchNote("web-tree-sitter"));
+  for (const [name, g] of Object.entries(perf.wasm.grammars).sort()) {
+    perfRow(wasm, `${name} grammar`, ms(g.loadMs), [fetchNote(name), g.reuses ? `reused ${g.reuses}×` : ""].filter(Boolean).join(" ") || undefined);
+  }
+
+  const main = perfGroup(body, "Main thread");
+  perfRow(main, "execution", perf.mode === "worker" ? "Web Worker (off main thread)" : "main thread");
+  const lt = perf.longTasks;
+  if (lt.supported) {
+    perfRow(main, "long tasks", String(lt.count), lt.count ? `(longest ${ms(lt.maxMs)})` : undefined);
+    perfRow(main, "total blocking", ms(lt.totalBlockingMs));
+  } else perfRow(main, "long tasks", "not supported");
+  const ix = perf.interactions;
+  if (ix.supported) perfRow(main, "worst interaction", ix.count ? ms(ix.worstMs) : "none yet", ix.worstType ? `(${ix.worstType})` : undefined);
+  else perfRow(main, "worst interaction", "not supported");
+  body.append(el("p", "perf-hint", "All metrics: window.__clawvetPerf"));
+}
+
 function renderResult(result: ScanResult, elapsedMs: number): void {
   $<HTMLDivElement>("empty-state").hidden = true;
   const panel = $<HTMLDivElement>("results-panel");
@@ -502,8 +686,9 @@ async function runScan(content: string, skillName?: string): Promise<void> {
   if (loadedGrammars().length === 0) setEngine("loading", "Loading Tree-sitter…");
   const start = performance.now();
   try {
-    const result = await scanPlayground(content, { fileName: source.fileName, skillName: skillName ?? fallbackName() });
+    const { result, parserTimings, resources } = await scanOffThread(content, { fileName: source.fileName, skillName: skillName ?? fallbackName() });
     const elapsed = performance.now() - start;
+    recordScan(elapsed, result.timings, parserTimings, resources);
     renderResult(result, elapsed);
     setStatus(`Scanned in ${Math.max(1, Math.round(elapsed))} ms. Nothing left your browser.`, "ok");
   } catch (err) {
@@ -736,6 +921,14 @@ function init(): void {
   wireCopy("copy-badge-btn", () => $<HTMLInputElement>("badge-markdown").value);
   wireCopy("copy-share-btn", () => $<HTMLInputElement>("share-link").value);
   wireCopy("copy-cli-btn", () => CLI_COMMAND);
+
+  // Observers fire in bursts; one render per frame, and only while the panel is open.
+  let perfFrame = 0;
+  onPerfChange(() => {
+    if (perfFrame) return;
+    perfFrame = requestAnimationFrame(() => { perfFrame = 0; renderPerf(); });
+  });
+  $<HTMLDetailsElement>("perf-details").addEventListener("toggle", renderPerf);
 
   refreshEditorMeta();
 

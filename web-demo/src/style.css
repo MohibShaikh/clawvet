@@ -741,6 +741,48 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
 .df-flag { display: inline-flex; align-items: center; gap: 5px; color: var(--flow); }
 .df-flag[hidden] { display: none; }
 
+/* Performance details: a quiet toggle in the verdict footer. */
+.perf { margin-left: auto; }
+.perf[open] { flex-basis: 100%; margin-left: 0; }
+.perf > summary {
+  cursor: pointer;
+  width: max-content;
+  margin-left: auto;
+  color: var(--muted);
+  list-style: none;
+}
+.perf > summary::-webkit-details-marker { display: none; }
+.perf > summary::before { content: "▸ "; }
+.perf[open] > summary::before { content: "▾ "; }
+.perf > summary:hover { color: var(--text-2); }
+.perf > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.perf-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 4px 20px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+.perf-title {
+  grid-column: 1 / -1;
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.perf-title:first-child { margin-top: 0; }
+.perf-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 2px 20px; margin: 0; }
+.perf-row { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.perf-row dt { color: var(--muted); }
+.perf-row dd { margin: 0; color: var(--text); text-align: right; overflow-wrap: anywhere; }
+.perf-note { color: var(--muted); }
+.perf-hint { grid-column: 1 / -1; margin: 6px 0 0; color: var(--muted); }
+
 /* Permissions */
 
 .perm-grid { display: grid; gap: 8px; }
