@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.20.1
+
+Performance and observability release across the scanner, CLI, Web Playground,
+and API worker, with identical detection scores on the 101-skill corpus
+(`P 0.909`, `R 0.980`, `F1 0.943`). clawvet-guard is unchanged at 1.0.11.
+
+- **Scanner & WASM cold-start speedups (`@clawvet/shared`):**
+  - Eliminated the ~800 ms cold `tree-sitter-javascript.wasm` load stall after
+    Bash parsing by compiling grammars via `WebAssembly.Module` +
+    `Language.loadSync` in Node/Worker runtimes, with pooled Tree-sitter
+    `Parser` instances and a reconfigure generation counter. Cold 101-skill
+    corpus runs dropped from ~1,178 ms to ~290 ms (4.1x faster).
+  - Optimized warm scanning (`0.95 ms` -> `0.58 ms` median, `1.95 ms` ->
+    `1.41 ms` p95) with a strict YAML-equivalent fast path for flat frontmatter
+    and 3-part semver, single-pass line splitting, strict-superset prefilters
+    for heavy static rules, precompiled metadata regexes, and zero-function /
+    empty-effect dataflow short-circuits.
+  - Added opt-in per-pass and WASM timing instrumentation (`ScanTimings`,
+    `getDataflowParserTimings`) plus a paired quality-and-latency CI gate
+    (`benchmarks/ci-bench.mjs`, `npm run bench:ci`).
+- **CLI startup & `--semantic` metrics (`packages/cli`):**
+  - Split a minimal entry stub (`index.ts` -> `cli.ts`) with a zero-import
+    `--version` fast path, `module.enableCompileCache()`, lazy per-command
+    imports, and readable minified chunks. Cold `clawvet --version` dropped
+    from 172 ms to 52 ms, `gate` from 204 ms to 107 ms, and `scan` from 291 ms
+    to 198 ms.
+  - Added provider-reported `semantic.metrics` (provider, model, latency,
+    request count, cache status, and token/cache counts) to
+    `scan --semantic --format json` (additive under `schemaVersion: 1`;
+    documented in `docs/json-schema.md` and `docs/clawvet-scan.schema.json`).
+  - `clawvet gate` skips the semantic LLM call when a disqualifying IOC or
+    uninspectable artifact already forces `block`; v2 prompts split the static
+    rubric into an Anthropic `cache_control: ephemeral` block on first-party
+    `api.anthropic.com` (`PROMPT_VERSION_V2 = "cli-judge-v2.1"`), and verbatim
+    quote grounding skips 60 KB whitespace normalization in the common case.
+- **Off-thread Web Playground (`web-demo`):**
+  - Moved `scanPlayground` and Tree-sitter WASM execution into a preloaded Web
+    Worker (`worker.js`), shrinking main-thread `app.js` from 325 KB to 26 KB
+    with automatic fallback and timeout recovery. Added a collapsed
+    `performance` panel and `window.__clawvetPerf` telemetry.
+- **API scan worker (`apps/api`):**
+  - Logged BullMQ `queueWaitMs`, `scanMs`, and `webhookMs`, and delivered
+    matching webhooks with bounded concurrency (`8`) instead of serially,
+    preserving per-delivery SSRF checks and error isolation.
+
 ## 0.20.0
 
 The scan JSON gets a `prediction` field, which is the gate's own decision as a
