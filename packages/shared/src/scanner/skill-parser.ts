@@ -41,30 +41,77 @@ export function normalizeFrontmatter(raw: unknown): SkillFrontmatter {
   return fm as SkillFrontmatter;
 }
 
+// `key: value` with at least one space or tab after the colon, as YAML needs.
+const SIMPLE_YAML_LINE = /^([A-Za-z_][A-Za-z0-9_-]*):[ \t]+(.*)$/;
+// 3-part semver (`1.0.0`, `0.20.0-beta.1+build.4`): only ASCII alphanumerics
+// plus `.`, `-`, `+`, starting with `\d+\.\d+\.\d+`, so YAML always reads it
+// as a plain string rather than a float or int.
+const SIMPLE_SEMVER = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$/;
+// A value YAML would read as anything but a plain string, or might: a leading
+// indicator, a mapping or comment inside it, a trailing colon, whitespace other
+// than space and tab (YAML keeps an NBSP that String.trim drops), a control
+// character, a backslash, or a scalar that resolves to null, a boolean or a
+// number (any value starting with a digit, sign or dot is left to `yaml`,
+// except 3-part semver above).
+const YAML_NOT_PLAIN_STRING = /^[-?:,[\]{}#&*!|>'"%@`+.\d~]|:$|:[ \t]|#|\\|[^\S \t]|[\x00-\x08\x0b-\x1f\x7f]|^(?:true|false|yes|no|on|off|y|n|null)$/i;
+const YAML_RESERVED_KEY = /^(?:true|false|yes|no|on|off|y|n|null|__proto__)$/i;
+
+/**
+ * Fast path for flat `key: plain string` frontmatter, the usual SKILL.md shape.
+ * It must give exactly what `yaml` gives, so it returns undefined (and `yaml`
+ * parses) on anything else: nesting, quoting, flow, multiline, comments,
+ * duplicate keys, or a value YAML would not read as a plain string.
+ */
+export function parseSimpleFrontmatter(raw: string): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = Object.create(null);
+  let empty = true;
+  for (let line of raw.split("\n")) {
+    if (line.endsWith("\r")) line = line.slice(0, -1);
+    if (/^[ \t]*$/.test(line)) continue;
+    const m = SIMPLE_YAML_LINE.exec(line);
+    if (!m) return undefined;
+    const key = m[1];
+    const val = m[2].replace(/[ \t]+$/, "");
+    if (!val || (YAML_NOT_PLAIN_STRING.test(val) && !SIMPLE_SEMVER.test(val)) || YAML_RESERVED_KEY.test(key) || key in out) return undefined;
+    out[key] = val;
+    empty = false;
+  }
+  // Empty frontmatter is null to `yaml`; let it decide.
+  return empty ? undefined : out;
+}
+
 /**
  * `files` are the bundled files the CLI appended to `content`. Fences are read
  * inside each prose file on its own, so a fence left open in one file cannot
  * swallow the next one, and code files contribute none.
  */
-export function parseSkill(content: string, files: BundledFile[] = []): ParsedSkill {
+export function parseSkill(content: string, files: BundledFile[] = [], precomputedLines?: string[]): ParsedSkill {
   let frontmatter: SkillFrontmatter = {};
   let body = content;
 
-  const fmMatch = content.match(FRONTMATTER_RE);
-  if (fmMatch) {
-    try {
-      frontmatter = normalizeFrontmatter(parseYaml(fmMatch[1]));
-    } catch {
-      frontmatter = {};
+  if (content.startsWith("---\n") || content.startsWith("---\r\n")) {
+    const fmMatch = FRONTMATTER_RE.exec(content);
+    if (fmMatch) {
+      const fast = parseSimpleFrontmatter(fmMatch[1]);
+      if (fast !== undefined) {
+        frontmatter = normalizeFrontmatter(fast);
+      } else {
+        try {
+          frontmatter = normalizeFrontmatter(parseYaml(fmMatch[1]));
+        } catch {
+          frontmatter = {};
+        }
+      }
+      body = content.slice(fmMatch[0].length).trim();
     }
-    body = content.slice(fmMatch[0].length).trim();
   }
 
-  const codeBlocks = files.length ? fencesByFile(content, files) : parseFences(content);
+  const codeBlocks = files.length ? fencesByFile(content, files, precomputedLines) : parseFences(content, precomputedLines);
 
-  const urls = [...new Set(content.match(URL_RE) || [])];
-  const ipAddresses = [...new Set(content.match(IP_RE) || [])];
-  const domains = [...new Set(content.match(DOMAIN_RE) || [])];
+  const urls = content.includes("://") ? [...new Set(content.match(URL_RE) || [])] : [];
+  const hasDot = content.includes(".");
+  const ipAddresses = hasDot ? [...new Set(content.match(IP_RE) || [])] : [];
+  const domains = hasDot ? [...new Set(content.match(DOMAIN_RE) || [])] : [];
 
   return {
     frontmatter,
@@ -77,8 +124,8 @@ export function parseSkill(content: string, files: BundledFile[] = []): ParsedSk
   };
 }
 
-function fencesByFile(content: string, files: BundledFile[]): CodeBlock[] {
-  const lines = content.split("\n");
+function fencesByFile(content: string, files: BundledFile[], precomputedLines?: string[]): CodeBlock[] {
+  const lines = precomputedLines ?? content.split("\n");
   const blocks: CodeBlock[] = [];
   for (const file of files) {
     const text = lines.slice(file.startLine - 1, file.endLine).join("\n");
@@ -96,11 +143,17 @@ function fencesByFile(content: string, files: BundledFile[]): CodeBlock[] {
  * as in CommonMark. `lineStart` and `lineEnd` are the fence lines; `info` is
  * the language word as written, empty when there is none.
  */
-export function parseFences(content: string): (CodeBlock & { info: string; closed: boolean })[] {
-  const lines = content.split("\n").map((l) => l.replace(/\r$/, ""));
+export function parseFences(content: string, precomputedLines?: string[]): (CodeBlock & { info: string; closed: boolean })[] {
+  // Fast exit when no fence marker appears anywhere in the text.
+  if (!content.includes("```") && !content.includes("~~~")) return [];
+  const rawLines = precomputedLines ?? content.split("\n");
+  const hasCR = content.includes("\r");
+  const lines = hasCR ? rawLines.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l)) : rawLines;
   const blocks: (CodeBlock & { info: string; closed: boolean })[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const open = FENCE_OPEN.exec(lines[i]);
+    const line = lines[i];
+    if (!line.includes("```") && !line.includes("~~~")) continue;
+    const open = FENCE_OPEN.exec(line);
     if (!open) continue;
     const [, prefix, fence, infoText] = open;
     // A backtick fence's info string cannot contain a backtick: that is inline code.

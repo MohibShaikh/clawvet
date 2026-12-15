@@ -14,13 +14,15 @@ export interface IRNode {
   /** Coarse writes taint every alias of this value. */
   mutations?: ValueId[];
   line: number;
-  loops: number[];
+  loops: readonly number[];
   text?: string;
   name?: string;
   parameter?: number;
   args?: Argument[];
   receiver?: ValueId;
 }
+/** Shared `loops` value for nodes outside any loop, so each node need not copy an empty array. */
+export const NO_LOOPS: readonly number[] = Object.freeze([]);
 export interface IRFunction { name: string; parameters: string[]; nodes: IRNode[]; returns: ValueId[] }
 export interface IRProgram { source: SourceFile; functions: IRFunction[]; module: IRFunction; globals?: Record<string, ValueId> }
 

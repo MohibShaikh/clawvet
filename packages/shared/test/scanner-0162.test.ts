@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Language } from "web-tree-sitter";
 import { scanSkill } from "../src/scanner/index.js";
 import { analyzeDataflow } from "../src/scanner/dataflow/index.js";
-import { createParser } from "../src/scanner/dataflow/parser.js";
+import { acquireParser, configureDataflowParser, createParser, releaseParser } from "../src/scanner/dataflow/parser.js";
 import { THREAT_PATTERNS } from "../src/patterns.js";
 import type { SourceFile } from "../src/types.js";
 
@@ -94,6 +94,17 @@ describe("0.16.2 shared regressions", () => {
     } finally {
       loadSpy.mockRestore();
     }
+  });
+
+  it("pools a released parser, but not one acquired before a reconfigure", async () => {
+    const stale = await acquireParser("python");
+    configureDataflowParser({});
+    // The grammar is loaded again under the new configuration before the stale parser comes back.
+    const fresh = await acquireParser("python");
+    releaseParser("python", fresh);
+    releaseParser("python", stale);
+    expect(await acquireParser("python")).toBe(fresh);
+    releaseParser("python", fresh);
   });
 
   it("excludes one-time grammar loading from the per-skill dataflow budget", async () => {

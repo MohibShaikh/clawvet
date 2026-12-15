@@ -1,7 +1,7 @@
 import type { Finding, SourceFile } from "../../types.js";
 import { DataflowDeadline, type DataflowFrontend, type DataflowState } from "./ir.js";
 import { analyzeProgram } from "./engine.js";
-import { createParser } from "./parser.js";
+import { acquireParser, releaseParser } from "./parser.js";
 import { pythonFrontend } from "./frontends/python.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "./frontends/javascript.js";
 import { shellFrontend } from "./frontends/shell.js";
@@ -32,7 +32,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     if (remaining <= 0) { truncated = true; break; }
     // One-time WASM runtime and grammar loading happen outside the per-skill
     // analysis budget so a cold process does not silently truncate its first skill.
-    const parser = await createParser(frontend.grammar);
+    const parser = await acquireParser(frontend.grammar);
     const stepStart = performance.now();
     const deadline = stepStart + remaining;
     let tree;
@@ -53,7 +53,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     } finally {
       remaining -= performance.now() - stepStart;
       tree?.delete();
-      parser.delete();
+      releaseParser(frontend.grammar, parser);
     }
     if (truncated) break;
     if (remaining <= 0) { truncated = true; break; }

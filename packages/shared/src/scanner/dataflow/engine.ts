@@ -5,7 +5,7 @@ import { credentialPath, persistencePath, projectSecretPath, SECRET_ENV, TRANSFE
 interface Trace { kind: TaintKind; line: number; detail: string; parameter?: number; authOnly?: boolean }
 interface Value { traces: Trace[]; flags: TaintFlag[]; strings: string[]; api?: string; readLine?: number }
 type EventKind = "network" | "execute" | "write" | "mutate" | "read" | "encrypt";
-interface Event { kind: EventKind; data: Value; target: Value; line: number; name: string; loops: number[]; dns?: boolean }
+interface Event { kind: EventKind; data: Value; target: Value; line: number; name: string; loops: readonly number[]; dns?: boolean }
 // mutates[i]: what the function stores into its i-th parameter, so a helper
 // that fills a caller's dict taints the caller's dict.
 interface Summary { result: Value; events: Event[]; mutates: Value[]; parameters: string[]; positions: Map<string, number>; globals?: Map<string, Value> }
@@ -13,6 +13,7 @@ interface Summary { result: Value; events: Event[]; mutates: Value[]; parameters
 type Summaries = Pick<Map<string, Summary>, "get">;
 type Globals = Pick<Map<string, Value>, "get">;
 const EMPTY: Value = { traces: [], flags: [], strings: [] };
+const EMPTY_STRING_VAL: Value = { traces: [], flags: [], strings: [""] };
 const MAX_TRACES = 24;
 const MAX_EVENTS = 64;
 const MAX_ROUNDS = 12;
@@ -148,7 +149,11 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
   const summary = summaries.get(name);
   if (summary) return replaceParameters(summary.result, boundArguments(node, values, summary), state);
   const rule = effects(name, specs);
-  const all = merge([...args, receiver], state);
+  const all = merge(node.receiver === undefined ? args : [...args, receiver], state);
+  if (rule.effects.length === 0) {
+    const nextApi = rule.resultApi ?? (rule.clearApi ? undefined : all.api);
+    return nextApi === all.api ? all : { ...all, api: nextApi };
+  }
   let result = all;
   if (rule.effects.includes("path")) {
     const separator = rule.pathSeparator ?? "";
@@ -202,31 +207,41 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
   return { ...result, api: rule.resultApi ?? (rule.clearApi ? undefined : result.api) };
 }
 function evaluate(node: IRNode, values: Value[], specs: LanguageSpecs, summaries: Summaries, globals: Globals, state: DataflowState): Value {
-  const inputs = node.inputs.map((id) => values[id] ?? EMPTY);
   switch (node.op) {
-    case "literal": return { ...EMPTY, strings: [(node.text ?? "").slice(0, 2048)] };
+    case "literal": {
+      const text = node.text ?? "";
+      return text === "" ? EMPTY_STRING_VAL : { traces: [], flags: [], strings: [text.length > 2048 ? text.slice(0, 2048) : text] };
+    }
     case "symbol": {
-      const global = globals.get(node.name ?? "");
+      const name = node.name ?? "";
+      const global = globals.get(name);
       if (global) return global;
-      const rule = access(node.name ?? "", specs);
-      return { ...(rule ? source(rule.source, node, node.name!) : EMPTY), api: node.name };
+      const rule = access(name, specs);
+      return { ...(rule ? source(rule.source, node, name) : EMPTY), api: node.name };
     }
     case "parameter": return { ...EMPTY, traces: [{ kind: "parameter", line: node.line, detail: "parameter", parameter: node.parameter }] };
-    case "merge": return merge(inputs, state);
+    case "merge": {
+      const inputs = node.inputs.map((id) => values[id] ?? EMPTY);
+      return merge(inputs, state);
+    }
     case "concat": {
+      const inputs = node.inputs.map((id) => values[id] ?? EMPTY);
       const value = merge(inputs, state);
       // Keep literal path pieces even when another component is computed.
       return { ...value, strings: [inputs.map((v) => v.strings[0] ?? "").join(node.text ?? "").slice(0, 2048)], api: undefined };
     }
-    case "xor": return flag(flag(merge(inputs, state), "encoded"), "encrypted");
+    case "xor": {
+      const inputs = node.inputs.map((id) => values[id] ?? EMPTY);
+      return flag(flag(merge(inputs, state), "encoded"), "encrypted");
+    }
     case "attribute": {
-      const base = inputs[0] ?? EMPTY;
+      const base = values[node.inputs[0]] ?? EMPTY;
       const name = base.api ? `${base.api}.${node.name}` : `.${node.name}`;
       const rule = access(name, specs);
       return { ...(rule ? source(rule.source, node, name) : base), api: name };
     }
     case "index": {
-      const base = inputs[0] ?? EMPTY, key = inputs[1] ?? EMPTY;
+      const base = values[node.inputs[0]] ?? EMPTY, key = values[node.inputs[1]] ?? EMPTY;
       if (has(base, "environment_all")) return key.strings.some((s) => SECRET_ENV.test(s)) ? source("environment", node, `env ${key.strings[0]}`) : has(key, "environment_all") ? source("environment_all", node, "iterated environment") : EMPTY;
       return merge([base, key], state);
     }
@@ -272,9 +287,10 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
       continue;
     }
     const rule = effects(name, specs);
+    if (rule.effects.length === 0) continue;
     const args = callArguments(node, values);
     const receiver = node.receiver === undefined ? EMPTY : values[node.receiver] ?? EMPTY;
-    const all = merge([...args, receiver], state);
+    const all = merge(node.receiver === undefined ? args : [...args, receiver], state);
     const target = targetValue(rule, args, receiver);
     const add = (kind: EventKind, data = all, dest = target, dns = false) => {
       // Public sends and unrelated local writes cannot contribute to a flow.
@@ -306,14 +322,20 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
   return events;
 }
 function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadline: number, state: DataflowState, globals: Globals = new Map<string, Value>(), exports?: Record<string, number>): Summary {
-  const values = fn.nodes.map(() => EMPTY);
-  const dependents: number[][] = fn.nodes.map(() => []);
-  for (const node of fn.nodes) for (const input of [...node.inputs, ...(node.mutations ?? [])]) dependents[input]?.push(node.id);
-  const queue = fn.nodes.map((n) => n.id);
-  const queued = fn.nodes.map(() => true);
-  const updates = fn.nodes.map(() => 0);
-  // Taint a callee stored into an argument, keyed by the argument's value id.
-  const stored: Value[] = fn.nodes.map(() => EMPTY);
+  const n = fn.nodes.length;
+  const values: Value[] = new Array(n).fill(EMPTY);
+  const dependents: number[][] = Array.from({ length: n }, () => []);
+  for (const node of fn.nodes) {
+    for (let i = 0; i < node.inputs.length; i++) dependents[node.inputs[i]]?.push(node.id);
+    if (node.mutations) {
+      for (let i = 0; i < node.mutations.length; i++) dependents[node.mutations[i]]?.push(node.id);
+    }
+  }
+  const queue: number[] = new Array(n);
+  const queued: boolean[] = new Array(n).fill(true);
+  const updates: number[] = new Array(n).fill(0);
+  const stored: Value[] = new Array(n).fill(EMPTY);
+  for (let i = 0; i < n; i++) queue[i] = fn.nodes[i].id;
   let head = 0;
   while (head < queue.length) {
     if ((head & 255) === 0 && performance.now() >= deadline) break;
@@ -321,8 +343,17 @@ function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadl
     if (updates[id]++ >= MAX_UPDATES) { state.incomplete = true; continue; }
     const node = fn.nodes[id];
     const computed = evaluate(node, values, specs, summaries, globals, state);
-    const extra = [...(node.mutations ?? []).map((input) => values[input] ?? EMPTY), ...(stored[id].traces.length ? [stored[id]] : [])];
-    const result = extra.length ? merge([computed, ...extra], state) : computed;
+    let result: Value;
+    if (node.mutations?.length || stored[id].traces.length) {
+      const extra: Value[] = [computed];
+      if (node.mutations) {
+        for (let i = 0; i < node.mutations.length; i++) extra.push(values[node.mutations[i]] ?? EMPTY);
+      }
+      if (stored[id].traces.length) extra.push(stored[id]);
+      result = merge(extra, state);
+    } else {
+      result = computed;
+    }
     const enqueue = (target: number) => { if (!queued[target]) { queued[target] = true; queue.push(target); } };
     if (node.op === "call") {
       const summary = summaries.get(canonical(node, values));
@@ -454,8 +485,8 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
 /** Bounded worklists and summaries keep work linear in the IR size. */
 export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadline = Infinity, state: DataflowState = { incomplete: false }): Finding[] {
   const summaries = new Map<string, Summary>();
+  let module = solve(program.module, specs, summaries, deadline, state, undefined, program.functions.length ? program.globals : undefined);
   const serialized = new Map<string, string>();
-  let module = solve(program.module, specs, summaries, deadline, state, undefined, program.globals);
   // A function's summary depends only on the summaries it looked up and the
   // module globals it read. When none of those changed since it was last
   // solved, the answer is the same, so a round re-solves only real callers.

@@ -8,7 +8,14 @@ const KNOWN_BINS = [
   "curl", "wget", "git", "python", "python3", "node", "npm", "npx",
   "brew", "apt", "pip", "docker", "kubectl", "ssh", "scp", "rsync",
   "ffmpeg", "jq", "sed", "awk", "grep", "find",
+] as const;
+const KNOWN_BIN_RE = new RegExp(`\\b(${KNOWN_BINS.join("|")})\\b`, "gi");
+const ASSIGNED_PATTERNS = [
+  /^\s*(?:export\s+|local\s+|declare\s+(?:-\w+\s+)?)?([A-Z][A-Z0-9_]+)=/gm,
+  /\bread\s+(?:-\w+\s+)*([A-Z][A-Z0-9_]+)/g,
+  /\bfor\s+([A-Z][A-Z0-9_]+)\s+in\b/g,
 ];
+const ENV_REF_RE = /\$\{?([A-Z][A-Z0-9_]+)\}?/g;
 
 export function validateMetadata(skill: ParsedSkill, files: BundledFile[] = []): Finding[] {
   const findings: Finding[] = [];
@@ -61,14 +68,20 @@ export function validateMetadata(skill: ParsedSkill, files: BundledFile[] = []):
 
   // Real-world frontmatter sometimes gives bins/env as a scalar string instead
   // of a list; guard so `new Set(...)` doesn't throw on it.
-  const rawBins = fm.metadata?.openclaw?.requires?.bins;
-  const declaredBins = new Set(Array.isArray(rawBins) ? rawBins : []);
-
-  for (const bin of KNOWN_BINS) {
-    const binRe = new RegExp(`\\b${bin}\\b`, "i");
-    if (binRe.test(skill.rawContent) && !declaredBins.has(bin)) {
-      const usedInCode = skill.codeBlocks.some((cb) => binRe.test(cb.content));
-      if (usedInCode) {
+  if (skill.codeBlocks.length > 0) {
+    const rawBins = fm.metadata?.openclaw?.requires?.bins;
+    const declaredBins = new Set(Array.isArray(rawBins) ? rawBins : []);
+    const seenBins = new Set<string>();
+    for (const cb of skill.codeBlocks) {
+      KNOWN_BIN_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = KNOWN_BIN_RE.exec(cb.content)) !== null) {
+        seenBins.add(m[1].toLowerCase());
+      }
+    }
+    // Preserve KNOWN_BINS order for deterministic finding order.
+    for (const bin of KNOWN_BINS) {
+      if (seenBins.has(bin) && !declaredBins.has(bin)) {
         findings.push({
           category: "metadata",
           severity: "low",
@@ -81,46 +94,51 @@ export function validateMetadata(skill: ParsedSkill, files: BundledFile[] = []):
     }
   }
 
-  const rawEnv = fm.metadata?.openclaw?.requires?.env;
-  const declaredEnv = new Set(Array.isArray(rawEnv) ? rawEnv : []);
+  if (skill.rawContent.includes("$")) {
+    const rawEnv = fm.metadata?.openclaw?.requires?.env;
+    const declaredEnv = new Set(Array.isArray(rawEnv) ? rawEnv : []);
 
-  // A variable the skill assigns itself is a local, not an environment
-  // dependency. Without this, every `RESULT=$(curl ...)` in a shell block gets
-  // reported as an undeclared env var, which buries the real ones.
-  const assigned = new Set<string>();
-  for (const re of [
-    /^\s*(?:export\s+|local\s+|declare\s+(?:-\w+\s+)?)?([A-Z][A-Z0-9_]+)=/gm,
-    /\bread\s+(?:-\w+\s+)*([A-Z][A-Z0-9_]+)/g,
-    /\bfor\s+([A-Z][A-Z0-9_]+)\s+in\b/g,
-  ]) {
-    for (const m of skill.rawContent.matchAll(re)) assigned.add(m[1]);
-  }
+    // A variable the skill assigns itself is a local, not an environment
+    // dependency. Without this, every `RESULT=$(curl ...)` in a shell block gets
+    // reported as an undeclared env var, which buries the real ones.
+    const assigned = new Set<string>();
+    for (const re of ASSIGNED_PATTERNS) {
+      re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(skill.rawContent)) !== null) assigned.add(m[1]);
+    }
 
-  // In JavaScript and TypeScript, `${NAME}` is a template literal, not the
-  // environment: a test that builds `${NAME}=${key}` reads no env var NAME.
-  const lineOf = lineIndex(skill.rawContent);
-  const scripts = files.filter((f) => {
-    const language = languageOf(f.path);
-    return language === "javascript" || language === "typescript";
-  });
-  const inScript = (line: number) => scripts.some((f) => line >= f.startLine && line <= f.endLine);
+    // In JavaScript and TypeScript, `${NAME}` is a template literal, not the
+    // environment: a test that builds `${NAME}=${key}` reads no env var NAME.
+    const scripts = files.length
+      ? files.filter((f) => {
+          const language = languageOf(f.path);
+          return language === "javascript" || language === "typescript";
+        })
+      : [];
+    let lineOf: ((offset: number) => number) | undefined;
+    const inScript = (line: number) => scripts.some((f) => line >= f.startLine && line <= f.endLine);
 
-  const envRe = /\$\{?([A-Z][A-Z0-9_]+)\}?/g;
-  let match: RegExpExecArray | null;
+    ENV_REF_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
 
-  while ((match = envRe.exec(skill.rawContent)) !== null) {
-    const envVar = match[1];
-    if (match[0].startsWith("${") && scripts.length && inScript(lineOf(match.index))) continue;
-    if (!declaredEnv.has(envVar) && !assigned.has(envVar) && envVar.length > 2) {
-      findings.push({
-        category: "metadata",
-        severity: "low",
-        title: `Undeclared env var: ${envVar}`,
-        description: `References environment variable $${envVar} but does not declare it in requires.env.`,
-        evidence: match[0],
-        analysisPass: pass,
-        fix: `Add '${envVar}' to \`metadata.openclaw.requires.env\` in frontmatter.`,
-      });
+    while ((match = ENV_REF_RE.exec(skill.rawContent)) !== null) {
+      const envVar = match[1];
+      if (match[0].startsWith("${") && scripts.length) {
+        lineOf ??= lineIndex(skill.rawContent);
+        if (inScript(lineOf(match.index))) continue;
+      }
+      if (!declaredEnv.has(envVar) && !assigned.has(envVar) && envVar.length > 2) {
+        findings.push({
+          category: "metadata",
+          severity: "low",
+          title: `Undeclared env var: ${envVar}`,
+          description: `References environment variable $${envVar} but does not declare it in requires.env.`,
+          evidence: match[0],
+          analysisPass: pass,
+          fix: `Add '${envVar}' to \`metadata.openclaw.requires.env\` in frontmatter.`,
+        });
+      }
     }
   }
 

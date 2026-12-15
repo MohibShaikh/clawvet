@@ -1,6 +1,6 @@
 import { Parser, type Node } from "web-tree-sitter";
 import type { SourceFile } from "../../../types.js";
-import { DataflowDeadline, type Argument, type DataflowFrontend, type DataflowState, type IRFunction, type IRNode, type IRProgram, type ValueId } from "../ir.js";
+import { DataflowDeadline, NO_LOOPS, type Argument, type DataflowFrontend, type DataflowState, type IRFunction, type IRNode, type IRProgram, type ValueId } from "../ir.js";
 import { shellMayFind, shellSpecs, SHELL_OPTIONS, SHELL_SINKS } from "../specs/shell.js";
 import { SECRET_ENV } from "../specs/common.js";
 
@@ -27,17 +27,20 @@ class Lowerer {
 
   constructor(root: Node, private readonly deadline = Infinity, private readonly scanState: DataflowState = { incomplete: false }) {
     this.functionNames = new Set(root.descendantsOfType("function_definition").map((n) => field(n, "name")?.text ?? ""));
-    this.globalNames = new Set(root.descendantsOfType("variable_assignment").filter((n) => {
-      for (let parent = n.parent; parent; parent = parent.parent) if (parent.type === "function_definition") return false;
-      return true;
-    }).map((n) => field(n, "name")?.text ?? ""));
+    // Read only inside a function body, so a script without functions skips the walk.
+    this.globalNames = this.functionNames.size
+      ? new Set(root.descendantsOfType("variable_assignment").filter((n) => {
+          for (let parent = n.parent; parent; parent = parent.parent) if (parent.type === "function_definition") return false;
+          return true;
+        }).map((n) => field(n, "name")?.text ?? ""))
+      : new Set();
   }
   get globals(): Record<string, ValueId> { return Object.fromEntries(this.state.env); }
   private add(node: Node, op: IRNode["op"], inputs: ValueId[] = [], extra: Partial<IRNode> = {}): ValueId {
     const id = this.fn.nodes.length;
     // Lowering is not free: a huge script must stop at the budget, as the engine does.
     if ((id & 127) === 0 && performance.now() >= this.deadline) throw new DataflowDeadline();
-    this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: [...this.loops], ...extra });
+    this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: this.loops.length ? [...this.loops] : NO_LOOPS, ...extra });
     return id;
   }
   private literal(node: Node, text = ""): ValueId { return this.add(node, "literal", [], { text }); }
@@ -147,10 +150,13 @@ class Lowerer {
       case "string": case "concatenation": case "heredoc_body":
         return node.namedChildCount ? this.add(node, "concat", node.namedChildren.map((c) => this.lower(c))) : this.literal(node, plain(node));
       case "simple_expansion": case "expansion": {
-        const name = node.namedChildren.find((c) => /^(?:variable_name|special_variable_name)$/.test(c.type));
+        const kids = node.namedChildren;
+        const name = kids.find((c) => c.type === "variable_name" || c.type === "special_variable_name");
         const operator = node.childrenForFieldName("operator").map((c) => c.text).join("");
         const values = name && operator !== ":+" && operator !== "+" ? [this.lookup(name, name.text)] : [];
-        values.push(...node.namedChildren.filter((c) => c.id !== name?.id && c.type !== "variable_name").map((c) => this.lower(c)));
+        for (const c of kids) {
+          if (c.id !== name?.id && c.type !== "variable_name") values.push(this.lower(c));
+        }
         return values.length === 1 ? values[0] : this.merge(node, values);
       }
       case "variable_assignment": {
@@ -538,23 +544,25 @@ export const shellFrontend: DataflowFrontend = {
   mayFind: shellMayFind,
   lower(root: Node, source: SourceFile, deadline?: number, state?: DataflowState): IRProgram {
     // Prompt removal is restricted to uniformly prompted documentation blocks.
-    const lines = source.text.split("\n"), nonempty = lines.filter((line) => line.trim());
-    const prompt = /\.(?:md|markdown|mdown)$/i.test(source.path) && nonempty.length ? /^(\$ |# )/.exec(nonempty[0])?.[0] : undefined;
     let parser: Parser | undefined, tree;
     try {
-      if (prompt && nonempty.every((line) => line.startsWith(prompt))) {
-        if (deadline !== undefined && performance.now() >= deadline) throw new DataflowDeadline();
-        parser = new Parser(); parser.setLanguage(root.tree.language);
-        const progressCallback = deadline !== undefined && Number.isFinite(deadline)
-          ? ((() => performance.now() >= deadline) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"])
-          : undefined;
-        tree = parser.parse(
-          lines.map((line) => line.startsWith(prompt) ? line.slice(prompt.length) : line).join("\n"),
-          null,
-          progressCallback ? { progressCallback } : undefined,
-        );
-        if (!tree) throw new DataflowDeadline();
-        root = tree.rootNode;
+      if (/\.(?:md|markdown|mdown)$/i.test(source.path) && (source.text.includes("$ ") || source.text.includes("# "))) {
+        const lines = source.text.split("\n"), nonempty = lines.filter((line) => line.trim());
+        const prompt = nonempty.length ? /^(\$ |# )/.exec(nonempty[0])?.[0] : undefined;
+        if (prompt && nonempty.every((line) => line.startsWith(prompt))) {
+          if (deadline !== undefined && performance.now() >= deadline) throw new DataflowDeadline();
+          parser = new Parser(); parser.setLanguage(root.tree.language);
+          const progressCallback = deadline !== undefined && Number.isFinite(deadline)
+            ? ((() => performance.now() >= deadline) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"])
+            : undefined;
+          tree = parser.parse(
+            lines.map((line) => line.startsWith(prompt) ? line.slice(prompt.length) : line).join("\n"),
+            null,
+            progressCallback ? { progressCallback } : undefined,
+          );
+          if (!tree) throw new DataflowDeadline();
+          root = tree.rootNode;
+        }
       }
       const lowerer = new Lowerer(root, deadline, state);
       lowerer.lower(root);

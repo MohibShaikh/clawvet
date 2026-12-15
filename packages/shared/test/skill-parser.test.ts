@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizeFrontmatter, parseFences } from "../src/scanner/skill-parser.js";
+import { parse as parseYaml } from "yaml";
+import { normalizeFrontmatter, parseFences, parseSimpleFrontmatter } from "../src/scanner/skill-parser.js";
 import { codeLines, parseSkill, scanSkill } from "../src/index.js";
 
 describe("parseFences", () => {
@@ -81,4 +82,52 @@ describe("normalizeFrontmatter", () => {
     "scanSkill survives %j", async (content) => {
       await expect(scanSkill(content, { skipCache: true })).resolves.toMatchObject({ status: "complete" });
     });
+});
+
+describe("frontmatter fast path", () => {
+  const viaYaml = (raw: string) => {
+    try { return normalizeFrontmatter(parseYaml(raw)); } catch { return {}; }
+  };
+  // Flat plain strings: the fast path must take these, or parseSkill pays for `yaml`.
+  const plain = [
+    "name: my-skill\ndescription: Formats dates as readable text.",
+    "name: x\r\ndescription: CRLF line endings\r\n",
+    "name: x\ndescription: a:b, [c] {d} it's \"fine\"  ",
+    "name: x\n\ndescription:\tTab after the colon",
+    "name: x\nhomepage: https://example.invalid/a?b=c",
+    "name: x\nlicense: MIT-0\nversion: v1.2.3\nmode: =",
+    "name: my-skill\ndescription: Standard skill.\nversion: 1.0.0",
+    "name: my-skill\nversion: 0.20.1-beta.2+build.45",
+    "name: my-skill\nversion: 01.02.03",
+    "name: NaN\ndescription: Inf",
+  ];
+  // Every way a flat-looking line can mean something else to YAML.
+  const tricky = [
+    "name:x", "name:\tx", "name: x\nname: y", "__proto__: x", "constructor: x\ntoString: y",
+    "name: x:", "name: a: b", "name: a #c", "name: a\t#c", "name: #c",
+    "name: @x", "name: `x`", "name: -x", "name: - x", "name: ?x", "name: :x", "name: ,x", "name: %x",
+    "name: [a]", "name: {a: 1}", "name: 'q'", "name: \"q\"", "name: |", "name: >", "name: !!str x", "name: &a x", "name: *a",
+    "name: \u00a0x", "name: x\u00a0", "name: a\u00a0b", "name: a\u2028b", "name: a\fb", "name: a\x01b", "name: \ufeffx",
+    "name: a\\b",
+    "version: 1", "version: -1", "version: +1", "version: 1.5", "version: 2.0", "version: .5", "version: 1e3", "version: 1.0e+3",
+    "version: 1.0.0 # comment", "version: 1.0.0: extra", "version: 1.0.0-rc:1",
+    "version: 0x1F", "version: 0o17", "version: 017", "version: .inf", "version: -.Inf", "version: .NaN", "version: 1_000",
+    "name: true", "name: False", "name: TRUE", "name: yes", "name: No", "name: on", "name: OFF", "name: y", "name: n",
+    "name: null", "name: Null", "name: NULL", "name: ~", "name: 2026-12-15",
+    "true: x", "null: x", "on: x", "1: x", "name: x\n  nested: y", "name: x\n continued", "metadata:\n  openclaw: {}",
+    "# comment\nname: x", "name: x\n# comment", "- a\n- b", "...", "name: x\n...", "%YAML 1.2\nname: x", "key with space: x",
+    "\u00a0\nname: x", "",
+  ];
+
+  it.each(plain)("takes the fast path for %j", (raw) => {
+    const fast = parseSimpleFrontmatter(raw);
+    expect(fast).toBeDefined();
+    expect(normalizeFrontmatter(fast)).toEqual(viaYaml(raw));
+  });
+
+  it.each([...plain, ...tricky])("parseSkill agrees with yaml on %j", (raw) => {
+    const fast = parseSimpleFrontmatter(raw);
+    if (fast !== undefined) expect({ ...fast }).toEqual(parseYaml(raw));
+    expect(parseSkill(`---\n${raw}\n---\nbody`).frontmatter).toEqual(viaYaml(raw));
+  });
 });

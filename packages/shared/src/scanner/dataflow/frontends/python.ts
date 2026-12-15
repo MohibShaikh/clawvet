@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { SourceFile } from "../../../types.js";
-import { DataflowDeadline, type DataflowFrontend, type DataflowState, type IRFunction, type IRNode, type IRProgram, type ValueId } from "../ir.js";
+import { DataflowDeadline, NO_LOOPS, type DataflowFrontend, type DataflowState, type IRFunction, type IRNode, type IRProgram, type ValueId } from "../ir.js";
 import { pythonSpecs } from "../specs/python.js";
 import { sinkHint } from "../specs/common.js";
 
@@ -30,7 +30,7 @@ class Lowerer {
 
   private add(node: Node, op: IRNode["op"], inputs: ValueId[] = [], extra: Partial<IRNode> = {}): ValueId {
     const id = this.fn.nodes.length;
-    this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: [...this.loops], ...extra });
+    this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: this.loops.length ? [...this.loops] : NO_LOOPS, ...extra });
     return id;
   }
   private bind(name: string, value: ValueId): void {

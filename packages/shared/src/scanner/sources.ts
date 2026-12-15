@@ -65,8 +65,8 @@ function fileLanguage(file: BundledFile, text: string): SourceLanguage {
   return file.executed && !isCode(language) ? "shell" : language;
 }
 
-export function collectSources(skill: ParsedSkill, files: BundledFile[] = []): SourceFile[] {
-  const lines = skill.rawContent.split("\n");
+export function collectSources(skill: ParsedSkill, files: BundledFile[] = [], precomputedLines?: string[]): SourceFile[] {
+  const lines = precomputedLines ?? (files.length ? skill.rawContent.split("\n") : []);
   const sources: SourceFile[] = files.map((file) => {
     const text = lines.slice(file.startLine - 1, file.endLine).join("\n");
     return { path: file.path, language: fileLanguage(file, text), text, startLine: file.startLine, endLine: file.endLine };
@@ -97,12 +97,13 @@ export function isComment(language: SourceLanguage, text: string): boolean {
 // fallback: base64 -d` explains the next line and runs nothing. A comment in a
 // markdown fence stays code, because the agent reads the fence as instructions
 // and a `# then run: curl ... | bash` there is one.
-export function codeLines(skill: ParsedSkill, files: BundledFile[] = []): Set<number> {
+export function codeLines(skill: ParsedSkill, files: BundledFile[] = [], precomputedLines?: string[]): Set<number> {
   const result = new Set<number>();
   for (const block of skill.codeBlocks) {
     for (let l = block.lineStart; l <= block.lineEnd; l++) result.add(l);
   }
-  const lines = skill.rawContent.split("\n");
+  if (!files.length) return result;
+  const lines = precomputedLines ?? skill.rawContent.split("\n");
   for (const file of files) {
     const text = lines.slice(file.startLine - 1, file.endLine).join("\n");
     const language = fileLanguage(file, text);

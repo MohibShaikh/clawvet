@@ -2,7 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { SourceFile } from "../../../types.js";
 import type { Argument, DataflowFrontend, DataflowState, IRFunction, IRNode, IRProgram, ValueId } from "../ir.js";
 import { persistencePath, sinkHint } from "../specs/common.js";
-import { DataflowDeadline } from "../ir.js";
+import { DataflowDeadline, NO_LOOPS } from "../ir.js";
 import { javascriptApis as apis, javascriptSpecs } from "../specs/javascript.js";
 
 const field = (node: Node, name: string) => node.childForFieldName(name);
@@ -36,7 +36,7 @@ class Lowerer {
   private add(node: Node, op: IRNode["op"], inputs: ValueId[] = [], extra: Partial<IRNode> = {}): ValueId {
     const id = this.fn.nodes.length;
     if ((id & 127) === 0 && performance.now() >= this.deadline) throw new DataflowDeadline();
-    this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: [...this.loops], ...extra });
+    this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: this.loops.length ? [...this.loops] : NO_LOOPS, ...extra });
     if (op === "symbol" && extra.name) this.api.set(id, extra.name);
     if (op === "merge") {
       const canonical = inputs.map((input) => this.api.get(input)).find(Boolean);
@@ -99,9 +99,10 @@ class Lowerer {
   }
   private importNode(node: Node): void {
     const source = field(node, "source");
-    if (!source || children(node).some((c) => c.text === "type")) return;
+    const kids = children(node);
+    if (!source || kids.some((c) => c.text === "type")) return;
     const canonical = moduleName(unquote(source.text));
-    const clause = children(node).find((c) => c.type === "import_clause");
+    const clause = kids.find((c) => c.type === "import_clause");
     for (const item of clause ? children(clause) : []) {
       if (item.type === "identifier") this.bind(item.text, this.symbol(item, canonical));
       if (item.type === "namespace_import") {

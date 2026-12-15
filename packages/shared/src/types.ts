@@ -66,6 +66,24 @@ export interface ScanResult {
   createdAt?: Date;
   completedAt?: Date;
   cached?: boolean;
+  /** Per-pass wall-clock durations. Present only when ScanOptions.timings is set. */
+  timings?: ScanTimings;
+}
+
+/**
+ * The passes scanSkill runs, in order. `semantic` runs only with
+ * ScanOptions.semantic, `typosquat` only when the frontmatter has a name.
+ */
+export type ScanPass =
+  | "parseSkill" | "staticAnalysis" | "metadata" | "semantic" | "dependencies"
+  | "typosquat" | "dataflow" | "context" | "riskScore" | "capabilities";
+
+/** Milliseconds from performance.now(). */
+export interface ScanTimings {
+  /** The whole scanSkill call, cache lookup included. */
+  totalMs: number;
+  /** One entry per pass that ran. Empty on a cache hit, where no pass ran. */
+  passes: Partial<Record<ScanPass, number>>;
 }
 
 export interface SkillFrontmatter {

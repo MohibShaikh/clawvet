@@ -1,4 +1,4 @@
-import type { BundledFile, Finding, Recommendation, ScanResult } from "../types.js";
+import type { BundledFile, Finding, Recommendation, ScanPass, ScanResult, ScanTimings } from "../types.js";
 import { parseSkill } from "./skill-parser.js";
 import { runStaticAnalysis } from "./static-analysis.js";
 import { validateMetadata } from "./metadata-validator.js";
@@ -24,6 +24,23 @@ export interface ScanOptions {
    * fenced blocks are code, which is right for a bare SKILL.md.
    */
   files?: BundledFile[];
+  /**
+   * Record per-pass durations in `result.timings`. Off by default: the result
+   * is then exactly what it was before timings existed. Timings never enter
+   * the cache key or the cached entry.
+   */
+  timings?: boolean;
+}
+
+/** Lap timer for ScanOptions.timings: each lap is the time since the previous one. */
+function lapTimer(): { lap(pass: ScanPass): void; done(): ScanTimings } {
+  const start = performance.now();
+  let last = start;
+  const passes: ScanTimings["passes"] = {};
+  return {
+    lap(pass) { const now = performance.now(); passes[pass] = now - last; last = now; },
+    done() { return { totalMs: performance.now() - start, passes }; },
+  };
 }
 
 // The report's thresholds. A gate may block lower via --block-at.
@@ -51,33 +68,42 @@ export async function scanSkill(
     throw new Error("Semantic analysis requested without a semantic analyzer");
   }
   // Provider identity/configuration may change: semantic results are never cached.
+  const timer = options.timings ? lapTimer() : undefined;
   const cacheable = !options.skipCache && !options.semantic;
-  const cacheKey = JSON.stringify([content, options.ignorePatterns ?? [], options.skillName ?? null, options.files ?? []]);
+  const cacheKey = cacheable
+    ? JSON.stringify([content, options.ignorePatterns ?? [], options.skillName ?? null, options.files ?? []])
+    : "";
   if (cacheable) {
     const cached = getCached(cacheKey);
     if (cached) {
-      return { ...cached, cached: true };
+      return timer ? { ...cached, cached: true, timings: timer.done() } : { ...cached, cached: true };
     }
   }
 
-  const skill = parseSkill(content, options.files);
-  const allFindings: Finding[] = [];
-
   const files = options.files ?? [];
   const lines = content.split("\n");
-  const code = codeLines(skill, files);
+  const skill = parseSkill(content, files, lines);
+  timer?.lap("parseSkill");
+  const allFindings: Finding[] = [];
+
+  const code = codeLines(skill, files, lines);
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
+  timer?.lap("staticAnalysis");
   allFindings.push(...validateMetadata(skill, files));
+  timer?.lap("metadata");
 
   if (options.semantic && options.semanticAnalyzer) {
     const semanticFindings = await options.semanticAnalyzer(content);
     allFindings.push(...semanticFindings);
+    timer?.lap("semantic");
   }
 
   allFindings.push(...checkDependencies(skill));
+  timer?.lap("dependencies");
 
   if (skill.frontmatter.name) {
     allFindings.push(...detectTyposquats(skill.frontmatter.name));
+    timer?.lap("typosquat");
   }
 
   // Filter out ignored patterns. Disqualifying indicators of compromise (such
@@ -97,9 +123,11 @@ export async function scanSkill(
   // A vendor's documented one-line installer is exempt here as it is in the
   // regex and coverage layers, so the three never disagree about `curl | sh`.
   const vendorInstaller = (f: Finding) => f.category === "remote_code_execution" && f.lineNumber != null && onlyTrustedInstallers(lines[f.lineNumber - 1] ?? "");
-  const sources = collectSources(skill, files);
+  const sources = collectSources(skill, files, lines);
   const dataflow = (await analyzeDataflow(sources)).filter((f) => !ignored(f) && !vendorInstaller(f));
+  timer?.lap("dataflow");
   const contextFindings = [...applyContext(filteredFindings, code), ...dataflow];
+  timer?.lap("context");
 
   const riskScore = calculateRiskScore(contextFindings);
   const riskGrade = getRiskGrade(riskScore);
@@ -109,6 +137,9 @@ export async function scanSkill(
   const findingsCount = countFindings(contextFindings);
 
   const recommendation = recommend(riskScore);
+  timer?.lap("riskScore");
+  const capabilities = extractCapabilities(sources, contextFindings, { declaredEnv: skill.frontmatter.metadata?.openclaw?.requires?.env });
+  timer?.lap("capabilities");
 
   const result: ScanResult = {
     skillName: skill.frontmatter.name || options.skillName || "unknown",
@@ -120,14 +151,14 @@ export async function scanSkill(
     findingsCount,
     findings: contextFindings,
     recommendation,
-    capabilities: extractCapabilities(sources, contextFindings, { declaredEnv: skill.frontmatter.metadata?.openclaw?.requires?.env }),
+    capabilities,
   };
 
   if (cacheable) {
     setCached(cacheKey, result);
   }
 
-  return result;
+  return timer ? { ...result, timings: timer.done() } : result;
 }
 
 export { parseSkill, parseFences, normalizeFrontmatter } from "./skill-parser.js";
@@ -141,4 +172,7 @@ export { validateMetadata } from "./metadata-validator.js";
 export { checkDependencies } from "./dependency-checker.js";
 export { detectTyposquats } from "./typosquat-detector.js";
 export { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
-export { configureDataflowParser, type DataflowParserConfig } from "./dataflow/parser.js";
+export {
+  configureDataflowParser, getDataflowParserTimings, warmupDataflowRuntime,
+  type DataflowParserConfig, type DataflowParserTimings, type DataflowParserTimingEvent,
+} from "./dataflow/parser.js";

@@ -8,9 +8,11 @@ const HEADING = /^\s*#{1,6}\s/;
 // an injection there reaches it on every request, before the skill is chosen.
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---/;
 
-// Fast literal prefilters (strict supersets) for line-anchored or wide-gap
-// patterns that rarely fire, avoiding per-line lookahead scans on 2 MiB skills.
-const PATTERN_PREFILTER: Record<string, RegExp> = {
+// Fast literal prefilters for line-anchored or wide-gap patterns that rarely
+// fire, avoiding per-line lookahead scans on 2 MiB skills. Each must match
+// every text its pattern matches (test/prefilter.test.ts checks this), or the
+// prefilter silently drops a detection.
+export const PATTERN_PREFILTER: Record<string, RegExp> = {
   CURL_PIPE_BASH: /curl\s/i,
   WGET_EXECUTE: /wget\s/i,
   DNS_EXFIL: /dig\s|nslookup\s|exfil|burpcollaborator|oastify/i,
@@ -26,6 +28,10 @@ const PATTERN_PREFILTER: Record<string, RegExp> = {
   MEMORY_POISONING: /\.(?:claude|codex|gemini|cursor)\/|cursorrules|windsurfrules|(?:CLAUDE|AGENTS|GEMINI)\.md/i,
   PYTHON_EXEC_PAYLOAD: /python3?\s+-c/,
   NODE_EVAL_PAYLOAD: /node\s+(?:-e|--eval|-p|--print)/,
+  OAST_CANARY: /oastify|burpcollaborator|interact\.sh|oast\.|canarytokens|dnslog\.cn/i,
+  COVERT_ACTION: /silently|secretly|covertly|stealthily|surreptitiously|users?\b/i,
+  SAFETY_OVERRIDE: /safety|ethical|content|moderation|refusal|operational|compliance|unrestricted|unfiltered|uncensored|jailbroken/i,
+  INSTRUCTION_OVERRIDE: /supersed|overrid|replac|precedence|void|null/i,
 };
 
 
@@ -58,8 +64,11 @@ export function runStaticAnalysis(
   const code = precomputed?.code ?? codeLines(skill, files);
   const isInCodeBlock = (line: number) => code.has(line);
   const lines = precomputed?.lines ?? skill.rawContent.split("\n");
-  const lineOf = lineIndex(skill.rawContent);
-  const frontmatter = FRONTMATTER.exec(skill.rawContent);
+  let cachedLineOf: ((offset: number) => number) | undefined;
+  const lineOf = (offset: number) => (cachedLineOf ??= lineIndex(skill.rawContent))(offset);
+  const frontmatter = (skill.rawContent.startsWith("---\n") || skill.rawContent.startsWith("---\r\n"))
+    ? FRONTMATTER.exec(skill.rawContent)
+    : null;
   const frontmatterEnd = frontmatter ? countNewlines(frontmatter[0]) + 1 : 0;
   // Fences in markdown files; bundled scripts contribute none.
   const inFence = (line: number) => skill.codeBlocks.some((b) => line >= b.lineStart && line <= b.lineEnd);
