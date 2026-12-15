@@ -2,7 +2,7 @@ import { Worker } from "bullmq";
 import { eq } from "drizzle-orm";
 import { scanSkill } from "../services/scanner.js";
 import { db, schema } from "../db/index.js";
-import { assertUrlIsPublic, fetchPublicUrl } from "../services/ssrf-guard.js";
+import { computeQueueWaitMs, deliverWebhooks } from "./webhook-delivery.js";
 
 const redisUrl = new URL(process.env.REDIS_URL || "redis://localhost:6379");
 
@@ -20,7 +20,10 @@ const worker = new Worker(
   "scans",
   async (job) => {
     const { scanId, content, semantic } = job.data;
-    console.log(`Processing scan ${scanId}`);
+    const queueWaitMs = computeQueueWaitMs(job.timestamp);
+    console.log(
+      `Processing scan ${scanId}${queueWaitMs !== undefined ? ` (queueWaitMs=${Math.round(queueWaitMs)})` : ""}`
+    );
 
     // Mark as scanning
     await db
@@ -29,7 +32,9 @@ const worker = new Worker(
       .where(eq(schema.scans.id, scanId));
 
     try {
+      const scanStart = performance.now();
       const result = await scanSkill(content, { semantic });
+      const scanMs = performance.now() - scanStart;
 
       // Update scan record
       await db
@@ -61,17 +66,36 @@ const worker = new Worker(
         );
       }
 
-      // Fire webhooks for this user's scan
+      // Fire webhooks concurrently for this user's scan
       const scan = await db.query.scans.findFirst({
         where: eq(schema.scans.id, scanId),
       });
 
+      let webhookMs = 0;
+      let delivered = 0;
+      let blocked = 0;
+      let failed = 0;
       if (scan?.userId) {
-        await fireWebhooks(scan.userId, scanId, result);
+        const hooks = await db.query.webhooks.findMany({
+          where: eq(schema.webhooks.userId, scan.userId),
+        });
+        const delivery = await deliverWebhooks(hooks, scanId, result);
+        webhookMs = delivery.totalMs;
+        for (const o of delivery.outcomes) {
+          if (o.status === "delivered") delivered++;
+          else if (o.status === "blocked") blocked++;
+          else failed++;
+        }
       }
 
+      const webhookTotal = delivered + blocked + failed;
       console.log(
-        `Scan ${scanId} complete: score=${result.riskScore} grade=${result.riskGrade}`
+        `Scan ${scanId} complete: score=${result.riskScore} grade=${result.riskGrade}` +
+          `${queueWaitMs !== undefined ? ` queueWaitMs=${Math.round(queueWaitMs)}` : ""}` +
+          ` scanMs=${scanMs.toFixed(1)} webhookMs=${webhookMs.toFixed(1)}` +
+          ` webhooks=${delivered}/${webhookTotal}` +
+          `${blocked > 0 ? ` blocked=${blocked}` : ""}` +
+          `${failed > 0 ? ` failed=${failed}` : ""}`
       );
       return result;
     } catch (err) {
@@ -84,60 +108,6 @@ const worker = new Worker(
   },
   { connection, concurrency: 5 }
 );
-
-async function fireWebhooks(
-  userId: string,
-  scanId: string,
-  result: Awaited<ReturnType<typeof scanSkill>>
-) {
-  const hooks = await db.query.webhooks.findMany({
-    where: eq(schema.webhooks.userId, userId),
-  });
-
-  for (const hook of hooks) {
-    if (!hook.active) continue;
-
-    const events = hook.events as string[];
-    const shouldFire =
-      events.includes("scan.complete") ||
-      (events.includes("scan.critical") &&
-        result.findingsCount.critical > 0);
-
-    if (!shouldFire) continue;
-
-    // Re-validate at delivery time: a webhook stored before this guard existed
-    // (or whose DNS since changed) must not be used to reach internal hosts.
-    try {
-      await assertUrlIsPublic(hook.url);
-    } catch (err) {
-      console.error(`Webhook delivery to ${hook.url} blocked (unsafe target):`, err);
-      continue;
-    }
-
-    try {
-      // fetchPublicUrl pins the validated IP at connect time (no DNS-rebinding
-      // window) and never follows redirects (no redirect-to-internal SSRF).
-      await fetchPublicUrl(hook.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          event: result.findingsCount.critical > 0
-            ? "scan.critical"
-            : "scan.complete",
-          scanId,
-          skillName: result.skillName,
-          riskScore: result.riskScore,
-          riskGrade: result.riskGrade,
-          findingsCount: result.findingsCount,
-          recommendation: result.recommendation,
-        }),
-        timeoutMs: 10000,
-      });
-    } catch (err) {
-      console.error(`Webhook delivery to ${hook.url} failed:`, err);
-    }
-  }
-}
 
 worker.on("completed", (job) => {
   console.log(`Job ${job.id} completed`);
