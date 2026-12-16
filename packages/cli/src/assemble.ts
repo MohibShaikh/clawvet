@@ -166,6 +166,12 @@ const WORKSPACE_SKILL_PATH = /^(?:\.\/)?(?:\{workspace\}\/)?(?:\.[\w-]+\/(?:work
 // the skill ships. A shell profile is not exempt: a skill can append to
 // ~/.zshrc and then source it.
 const SHELL_SETUP = /(?:^|\/)bin\/activate(?:\.(?:fish|csh|ps1))?$/;
+// The user's own shell startup file. Sourcing it loads their environment, not
+// code the skill ships, so it is only missing code if the skill also writes to
+// a startup file: then `source ~/.bashrc` runs whatever was appended. On 945
+// ClawHub versions, 37 were warned only for sourcing one, and 35 never wrote.
+const STARTUP_FILE = /^(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)$/;
+const STARTUP_WRITE = /(?:>>?|\btee\b[^\n|;&]*?|\bsed\s+-i\b[^\n|;&]*?|\bcp\b[^\n|;&]*?|\bmv\b[^\n|;&]*?|\bln\b[^\n|;&]*?)\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)\b/;
 
 // "/path/to/script.py" and "/Users/..." are documentation placeholders, not locations.
 const PLACEHOLDER_PATH = /^\/(?:path\/to|your|absolute\/path)\/|\/\.\.\.(?:\/|$)/i;
@@ -506,9 +512,12 @@ export function assembleSkill(
     (RUNS_ON_INSTALL.test(file) || (() => {
       try { return lstatSync(resolve(root, file)).size <= LIMITS.fileBytes; } catch { return false; }
     })()));
+  const startupSources: { ref: string; path: string }[] = [];
+  let writesStartup = false;
   for (let index = 0; index < queue.length; index++) {
     const source = queue[index];
     const { text, selfAnchored } = scriptRelative(source.text.replace(SKILL_ROOT, ""));
+    writesStartup ||= STARTUP_WRITE.test(text);
     const isMarkdown = MARKDOWN_FILE.test(source.path);
     const isCodeFile = CODE_FILE.test(source.path) || HTML_FILE.test(source.path);
     const isDataFile = DATA_FILE.test(source.path) && !RUNS_ON_INSTALL.test(source.path);
@@ -591,7 +600,8 @@ export function assembleSkill(
       // A word with no "/" or "." ("node after recovery") is prose, not a path,
       // and nothing in the bundle can hide behind it.
       if (!matches.length && runs && /[/.]/.test(ref) && !SHELL_SETUP.test(ref) && !downloaded()) {
-        issue(ref, "missing-file", undefined, source.path);
+        if (STARTUP_FILE.test(ref)) startupSources.push({ ref, path: source.path });
+        else issue(ref, "missing-file", undefined, source.path);
       }
       if (runs) for (const path of matches) executedPaths.add(relative(root, path).split(sep).join("/"));
       for (const path of matches) {
@@ -634,6 +644,7 @@ export function assembleSkill(
       queue.push({ path, text });
     }
   }
+  if (writesStartup) for (const { ref, path } of startupSources) issue(ref, "missing-file", undefined, path);
   for (const file of result.coverage.files) if (executedPaths.has(file.path)) file.executed = true;
   for (const download of downloads) {
     if (executedFiles.some((executed) => same(executed, download))) {
