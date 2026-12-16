@@ -51,6 +51,8 @@ export interface LanguageSpecs { calls: CallRule[]; accesses: AccessRule[] }
  */
 export interface DataflowState {
   incomplete: boolean;
+  /** Code was dropped unanalysed (depth guard, unexpected tree shape), not just analysed with capped precision. */
+  skipped?: boolean;
 }
 
 /** Register a language here through index.ts; the engine has no language cases. */

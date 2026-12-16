@@ -56,6 +56,23 @@ function isShellEnvInit(text: string): boolean {
   return /^\s*eval\s+(?:"\$\((?:ssh-agent(?:\s+-s)?|(?:\/(?:opt\/homebrew|usr\/local|home\/linuxbrew\/\.linuxbrew)\/bin\/)?brew\s+shellenv|direnv\s+hook\s+(?:bash|zsh|fish)|(?:pyenv|rbenv|nodenv|starship|zoxide)\s+init\s+(?:-|bash|zsh|fish|--path)|fnm\s+env|mise\s+activate\s+(?:bash|zsh|fish))\)"|\$\((?:ssh-agent(?:\s+-s)?|(?:\/(?:opt\/homebrew|usr\/local|home\/linuxbrew\/\.linuxbrew)\/bin\/)?brew\s+shellenv)\))\s*$/.test(text);
 }
 const REMOTE = /^(?:https?|ftp|data):/i;
+// Package-manager flags whose value is where packages come from.
+const SOURCE_FLAG = /^(?:-i|-f|--index-url|--extra-index-url|--find-links|--registry)$/;
+const SOURCE_FLAG_EQ = /^(?:--index-url|--extra-index-url|--find-links|--registry)=(.+)$/;
+const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+// Where a package install comes from. A bare IP address is a source no
+// registry vouches for (a public registry or mirror has a name and a
+// certificate): every SkillTrustBench case it caught used one. Plain http to a
+// named host can be a real mirror (`-i http://mirrors.aliyun.com/pypi/simple/`
+// on a benign skill), so that only asks. This machine is neither.
+function packageSourceRule(value: string): RuleId | undefined {
+  const m = /^(?:git\+)?(https?|ftp):\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^/:?#\s]+)/i.exec(value.replace(/^["']|["']$/g, ""));
+  if (!m) return undefined;
+  const [, scheme, host] = m;
+  if (LOOPBACK.test(host)) return undefined;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$|^\[/.test(host)) return "untrusted-package-source";
+  return scheme.toLowerCase() === "https" ? undefined : "plain-http-package-source";
+}
 // Commands that make a prose fragment worth reading as shell. Lowercase only:
 // "Python 3 is required" and "Node version 18" are sentences, not commands.
 const PROSE_COMMAND = /^(?:curl|wget|iwr|irm|bash|sh|zsh|dash|ksh|source|node|nodejs|deno|bun|bunx|npx|npm|pnpm|yarn|pip\d*|uv|uvx|python\d*(?:\.\d+)?|ruby|perl|pwsh|powershell|cmd|eval|iex|sudo|env|exec|chmod)$|^(?:Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression)$|^\.{1,2}\//;
@@ -386,12 +403,16 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           (command === "pipx" && next === "run")) {
         add(lineNumber, "fetch-and-run-package");
       } else if (/^(?:npm|pnpm|yarn|bun|pip\d*)$/.test(command) && /^(?:install|add|i)$/.test(next)) {
+        let fromUrl = false;
+        let sourceRule: RuleId | undefined;
         for (let a = i + 2; a < tokens.length && !tokens[a].operator; a++) {
-          if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(tokens[a].value)) {
-            add(lineNumber, "install-from-url");
-            break;
-          }
+          const value = tokens[a].value;
+          const rule = packageSourceRule(SOURCE_FLAG.test(value) ? tokens[a + 1]?.value ?? "" : SOURCE_FLAG_EQ.exec(value)?.[1] ?? value);
+          if (rule === "untrusted-package-source" || !sourceRule) sourceRule = rule ?? sourceRule;
+          if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(value)) fromUrl = true;
         }
+        if (sourceRule) add(lineNumber, sourceRule);
+        else if (fromUrl) add(lineNumber, "install-from-url");
       }
       if (INTERPRETERS.test(command)) {
         let arg = i + 1;

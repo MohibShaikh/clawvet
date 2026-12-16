@@ -2,13 +2,13 @@ import { checkApproval } from "../review.js";
 import { existsSync, lstatSync, statSync, realpathSync } from "node:fs";
 import { join, basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DATAFLOW_TRUNCATED_TITLE, diffCapabilities, newPermissions, rescore, scanSkill } from "@clawvet/shared";
+import { diffCapabilities, newPermissions, rescore, scanSkill } from "@clawvet/shared";
 import type { Capability, Finding, Recommendation } from "@clawvet/shared";
 import { describePermission, locateCapabilities } from "../capabilities.js";
 import { ledgerDir, ledgerKey, pluginLedgerKey, readEntry, writeEntry } from "../ledger.js";
 import { assembleSkill, coverageReason, coverageWarning, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
-import { applyProfile, type Profile } from "../policy.js";
+import { applyProfile, withDataflowGap, type Profile } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, SemanticUnavailableError, type SemanticJudgment } from "../semantic/judge.js";
 import { buildEvidence, classifyV2, createJudgeV2, UNINSPECTABLE, type EvidenceItem, type JudgedV2 } from "../semantic/judge2.js";
 import { canSettleOffline, createContractJudge, type ContractContext } from "../semantic/contract-judge.js";
@@ -618,26 +618,6 @@ export interface Evaluation {
 
 const PLUGIN_DATAFLOW_BUDGET_MS = 2000;
 
-function withDataflowTruncationGap(result: { findings: Finding[] }, assembly: AssemblyResult): AssemblyResult {
-  const truncated = result.findings.find((f) => f.analysisPass === "dataflow" && f.title === DATAFLOW_TRUNCATED_TITLE);
-  if (!truncated || assembly.coverage.warnings.some((w) => w.rule === "dataflow-truncated")) return assembly;
-  return {
-    ...assembly,
-    coverage: {
-      ...assembly.coverage,
-      warnings: [
-        ...assembly.coverage.warnings,
-        {
-          path: truncated.evidence ?? "(bundle)",
-          rule: "dataflow-truncated",
-          reason: truncated.description,
-          ...(truncated.lineNumber ? { line: truncated.lineNumber } : {}),
-        },
-      ],
-    },
-  };
-}
-
 /**
  * The gate's verdict for a staged skill folder, without stdin or exit. Never
  * throws: a scanner failure is a block, as on the command line.
@@ -710,7 +690,7 @@ export async function evaluateSkill(
     const finished = await finishScan(result, assembly, osv, passes);
     result = finished.result;
     if (finished.osvErrors.length) process.stderr.write(`clawvet: OSV lookup incomplete: ${finished.osvErrors.join("; ")}\n`);
-    assembly = withDataflowTruncationGap(result, assembly);
+    assembly = withDataflowGap(result.findings, assembly);
     const postCoverage = applyProfile(assembly.coverage, options.profile);
     if (postCoverage.block.length) return block(coverageReason(postCoverage.block), assembly);
     ask = postCoverage.ask;
@@ -818,7 +798,7 @@ async function evaluateWithJudge(
   const finished = await finishScan(result, assembly, osv, passes);
   result = finished.result;
   if (finished.osvErrors.length) process.stderr.write(`clawvet: OSV lookup incomplete: ${finished.osvErrors.join("; ")}\n`);
-  assembly = withDataflowTruncationGap(result, assembly);
+  assembly = withDataflowGap(result.findings, assembly);
   coverage = applyProfile(assembly.coverage, options.profile);
   const evaluated: Omit<Evaluation, "response"> = { coverage: assembly.coverage, content: assembly.content };
   const gaps = [...assembly.coverage.issues, ...assembly.coverage.warnings];

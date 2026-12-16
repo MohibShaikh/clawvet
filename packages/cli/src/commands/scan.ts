@@ -2,13 +2,14 @@ import type { BundledFile } from "@clawvet/shared";
 import { readFileSync, existsSync, statSync, realpathSync } from "node:fs";
 import { resolve, join, basename, dirname, isAbsolute, relative, sep } from "node:path";
 import chalk from "chalk";
-import { DATAFLOW_TRUNCATED_TITLE, rescore, scanSkill } from "@clawvet/shared";
+import { rescore, scanSkill } from "@clawvet/shared";
 import { locateCapabilities, printScanResult } from "../output/terminal.js";
 import { printJsonResult } from "../output/json.js";
 import { printSarifResult } from "../output/sarif.js";
 import { assembleSkill, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
+import { withDataflowGap } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, type SemanticMetrics } from "../semantic/judge.js";
 import { buildEvidence, classifyV2, createJudgeV2, type JudgedV2 } from "../semantic/judge2.js";
 import { canSettleOffline, createContractJudge, type ContractContext } from "../semantic/contract-judge.js";
@@ -255,26 +256,8 @@ export async function scanCommand(
     }
   }
 
-  if (assembly) {
-    const truncated = finished.result.findings.find((f) => f.analysisPass === "dataflow" && f.title === DATAFLOW_TRUNCATED_TITLE);
-    if (truncated && !assembly.coverage.warnings.some((w) => w.rule === "dataflow-truncated")) {
-      assembly = {
-        ...assembly,
-        coverage: {
-          ...assembly.coverage,
-          warnings: [
-            ...assembly.coverage.warnings,
-            {
-              path: truncated.evidence ?? "(bundle)",
-              rule: "dataflow-truncated",
-              reason: truncated.description,
-              ...(truncated.lineNumber ? { line: truncated.lineNumber } : {}),
-            },
-          ],
-        },
-      };
-    }
-  }
+  if (assembly) assembly = withDataflowGap(finished.result.findings, assembly);
+
   let covered = assembly ? applyCoverage(finished.result, assembly, options.strict ? "strict" : "default") : finished.result;
   if (judgeV2) {
     // The judge weighs the static evidence and decides the recommendation, with

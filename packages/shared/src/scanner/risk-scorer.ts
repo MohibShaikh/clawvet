@@ -11,6 +11,11 @@ const SEVERITY_WEIGHTS = {
 // F band regardless of aggregate, enough benign signal must never dilute a
 // known-bad match down into a passing grade.
 const DISQUALIFYING_FLOOR = 90;
+// A cron job or service install is never approved silently, even with no sink
+// to make it critical: the score is at least the warn line. A floor, not a
+// weight, so a scheduler helper with many cron lines is asked about rather than
+// blocked (full weight blocked benign schedulers on the MalSkillBench tune half).
+const PERSISTENCE_FLOOR = 26;
 
 // Identical matches of the same rule count with diminishing returns. A rule
 // matching the same evidence on four lines is one concern repeated, and letting
@@ -99,6 +104,9 @@ export function calculateRiskScore(findings: Finding[]): number {
   for (const rule of byRule.values()) score += rule.capped ? Math.min(rule.sum, rule.top * RULE_CAP) : rule.sum;
   if (findings.some((f) => f.disqualifying)) {
     score = Math.max(score, DISQUALIFYING_FLOOR);
+  }
+  if (findings.some((f) => f.category === "persistence" && f.severity === "critical")) {
+    score = Math.max(score, PERSISTENCE_FLOOR);
   }
   return Math.round(Math.min(score, 100));
 }

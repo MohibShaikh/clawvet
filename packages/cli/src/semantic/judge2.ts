@@ -28,7 +28,7 @@ export const UNINSPECTABLE = new Set<RuleId>(["unreadable", "unreadable-director
 // SkillTrustBench tuning set for 4 malicious ones. As gaps they still need a
 // grounded, purpose-expected review before a benign verdict stands.
 export const REMOTE_CODE = new Set<RuleId>(["download-executed", "download-followed", "download-and-run", "pipe-to-shell", "remote-target",
-  "remote-module", "remote-import", "install-from-url", "python-download"]);
+  "remote-module", "remote-import", "install-from-url", "untrusted-package-source", "plain-http-package-source", "python-download"]);
 
 export interface EvidenceItem { id: string; kind: "finding" | "gap"; label: string; severity?: Severity; where?: string; excerpt?: string }
 export interface Review { id: string; expected: boolean; grounded: boolean }

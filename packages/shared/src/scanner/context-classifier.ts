@@ -125,9 +125,6 @@ function isSink(f: Finding): boolean {
 }
 
 function isDualUse(f: Finding): boolean {
-  // Scheduled task persistence (crontab / systemd enable) is critical and
-  // must not be diluted to score 8 (allow) when no exfil sink is present.
-  if (f.category === "persistence" && f.severity === "critical") return false;
   return DUAL_USE_CATEGORIES.has(f.category);
 }
 

@@ -5,10 +5,11 @@ import { validateMetadata } from "./metadata-validator.js";
 import { checkDependencies } from "./dependency-checker.js";
 import { detectTyposquats } from "./typosquat-detector.js";
 import { applyContext, onlyTrustedInstallers } from "./context-classifier.js";
+import { detectCoercion } from "./coercion.js";
 import { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
 import { getCached, setCached } from "./cache.js";
 import { codeLines, collectSources } from "./sources.js";
-import { analyzeDataflow, DATAFLOW_TRUNCATED_TITLE } from "./dataflow/index.js";
+import { analyzeDataflow, DATAFLOW_IMPRECISE_TITLE, DATAFLOW_TRUNCATED_TITLE } from "./dataflow/index.js";
 import { analyzeDeobfuscatedStatic, deobfuscateSources } from "./deobfuscate.js";
 import { extractCapabilities, refreshBehaviours } from "./capabilities.js";
 
@@ -94,6 +95,7 @@ export async function scanSkill(
   const deob = deobfuscateSources(sources, content);
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
   allFindings.push(...analyzeDeobfuscatedStatic(deob, allFindings));
+  allFindings.push(...detectCoercion(lines, code));
   timer?.lap("staticAnalysis");
   allFindings.push(...validateMetadata(skill, files));
   timer?.lap("metadata");
@@ -136,7 +138,7 @@ export async function scanSkill(
     const seenDf = new Set(dataflow.map((f) => `${f.title}\u0000${f.lineNumber ?? ""}\u0000${f.evidence ?? ""}`));
     const pushDf = (hits: Finding[], fixedLine?: number) => {
       for (const f of hits) {
-        if (f.title === DATAFLOW_TRUNCATED_TITLE || ignored(f) || vendorInstaller(f)) continue;
+        if (f.title === DATAFLOW_TRUNCATED_TITLE || f.title === DATAFLOW_IMPRECISE_TITLE || ignored(f) || vendorInstaller(f)) continue;
         const mapped = fixedLine !== undefined ? { ...f, lineNumber: fixedLine } : f;
         const key = `${mapped.title}\u0000${mapped.lineNumber ?? ""}\u0000${mapped.evidence ?? ""}`;
         if (seenDf.has(key)) continue;
@@ -206,5 +208,5 @@ export {
   configureDataflowParser, getDataflowParserTimings, warmupDataflowRuntime,
   type DataflowParserConfig, type DataflowParserTimings, type DataflowParserTimingEvent,
 } from "./dataflow/parser.js";
-export { DATAFLOW_TRUNCATED_TITLE } from "./dataflow/index.js";
+export { DATAFLOW_IMPRECISE_TITLE, DATAFLOW_TRUNCATED_TITLE } from "./dataflow/index.js";
 export { deobfuscateSources, analyzeDeobfuscatedStatic, isPrintableText, type DecodedPayload, type FoldedSource, type DeobfuscationResult } from "./deobfuscate.js";

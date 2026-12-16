@@ -175,7 +175,7 @@ class Lowerer {
     this.loops.pop();
   }
   statement(node: Node): void {
-    if (this.depth >= 128) { this.state.incomplete = true; return; }
+    if (this.depth >= 128) { this.state.incomplete = this.state.skipped = true; return; }
     this.depth++;
     try { this.statementInner(node); } finally { this.depth--; }
   }
@@ -333,7 +333,7 @@ class Lowerer {
     return result;
   }
   private expr(node: Node): ValueId {
-    if (this.depth >= 128) { this.state.incomplete = true; return this.add(node, "merge"); }
+    if (this.depth >= 128) { this.state.incomplete = this.state.skipped = true; return this.add(node, "merge"); }
     this.depth++;
     try { return this.exprInner(node); } finally { this.depth--; }
   }

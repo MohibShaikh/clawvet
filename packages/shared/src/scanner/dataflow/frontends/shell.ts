@@ -135,7 +135,7 @@ class Lowerer {
     return nodes.length ? this.merge(owner, nodes.filter((c) => c.type !== "comment").map((c) => this.lower(c))) : this.literal(owner);
   }
   lower(node: Node, input = this.stdin): ValueId {
-    if (this.depth >= 128) { this.scanState.incomplete = true; return this.literal(node); }
+    if (this.depth >= 128) { this.scanState.incomplete = this.scanState.skipped = true; return this.literal(node); }
     this.depth++;
     const saved = this.stdin;
     this.stdin = input;

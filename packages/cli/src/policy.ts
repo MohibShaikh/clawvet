@@ -13,6 +13,7 @@
 // were blocked, and a third of the skills they alone stopped were malicious, too
 // many to let through quietly. Each message says what to check.
 
+import { DATAFLOW_IMPRECISE_TITLE, DATAFLOW_TRUNCATED_TITLE, type Finding } from "@clawvet/shared";
 import type { AssemblyIssue, AssemblyResult } from "./assemble.js";
 
 export type Profile = "default" | "strict";
@@ -39,6 +40,7 @@ export const RULES = {
   "manifest-limit": { message: "Manifest exceeds inspection limit or contains binary content", strict: "block", default: "block" },
   "nesting-limit": { message: "Nested inline execution exceeds the static inspection depth limit", strict: "block", default: "block" },
   "dataflow-truncated": { message: "Dataflow analysis did not finish all code (time or nesting limit reached); review the remaining code before installing", strict: "block", default: "ask" },
+  "dataflow-imprecise": { message: "Code too large for the dataflow precision limits was analysed with some flows merged; review it if it handles secrets", strict: "ask", default: "quiet" },
   "missing-skill": { message: "Cannot read skill directory", strict: "block", default: "block" },
   // No longer emitted (since 0.19.0 --remote scans the whole bundle); kept so old baselines and reports still parse.
   "remote-manifest": { message: "Remote scan fetched only the manifest; stage the full skill locally before approving installation", strict: "block", default: "block" },
@@ -51,6 +53,8 @@ export const RULES = {
   "download-followed": { message: "Downloaded file is used as instructions; the staged copy cannot establish coverage of its runtime replacement", strict: "block", default: "block" },
   // Code fetched and run, or hidden from inspection.
   "download-and-run": { message: "Instructions to download and execute code require a staged local dependency", strict: "block", default: "block" },
+  "untrusted-package-source": { message: "Installs packages from a bare IP address, which no registry vouches for; use a named registry over https", strict: "block", default: "block" },
+  "plain-http-package-source": { message: "Installs packages over plain http, where anyone on the network path can swap them; prefer the registry's https URL", strict: "block", default: "ask" },
   "pipe-to-shell": { message: "Download-to-execution pipeline is outside local inspection coverage", strict: "block", default: "block" },
   "remote-target": { message: "Remote execution target is outside local inspection coverage", strict: "block", default: "block" },
   "remote-module": { message: "Remote module or code loading is outside local inspection coverage", strict: "block", default: "block" },
@@ -104,4 +108,17 @@ export function applyProfile(coverage: AssemblyResult["coverage"], profile: Prof
     block: all.filter((i) => action(i.rule, profile) === "block"),
     ask: all.filter((i) => action(i.rule, profile) === "ask"),
   };
+}
+
+// A dataflow coverage finding from the scan, as a gate rule. Skipped code (depth
+// guard, time budget) can hide a payload on purpose, so it asks by default. A
+// precision cap only means a large file was analysed with merged flows: on the
+// SkillTrustBench tuning set it stopped 95 benign skills for 19 malicious ones.
+export function withDataflowGap(findings: Finding[], assembly: AssemblyResult): AssemblyResult {
+  const f = findings.find((x) => x.analysisPass === "dataflow" && (x.title === DATAFLOW_TRUNCATED_TITLE || x.title === DATAFLOW_IMPRECISE_TITLE));
+  if (!f) return assembly;
+  const rule: RuleId = f.title === DATAFLOW_TRUNCATED_TITLE ? "dataflow-truncated" : "dataflow-imprecise";
+  if (assembly.coverage.warnings.some((w) => w.rule === rule)) return assembly;
+  const warning = { path: f.evidence ?? "(bundle)", rule, reason: f.description, ...(f.lineNumber ? { line: f.lineNumber } : {}) };
+  return { ...assembly, coverage: { ...assembly.coverage, warnings: [...assembly.coverage.warnings, warning] } };
 }

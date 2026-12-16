@@ -19,6 +19,8 @@ const frontendFor = (source: SourceFile) =>
   source.language === "typescript" && /\.tsx$/i.test(source.path) ? tsxFrontend : frontends[source.language];
 
 export const DATAFLOW_TRUNCATED_TITLE = "Dataflow analysis truncated";
+/** Every file was analysed, but a solver precision cap merged or dropped some flows. Large ordinary code hits this. */
+export const DATAFLOW_IMPRECISE_TITLE = "Dataflow analysis imprecise";
 
 export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number } = {}): Promise<Finding[]> {
   const budget = options.budgetMs ?? 500;
@@ -27,6 +29,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
   let truncated = false;
   let truncatedSource: SourceFile | undefined;
   let incompleteSource: SourceFile | undefined;
+  let skippedSource: SourceFile | undefined;
   const state: DataflowState = { incomplete: false };
   for (const source of sources) {
     const frontend = frontendFor(source);
@@ -40,6 +43,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     const stepStart = performance.now();
     const deadline = stepStart + remaining;
     const wasIncomplete = state.incomplete;
+    const wasSkipped = state.skipped;
     let tree;
     try {
       // Cancel a parse that crosses the deadline, so one huge file cannot hold
@@ -54,13 +58,14 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       // unexpected partial-tree shape and must not stop the rest of the scan,
       // but the file went unanalysed, so it is reported as incomplete.
       if (err instanceof DataflowDeadline) { truncated = true; truncatedSource ??= source; }
-      else state.incomplete = true;
+      else state.incomplete = state.skipped = true;
     } finally {
       remaining -= performance.now() - stepStart;
       tree?.delete();
       releaseParser(frontend.grammar, parser);
     }
     if (!wasIncomplete && state.incomplete) incompleteSource ??= source;
+    if (!wasSkipped && state.skipped) skippedSource ??= source;
     if (truncated) break;
     if (remaining <= 0) { truncated = true; truncatedSource ??= source; break; }
   }
@@ -86,12 +91,21 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       ...(truncatedSource ? { evidence: truncatedSource.path, lineNumber: truncatedSource.startLine } : {}),
       analysisPass: "dataflow",
     });
-  } else if (state.incomplete) {
+  } else if (state.skipped) {
     findings.push({
       category: "coverage",
       severity: "low",
       title: DATAFLOW_TRUNCATED_TITLE,
-      description: "Code nested too deeply or too large for the dataflow limits was not fully analysed.",
+      description: "Code nested too deeply for the dataflow limits was not analysed.",
+      ...(skippedSource ? { evidence: skippedSource.path, lineNumber: skippedSource.startLine } : {}),
+      analysisPass: "dataflow",
+    });
+  } else if (state.incomplete) {
+    findings.push({
+      category: "coverage",
+      severity: "low",
+      title: DATAFLOW_IMPRECISE_TITLE,
+      description: "Code too large for the dataflow precision limits was analysed, but some flows may have been merged or dropped.",
       ...(incompleteSource ? { evidence: incompleteSource.path, lineNumber: incompleteSource.startLine } : {}),
       analysisPass: "dataflow",
     });
