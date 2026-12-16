@@ -3,7 +3,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import chalk from "chalk";
 import { parse as parseYaml } from "yaml";
 import { rescore, scanSkill } from "@clawvet/shared";
-import type { Capability, Finding, ScanResult } from "@clawvet/shared";
+import type { BundledFile, Capability, Finding, ScanResult } from "@clawvet/shared";
 import type { AssemblyIssue } from "./assemble.js";
 import { locateCapabilities } from "./capabilities.js";
 import { scanLocalSkill, type LocalScanResult } from "./local-scan.js";
@@ -366,20 +366,33 @@ async function scanExtracted(target: AuditTarget, extracted: Extracted, extraFin
   const mcp = extractMcpCommands(extracted.servers);
   const lines = [
     "---",
-    `name: ${target.name}`,
+    `name: ${target.name.replace(/[\r\n]+/g, " ")}`,
     `description: ${DESCRIPTIONS[target.kind] ?? "Agent configuration"}`,
     "---",
-    "```bash",
-    ...hookCommands.flatMap((h) => [`# hook: ${h.event}${h.matcher ? ` (${h.matcher})` : ""}`, h.command]),
-    ...mcp.scriptLines,
-    ...extracted.lines,
-    "```",
-    // Prompt hooks are instructions to a model; scan them as prose.
-    ...extracted.prompts.flatMap((p) => ["", p]),
   ];
-  const files: Array<{ path: string; startLine: number; endLine: number; executed?: boolean }> = [
-    { path: fileLabel, startLine: 1, endLine: lines.length },
+  const files: BundledFile[] = [];
+  // Keep hook/MCP commands as a real shell BundledFile (not a Markdown fence)
+  // so embedded newlines + ``` cannot break out of a fence and referenced
+  // scripts alongside it never blind the inline commands.
+  const commandLines = [
+    ...hookCommands.flatMap((h) => [`# hook: ${h.event}${h.matcher ? ` (${h.matcher})` : ""}`, ...h.command.split(/\r?\n/)]),
+    ...mcp.scriptLines.flatMap((l) => l.split(/\r?\n/)),
+    ...extracted.lines.flatMap((l) => l.split(/\r?\n/)),
   ];
+  if (commandLines.length > 0) {
+    const cmdStart = lines.length + 1;
+    lines.push(...commandLines);
+    files.push({ path: fileLabel, startLine: cmdStart, endLine: lines.length, executed: true, language: "shell" });
+  }
+  // Prompt hooks are instructions to a model; scan them as prose (Markdown).
+  if (extracted.prompts.length > 0) {
+    const promptStart = lines.length + 1;
+    lines.push(...extracted.prompts.flatMap((p) => ["", ...p.split(/\r?\n/)]));
+    files.push({ path: fileLabel, startLine: promptStart, endLine: lines.length, language: "markdown" });
+  }
+  if (files.length === 0) {
+    files.push({ path: fileLabel, startLine: 1, endLine: lines.length, language: "markdown" });
+  }
   const issues: AssemblyIssue[] = [];
   const scripts = collectScripts([...hookCommands.map((h) => h.command), ...mcp.commands], target);
   for (const script of scripts) {
@@ -391,11 +404,11 @@ async function scanExtracted(target: AuditTarget, extracted: Extracted, extraFin
     // a code block over what follows.
     lines.push("");
     const start = lines.length + 1;
-    lines.push(...script.text.replace(/\n$/, "").split("\n"));
+    lines.push(...script.text.replace(/\r?\n$/, "").split(/\r?\n/));
     files.push({ path: script.label, startLine: start, endLine: lines.length, executed: true });
   }
   const synthetic = lines.join("\n") + "\n";
-  const raw = await scanSkill(synthetic, { skillName: target.name, files: files.slice(1) });
+  const raw = await scanSkill(synthetic, { skillName: target.name, files });
   const cleaned = stripMetadataAndRescore(raw, [...mcp.extraFindings, ...extraFindings]);
   const coverage = { complete: issues.length === 0, files, issues, warnings: [] as AssemblyIssue[] };
   return {

@@ -249,7 +249,7 @@ export function splitPluginFindings<F extends { severity: string; category: stri
     const script = file !== undefined && !PLUGIN_CODE.test(file) && !/\.(?:json[c5]?|md|mdx|markdown|txt|ya?ml|toml)$/i.test(file) && file !== "(plugin)";
     const decides = f.disqualifying || DECIDING_PASSES.has(f.analysisPass ?? "") ||
       (file !== undefined && (PROMPT_FILE.test(file) || script)) ||
-      (f.severity === "critical" && f.analysisPass === "static-analysis" && (ATTACK_CATEGORIES.has(f.category) || /reverse shell/i.test(f.title)));
+      (f.severity === "critical" && (f.analysisPass === "static-analysis" || f.analysisPass === "deobfuscate") && (ATTACK_CATEGORIES.has(f.category) || /reverse shell/i.test(f.title)));
     (decides ? decisive : advisory).push(f);
   }
   return { decisive, advisory };

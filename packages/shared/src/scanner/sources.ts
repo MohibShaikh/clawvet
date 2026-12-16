@@ -60,7 +60,8 @@ export function isCode(language: SourceLanguage): boolean {
 }
 
 // A file the bundle runs is code even with a prose name; shell is the usual runner.
-function fileLanguage(file: BundledFile, text: string): SourceLanguage {
+export function fileLanguage(file: BundledFile, text: string): SourceLanguage {
+  if (file.language) return file.language;
   const language = languageOf(file.path, text);
   return file.executed && !isCode(language) ? "shell" : language;
 }

@@ -38,6 +38,7 @@ export const RULES = {
   "depth-limit": { message: "Directory depth limit exceeded", strict: "block", default: "block" },
   "manifest-limit": { message: "Manifest exceeds inspection limit or contains binary content", strict: "block", default: "block" },
   "nesting-limit": { message: "Nested inline execution exceeds the static inspection depth limit", strict: "block", default: "block" },
+  "dataflow-truncated": { message: "Dataflow analysis did not finish all code (time or nesting limit reached); review the remaining code before installing", strict: "block", default: "ask" },
   "missing-skill": { message: "Cannot read skill directory", strict: "block", default: "block" },
   // No longer emitted (since 0.19.0 --remote scans the whole bundle); kept so old baselines and reports still parse.
   "remote-manifest": { message: "Remote scan fetched only the manifest; stage the full skill locally before approving installation", strict: "block", default: "block" },

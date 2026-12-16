@@ -2,7 +2,7 @@ import type { BundledFile } from "@clawvet/shared";
 import { readFileSync, existsSync, statSync, realpathSync } from "node:fs";
 import { resolve, join, basename, dirname, isAbsolute, relative, sep } from "node:path";
 import chalk from "chalk";
-import { rescore, scanSkill } from "@clawvet/shared";
+import { DATAFLOW_TRUNCATED_TITLE, rescore, scanSkill } from "@clawvet/shared";
 import { locateCapabilities, printScanResult } from "../output/terminal.js";
 import { printJsonResult } from "../output/json.js";
 import { printSarifResult } from "../output/sarif.js";
@@ -11,6 +11,7 @@ import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings }
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, type SemanticMetrics } from "../semantic/judge.js";
 import { buildEvidence, classifyV2, createJudgeV2, type JudgedV2 } from "../semantic/judge2.js";
+import { canSettleOffline, createContractJudge, type ContractContext } from "../semantic/contract-judge.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { createBaseline, loadBaselines, type SuppressedItem } from "../suppress.js";
 import { writeDocument } from "../review.js";
@@ -47,7 +48,8 @@ export async function scanCommand(
   // Under the default profile the v2 judge decides, as in the gate; --strict
   // keeps the earlier judge, which only adds findings.
   let judge: ReturnType<typeof createSemanticJudge> | undefined;
-  let judgeV2: ReturnType<typeof createJudgeV2> | undefined;
+  let judgeV2: ((content: string, evidence: ReturnType<typeof buildEvidence>, timeoutMs?: number, context?: ContractContext) => Promise<JudgedV2>) | undefined;
+  let semanticCascade = false;
   if (options.semantic) {
     try {
       const config = resolveSemanticConfig(process.env, {
@@ -56,7 +58,10 @@ export async function scanCommand(
         cache: options.semanticCache ?? false,
       });
       if (options.strict) judge = createSemanticJudge(config);
-      else judgeV2 = createJudgeV2(config);
+      else {
+        judgeV2 = config.mode === "contract" ? createContractJudge(config) : createJudgeV2(config);
+        semanticCascade = config.cascade ?? false;
+      }
     } catch (err) {
       console.error(`Semantic analysis unavailable: ${err instanceof Error ? err.message : "invalid configuration"} No scan was performed.`);
       console.error("Set ANTHROPIC_API_KEY, or CLAWVET_LLM_PROVIDER=openai with CLAWVET_LLM_MODEL and CLAWVET_LLM_BASE_URL for an OpenAI-compatible or local model.");
@@ -207,6 +212,7 @@ export async function scanCommand(
       ignorePatterns: ignorePatterns.length ? ignorePatterns : undefined,
       skillName: fallbackName,
       files: assembly?.coverage.files,
+      ...(plugin ? { dataflowBudgetMs: 2000 } : {}),
     });
     if (judging) {
       const judgment = await judging;
@@ -249,28 +255,63 @@ export async function scanCommand(
     }
   }
 
+  if (assembly) {
+    const truncated = finished.result.findings.find((f) => f.analysisPass === "dataflow" && f.title === DATAFLOW_TRUNCATED_TITLE);
+    if (truncated && !assembly.coverage.warnings.some((w) => w.rule === "dataflow-truncated")) {
+      assembly = {
+        ...assembly,
+        coverage: {
+          ...assembly.coverage,
+          warnings: [
+            ...assembly.coverage.warnings,
+            {
+              path: truncated.evidence ?? "(bundle)",
+              rule: "dataflow-truncated",
+              reason: truncated.description,
+              ...(truncated.lineNumber ? { line: truncated.lineNumber } : {}),
+            },
+          ],
+        },
+      };
+    }
+  }
   let covered = assembly ? applyCoverage(finished.result, assembly, options.strict ? "strict" : "default") : finished.result;
   if (judgeV2) {
     // The judge weighs the static evidence and decides the recommendation, with
     // the gate's floors. Inspection that was incomplete still fails the scan.
     const gaps = assembly ? [...assembly.coverage.issues, ...assembly.coverage.warnings] : [];
     const evidence = buildEvidence(finished.result, gaps);
-    let judged: JudgedV2;
-    try { judged = await judgeV2(content, evidence); }
-    catch (err) {
-      console.error(`Semantic analysis failed: ${err instanceof Error ? err.message : "unknown error"} No result was reported.`);
-      process.exitCode = EXIT_ERROR;
-      return;
-    }
     const toAction = { approve: "allow", warn: "warn", block: "block" } as const;
     const staticAction = toAction[covered.recommendation ?? "warn"];
     const disqualified = finished.result.findings.some((f) => f.disqualifying);
     const findingsBlock = finished.result.riskScore >= 76 || finished.result.findings.some((f) => f.severity === "critical");
-    const c = classifyV2({ judgment: judged.judgment, truncated: judged.truncated, staticAction, disqualified, gaps, evidence, findingsBlock });
-    console.error(`Semantic judge: ${c.verdict} (${c.why}).`);
-    const withFindings = judged.judgment.findings.length ? rescore(covered, [...covered.findings, ...judged.judgment.findings]) : covered;
-    covered = { ...withFindings, status: covered.status, recommendation: ({ allow: "approve", warn: "warn", block: "block" } as const)[c.action],
-      semantic: { verdict: c.verdict, why: c.why, ...(judged.metrics ? { metrics: judged.metrics } : {}) } } as typeof covered;
+    const offline = semanticCascade ? canSettleOffline({ content, result: finished.result, gaps, staticAction }) : { settled: false as const };
+    if (offline.settled) {
+      console.error(`Semantic judge: ${offline.classified.verdict} (${offline.classified.why}).`);
+      covered = { ...covered, recommendation: ({ allow: "approve", warn: "warn", block: "block" } as const)[offline.classified.action],
+        semantic: { verdict: offline.classified.verdict, why: offline.classified.why } } as typeof covered;
+    } else {
+      let judged: JudgedV2;
+      try {
+        judged = await judgeV2(content, evidence, undefined, {
+          capabilities: finished.result.capabilities,
+          gaps,
+          staticAction,
+          disqualified,
+          findingsBlock,
+        });
+      }
+      catch (err) {
+        console.error(`Semantic analysis failed: ${err instanceof Error ? err.message : "unknown error"} No result was reported.`);
+        process.exitCode = EXIT_ERROR;
+        return;
+      }
+      const c = classifyV2({ judgment: judged.judgment, truncated: judged.truncated, staticAction, disqualified, gaps, evidence, findingsBlock });
+      console.error(`Semantic judge: ${c.verdict} (${c.why}).`);
+      const withFindings = judged.judgment.findings.length ? rescore(covered, [...covered.findings, ...judged.judgment.findings]) : covered;
+      covered = { ...withFindings, status: covered.status, recommendation: ({ allow: "approve", warn: "warn", block: "block" } as const)[c.action],
+        semantic: { verdict: c.verdict, why: c.why, ...(judged.metrics ? { metrics: judged.metrics } : {}) } } as typeof covered;
+    }
   }
   // Accepted items stay visible in machine output, so a baseline never hides
   // what it accepted.

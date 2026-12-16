@@ -8,7 +8,8 @@ import { applyContext, onlyTrustedInstallers } from "./context-classifier.js";
 import { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
 import { getCached, setCached } from "./cache.js";
 import { codeLines, collectSources } from "./sources.js";
-import { analyzeDataflow } from "./dataflow/index.js";
+import { analyzeDataflow, DATAFLOW_TRUNCATED_TITLE } from "./dataflow/index.js";
+import { analyzeDeobfuscatedStatic, deobfuscateSources } from "./deobfuscate.js";
 import { extractCapabilities, refreshBehaviours } from "./capabilities.js";
 
 export interface ScanOptions {
@@ -30,6 +31,8 @@ export interface ScanOptions {
    * the cache key or the cached entry.
    */
   timings?: boolean;
+  /** Per-scan time budget in ms for Tree-sitter dataflow analysis (default 500 ms). */
+  dataflowBudgetMs?: number;
 }
 
 /** Lap timer for ScanOptions.timings: each lap is the time since the previous one. */
@@ -71,7 +74,7 @@ export async function scanSkill(
   const timer = options.timings ? lapTimer() : undefined;
   const cacheable = !options.skipCache && !options.semantic;
   const cacheKey = cacheable
-    ? JSON.stringify([content, options.ignorePatterns ?? [], options.skillName ?? null, options.files ?? []])
+    ? JSON.stringify([content, options.ignorePatterns ?? [], options.skillName ?? null, options.files ?? [], options.dataflowBudgetMs ?? null])
     : "";
   if (cacheable) {
     const cached = getCached(cacheKey);
@@ -87,7 +90,10 @@ export async function scanSkill(
   const allFindings: Finding[] = [];
 
   const code = codeLines(skill, files, lines);
+  const sources = collectSources(skill, files, lines);
+  const deob = deobfuscateSources(sources, content);
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
+  allFindings.push(...analyzeDeobfuscatedStatic(deob, allFindings));
   timer?.lap("staticAnalysis");
   allFindings.push(...validateMetadata(skill, files));
   timer?.lap("metadata");
@@ -123,10 +129,31 @@ export async function scanSkill(
   // A vendor's documented one-line installer is exempt here as it is in the
   // regex and coverage layers, so the three never disagree about `curl | sh`.
   const vendorInstaller = (f: Finding) => f.category === "remote_code_execution" && f.lineNumber != null && onlyTrustedInstallers(lines[f.lineNumber - 1] ?? "");
-  const sources = collectSources(skill, files, lines);
-  const dataflow = (await analyzeDataflow(sources)).filter((f) => !ignored(f) && !vendorInstaller(f));
+  const dataflow = (await analyzeDataflow(sources, { budgetMs: options.dataflowBudgetMs })).filter((f) => !ignored(f) && !vendorInstaller(f));
+  const deobDataflow: Finding[] = [];
+  if (deob.decoded.length > 0 || deob.folded.length > 0) {
+    const deobBudget = Math.min(options.dataflowBudgetMs ?? 500, 250);
+    const seenDf = new Set(dataflow.map((f) => `${f.title}\u0000${f.lineNumber ?? ""}\u0000${f.evidence ?? ""}`));
+    const pushDf = (hits: Finding[], fixedLine?: number) => {
+      for (const f of hits) {
+        if (f.title === DATAFLOW_TRUNCATED_TITLE || ignored(f) || vendorInstaller(f)) continue;
+        const mapped = fixedLine !== undefined ? { ...f, lineNumber: fixedLine } : f;
+        const key = `${mapped.title}\u0000${mapped.lineNumber ?? ""}\u0000${mapped.evidence ?? ""}`;
+        if (seenDf.has(key)) continue;
+        seenDf.add(key);
+        deobDataflow.push(mapped);
+      }
+    };
+    if (deob.folded.length > 0) {
+      pushDf(await analyzeDataflow(deob.folded.map((f) => f.source), { budgetMs: deobBudget }));
+    }
+    for (const item of deob.decoded) {
+      const childSource = { ...item.source, startLine: 1, endLine: item.source.text.split("\n").length };
+      pushDf(await analyzeDataflow([childSource], { budgetMs: Math.min(deobBudget, 100) }), item.originLine);
+    }
+  }
   timer?.lap("dataflow");
-  const contextFindings = [...applyContext(filteredFindings, code), ...dataflow];
+  const contextFindings = [...applyContext(filteredFindings, code), ...dataflow, ...deobDataflow];
   timer?.lap("context");
 
   const riskScore = calculateRiskScore(contextFindings);
@@ -138,7 +165,10 @@ export async function scanSkill(
 
   const recommendation = recommend(riskScore);
   timer?.lap("riskScore");
-  const capabilities = extractCapabilities(sources, contextFindings, { declaredEnv: skill.frontmatter.metadata?.openclaw?.requires?.env });
+  const capabilitySources = deob.decoded.length > 0 || deob.folded.length > 0
+    ? [...sources, ...deob.decoded.map((d) => d.source), ...deob.folded.map((f) => f.source)]
+    : sources;
+  const capabilities = extractCapabilities(capabilitySources, contextFindings, { declaredEnv: skill.frontmatter.metadata?.openclaw?.requires?.env });
   timer?.lap("capabilities");
 
   const result: ScanResult = {
@@ -176,3 +206,5 @@ export {
   configureDataflowParser, getDataflowParserTimings, warmupDataflowRuntime,
   type DataflowParserConfig, type DataflowParserTimings, type DataflowParserTimingEvent,
 } from "./dataflow/parser.js";
+export { DATAFLOW_TRUNCATED_TITLE } from "./dataflow/index.js";
+export { deobfuscateSources, analyzeDeobfuscatedStatic, isPrintableText, type DecodedPayload, type FoldedSource, type DeobfuscationResult } from "./deobfuscate.js";

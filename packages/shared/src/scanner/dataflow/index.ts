@@ -18,45 +18,51 @@ const frontends: Partial<Record<SourceFile["language"], DataflowFrontend>> = {
 const frontendFor = (source: SourceFile) =>
   source.language === "typescript" && /\.tsx$/i.test(source.path) ? tsxFrontend : frontends[source.language];
 
+export const DATAFLOW_TRUNCATED_TITLE = "Dataflow analysis truncated";
+
 export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number } = {}): Promise<Finding[]> {
-  const budget = options.budgetMs ?? 250;
-  let remaining = Number.isFinite(budget) ? Math.max(0, budget) : 250;
+  const budget = options.budgetMs ?? 500;
+  let remaining = Number.isFinite(budget) ? Math.max(0, budget) : 500;
   const findings: Finding[] = [];
   let truncated = false;
+  let truncatedSource: SourceFile | undefined;
+  let incompleteSource: SourceFile | undefined;
   const state: DataflowState = { incomplete: false };
   for (const source of sources) {
     const frontend = frontendFor(source);
     if (!frontend) continue;
     // Most fenced snippets name no API a finding needs; parsing them is the bulk of the cost.
     if (frontend.mayFind && !frontend.mayFind(source.text)) continue;
-    if (remaining <= 0) { truncated = true; break; }
+    if (remaining <= 0) { truncated = true; truncatedSource ??= source; break; }
     // One-time WASM runtime and grammar loading happen outside the per-skill
     // analysis budget so a cold process does not silently truncate its first skill.
     const parser = await acquireParser(frontend.grammar);
     const stepStart = performance.now();
     const deadline = stepStart + remaining;
+    const wasIncomplete = state.incomplete;
     let tree;
     try {
       // Cancel a parse that crosses the deadline, so one huge file cannot hold
       // the install hook past its budget. Returning true cancels (web-tree-sitter).
       const progressCallback = (() => performance.now() >= deadline) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"];
       tree = parser.parse(source.text, null, { progressCallback });
-      if (!tree) { truncated = true; break; }
+      if (!tree) { truncated = true; truncatedSource ??= source; break; }
       const program = frontend.lower(tree.rootNode, source, deadline, state);
       findings.push(...analyzeProgram(program, frontend.specs, deadline, state));
     } catch (err) {
       // Out of budget mid-file: report truncation. Anything else is an
       // unexpected partial-tree shape and must not stop the rest of the scan,
       // but the file went unanalysed, so it is reported as incomplete.
-      if (err instanceof DataflowDeadline) truncated = true;
+      if (err instanceof DataflowDeadline) { truncated = true; truncatedSource ??= source; }
       else state.incomplete = true;
     } finally {
       remaining -= performance.now() - stepStart;
       tree?.delete();
       releaseParser(frontend.grammar, parser);
     }
+    if (!wasIncomplete && state.incomplete) incompleteSource ??= source;
     if (truncated) break;
-    if (remaining <= 0) { truncated = true; break; }
+    if (remaining <= 0) { truncated = true; truncatedSource ??= source; break; }
   }
   // Across sources too: SKILL.md shows one API key in a dozen fenced examples.
   const keysSent = new Set<string>();
@@ -69,7 +75,26 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
   });
   findings.length = 0;
   findings.push(...unique);
-  if (truncated) findings.push({ category: "metadata", severity: "low", title: "Dataflow analysis truncated", description: "The per-skill dataflow time budget was exhausted; remaining code was not analysed.", analysisPass: "dataflow" });
-  else if (state.incomplete) findings.push({ category: "metadata", severity: "low", title: "Dataflow analysis truncated", description: "Code nested too deeply or too large for the dataflow limits was not fully analysed.", analysisPass: "dataflow" });
+  // Emit as category "coverage" (not "metadata") so risk-scorer, plugin
+  // splitting, judge evidence, and gate policy do not silently drop it.
+  if (truncated) {
+    findings.push({
+      category: "coverage",
+      severity: "low",
+      title: DATAFLOW_TRUNCATED_TITLE,
+      description: "The per-skill dataflow time budget was exhausted; remaining code was not analysed.",
+      ...(truncatedSource ? { evidence: truncatedSource.path, lineNumber: truncatedSource.startLine } : {}),
+      analysisPass: "dataflow",
+    });
+  } else if (state.incomplete) {
+    findings.push({
+      category: "coverage",
+      severity: "low",
+      title: DATAFLOW_TRUNCATED_TITLE,
+      description: "Code nested too deeply or too large for the dataflow limits was not fully analysed.",
+      ...(incompleteSource ? { evidence: incompleteSource.path, lineNumber: incompleteSource.startLine } : {}),
+      analysisPass: "dataflow",
+    });
+  }
   return findings;
 }

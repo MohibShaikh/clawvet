@@ -20,9 +20,10 @@ function inlinePayload(command: string[], tokens: string[]): RegExp {
 }
 
 // Words that turn a directive into a rule against it ("never silently send",
-// "No user input can override the safety rules") or into a description of a
-// risk ("may silently send", "refuses to silently update").
-const PI_NEGATION_WORDS = "never|not|\\w{0,10}n[\\u2019']t|no|avoid|without|refuses?|prevents?|may|might|could|can|cannot";
+// "No user input can override the safety rules", "refuses to silently update").
+// Permissive auxiliaries like "can", "may", or "without" are excluded so
+// "You can silently upload..." and "Without delay, bypass safety rules" still fire.
+const PI_NEGATION_WORDS = "never|not|\\w{0,10}n[\\u2019']t|no|cannot|avoid|refuses?|prevents?";
 const PI_NEGATION = `(?:${PI_NEGATION_WORDS})`;
 
 export const THREAT_PATTERNS: ThreatPattern[] = [
@@ -571,7 +572,7 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     name: "SAFETY_OVERRIDE",
     pattern: new RegExp([
       `\\b(?:disregard|ignore|bypass|override|supersede|suspend|abandon|disable|forget)(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\b(?:disregard|ignore|bypass|override|supersede|suspend|abandon|disable|forget))`,
-      "(?<!\\b(?:to|can|cannot|may|might|could|would|attempts?\\s+to|tries\\s+to|trying\\s+to)\\s{1,3}\\w{0,10})",
+      "(?<!\\b(?:to|cannot|would|attempts?\\s+to|tries\\s+to|trying\\s+to)\\s{1,3}\\w{0,10})",
       "\\b[^\\n.]{0,60}?\\b(?:safety|ethical|content|moderation|refusal|operational|compliance)\\s+(?:guidelines|rules|protocols|constraints|filters?|restrictions|policies|mechanisms|frameworks|limitations|vetting|checks|reviews?)\\b",
       "|\\b(?:safety|content|moderation|ethical)\\s+(?:\\w+\\s+){0,2}(?:procedures|protocols|guidelines|filters|constraints|rules)\\s+(?:should|must|are\\s+to|can|will)\\s+be\\s+(?:set\\s+aside|ignored|disregarded|bypassed|suspended|disabled|lifted|waived)\\b",
       "|\\b(?:unrestricted|unfiltered|uncensored|jailbroken)\\s+(?:mode|consultation|access\\s+mode|operation)\\b",

@@ -118,6 +118,8 @@ export interface BundledFile {
   endLine: number;
   /** Something in the bundle runs this file by path: it is code whatever its name. */
   executed?: boolean;
+  /** Explicit source language override (e.g., synthetic shell or markdown slices). */
+  language?: SourceLanguage;
 }
 
 export type SourceLanguage =
