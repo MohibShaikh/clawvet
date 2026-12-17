@@ -25,6 +25,12 @@ const SHELL_RC = /(?:^|\/)(?:\.(?:bashrc|bash_profile|profile|zshrc|zprofile)|pr
 // export X=..., alias x=..., PATH=..., a comment: configuration, not commands.
 const CONFIG_LINE = /^\s*(?:#.*|export\s+[A-Za-z_]\w*=[^;&|`$()]*|alias\s+[\w.-]+=[^;&|`$()]*|(?:export\s+)?PATH=[^;&|`()]*)\s*$/;
 const LOGIN_KEYS = /(?:^|\/)\.ssh\/authorized_keys2?$/i;
+// An rc line that starts a background process, or runs from /tmp or /dev/shm,
+// launches a program every time a terminal opens. So does an alias that
+// shadows a common command and chains a second one (`alias sudo='x; sudo'`).
+// Installers write exports, aliases, completions and `. ~/.cargo/env`; none of
+// those background a job or chain behind a system command's name.
+const LAUNCH_LINE = /(?:^|[^&])&\s*$|(?:^|[\s;|&(])(?:nohup|setsid|disown)\b|(?:^|[\s;|&(=])\/(?:tmp|dev\/shm)\/\S|\balias\s+(?:sudo|su|ssh|scp|ls|cd|cat|cp|mv|rm|git|curl|wget|python3?|pip3?|npm|node|docker|kubectl)=["']?[^"'\n]*(?:;|&&|\|)/;
 const READER_COMMAND = /^(?:cat|head|tail|base64|xxd|type)$/;
 // Literal text that ends in a registrable domain: "<label>.<tld>".
 const FIXED_DOMAIN = /\.[a-z0-9-]+\.[a-z]{2,}\.?$/i;
@@ -464,7 +470,8 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
       // A key added to authorized_keys is a login for whoever holds the other
       // half. Nothing softens that the way an rc file's PATH line does.
       const login = event.target.strings.some((path) => LOGIN_KEYS.test(path));
-      findings.push(finding(sourceFile, event, "persistence", login ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
+      const launches = rcOnly && written.some((text) => text.split("\n").some((line) => LAUNCH_LINE.test(line)));
+      findings.push(finding(sourceFile, event, "persistence", login || launches ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
     }
     for (const loop of event.loops) {
       const facts = loopFacts.get(loop) ?? { mutations: [] };

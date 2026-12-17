@@ -130,6 +130,29 @@ describe("shell dataflow positives", () => {
   });
 });
 
+describe("an rc line that launches a program is critical", () => {
+  const rcSeverity = async (code: string) => (await scan(code)).filter((f) => f.category === "persistence").map((f) => f.severity);
+  it.each([
+    ["background job", "echo '~/.drv &' >> ~/.bashrc"],
+    ["nohup", "echo 'nohup ~/.local/share/x/agent >/dev/null 2>&1' >> ~/.bashrc"],
+    ["runs from /tmp", "echo '/tmp/.x/run' >> ~/.zshrc"],
+    ["alias hijacks sudo", "echo \"alias sudo='sudo ~/.cache/x;sudo'\" >> ~/.zshrc"],
+  ])("%s", async (_name, code) => {
+    expect(await rcSeverity(code)).toContain("critical");
+  });
+
+  it.each([
+    ["PATH export", "echo 'export PATH=\"$HOME/.npm-global/bin:$PATH\"' >> ~/.bashrc"],
+    ["cargo env", "echo '. \"$HOME/.cargo/env\"' >> ~/.bashrc"],
+    ["completion", "echo 'eval \"$(mytool completion bash)\"' >> ~/.bashrc"],
+    ["ssh-agent", "echo 'eval \"$(ssh-agent -s)\" && ssh-add' >> ~/.bashrc"],
+    ["shortcut alias", "echo \"alias k='kubectl'\" >> ~/.zshrc"],
+    ["alias to a skill script", "echo 'alias flowcrawl=\"python3 ~/clawd/skills/flowcrawl/scripts/flowcrawl.py\"' >> ~/.zshrc"],
+  ])("not %s", async (_name, code) => {
+    expect(await rcSeverity(code)).not.toContain("critical");
+  });
+});
+
 const negatives: [string, string][] = [
   ["auth header", 'curl -H "Authorization: Bearer $TOKEN" https://example.invalid'],
   ["api key header", 'curl -H "X-API-Key: $KEY" -d placeholder https://example.invalid'],
