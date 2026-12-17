@@ -92,6 +92,15 @@ const CALLS_STRICT = /(?<![.\w$])(import|require|eval|exec|compile|Function)\(|\
 const URLRETRIEVE_CALL = /\burlretrieve\s*\(/g;
 const PROCESS_CALLS = /\b(?:spawn|execFile|execFileSync|Popen|spec_from_file_location)\s*\(|\b(?:subprocess\.(?:run|call|check_call|check_output)|os\.(?:system|execv|execve))\s*\(/g;
 const IMPORTED_OS_EXEC_CALL = /(?<![.\w$])(?:system|popen|execv|execve)\s*\(/;
+// The same process APIs reached without naming the module: `__import__('os')`,
+// `getattr(__builtins__, '__import__')('os')`, `sys.modules['os']`,
+// `importlib.import_module('os')`, or `getattr(os, 'system')`. Each is
+// `os.system(...)` at runtime, so it gets the same rule.
+const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|run|call|check_call|check_output|Popen|getoutput|getstatusoutput)`;
+const INDIRECT_PROCESS_CALL = new RegExp(
+  String.raw`(?:__import__["']?\s*\)?\s*\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]\s*\.\s*${EXEC_ATTR}\s*\(` +
+    String.raw`|\bgetattr\s*\(\s*(?:os|subprocess)\s*,\s*["']${EXEC_ATTR}["']\s*\)\s*\(`,
+);
 const REMOTE_IMPORT_FROM = /\bfrom\s*["'](?:https?|data):/i;
 const REMOTE_IMPORT_BARE = /\bimport\s*["'](?:https?|data):/i;
 const DOWNLOADER_WORD = /\b(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)\b/gi;
@@ -549,7 +558,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         // to resolve those expressions with a shell tokenizer.
         add(lineNumber, "process");
       }
-      if (importedOsExec && IMPORTED_OS_EXEC_CALL.test(text)) {
+      if (importedOsExec && IMPORTED_OS_EXEC_CALL.test(text) || INDIRECT_PROCESS_CALL.test(text)) {
         add(lineNumber, "process");
       }
     }
