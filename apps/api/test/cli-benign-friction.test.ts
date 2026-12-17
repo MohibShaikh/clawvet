@@ -359,3 +359,27 @@ describe("sourcing the user's shell startup file", () => {
     expect(rules(skill(files as Record<string, string>)).some((p) => /\.(?:bashrc|zshrc)$/.test(p))).toBe(true);
   });
 });
+
+describe("a bare relative directory in prose is not a command", () => {
+  const runs = (line: string) => inspectRuntimeCoverage(line, true).executedFiles;
+
+  it.each([
+    "- `./path` is relative to the compose file, not the cwd",
+    "Build the project locally into `./vercel/output`.",
+    "`./output` 根目录",
+    "Keep files in `./data` on the host.",
+  ])("%s", (line) => {
+    expect(runs(line)).toEqual([]);
+  });
+
+  it.each([
+    ["Run `./setup` to install.", "./setup"],
+    ["Then `./install` and you're done.", "./install"],
+    ["Execute `./deploy` in the project.", "./deploy"],
+    ["`./setup` installs everything.", "./setup"],
+    ["Copy the binary to `./bin` then run `./bin/tool`.", "./bin/tool"],
+    ["Write output to `./out.sh`.", "./out.sh"],
+  ])("still runs %s", (line, file) => {
+    expect(runs(line)).toContain(file);
+  });
+});

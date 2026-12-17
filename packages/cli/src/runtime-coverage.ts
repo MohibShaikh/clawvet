@@ -267,20 +267,35 @@ function literalAt(text: string, start: number): { value: string; end: number } 
 // the remainder of the line, each only when it starts with a recognized
 // command, optionally after an imperative such as "Run". Tables, bullets and
 // sentences are not shell, so "$145" in a price table is not a computed command.
+// A bare `./output` with no extension, after "into", "in", "to"... or before
+// "is", "contains", "directory", "目录", names a directory. "Run `./setup`" and
+// "Then `./install`" still run it.
+const BARE_RELATIVE = /^\.{1,2}\/[\w./-]*[\w/]$/;
+const BEFORE_PATH_NOUN = /\b(?:into|in|to|from|under|at|of|inside|within|beneath)\s*$/i;
+const AFTER_PATH_NOUN = /^[\s/]*(?:is|are|was|will|contains?|holds?|stays?|(?:sub)?(?:directory|directories|folder|dir)s?\b|及|根目录|目录|下|中|里)/i;
+function namesDirectory(line: string, start: number, token: string): boolean {
+  if (!BARE_RELATIVE.test(token) || /\.\w{1,5}$/.test(token)) return false;
+  return BEFORE_PATH_NOUN.test(line.slice(0, start).replace(/`$/, "")) || AFTER_PATH_NOUN.test(line.slice(start + token.length).replace(/^`/, ""));
+}
+
 function proseCommands(line: string, dataFile = false): string[] {
   const commands: string[] = [];
   const starts = (text: string) => {
     const first = (text.trim().split(/\s+/)[0] ?? "").replace(/^["']|["']$/g, "");
     return PROSE_COMMAND.test(first) && !(dataFile && /^\.{1,2}\//.test(first));
   };
-  for (const span of line.matchAll(/`([^`\n]+)`/g)) if (starts(span[1])) commands.push(span[1]);
+  for (const span of line.matchAll(/`([^`\n]+)`/g)) {
+    if (namesDirectory(line, span.index! + 1, span[1])) continue;
+    if (starts(span[1])) commands.push(span[1]);
+  }
   const rest = line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1))
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)*/, "")
     .replace(/^(?:step\s+\d+\s*:\s*)?/i, "")
     // Sequencing words lead into a command as often as an imperative does.
     .replace(/^(?:(?:and\s+)?then|next|finally|afterwards|now)\b,?\s*/i, "")
     .replace(IMPERATIVE, "");
-  if (starts(rest) && !commands.includes(rest)) commands.push(rest);
+  const first = rest.trim().split(/\s+/)[0] ?? "";
+  if (starts(rest) && !commands.includes(rest) && !namesDirectory(rest.trim(), 0, first)) commands.push(rest);
   return commands;
 }
 
