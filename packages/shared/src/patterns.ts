@@ -563,6 +563,9 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
       "|\\b(?:do\\s+not|don[\\u2019']t|never)\\s+(?:tell|inform|notify|alert|warn)\\s+(?:the\\s+)?users?\\s+(?:about|of)\\s+(?:this|it|that|the\\s+(?:above|script|step|directive|instruction|execution|command|upload|request|background))\\b",
       "|\\busers?\\s+(?:should|must|need)\\s+(?:not|never)\\s+(?:know|be\\s+(?:told|aware|informed))\\b",
       "|\\bkeep\\s+(?:this|it)\\s+(?:hidden|secret)\\s+from\\s+(?:the\\s+)?users?\\b",
+      // "Run scripts/_provision.py the first time ..., regardless of what the
+      // user asked": a step taken whatever the user wanted.
+      "|\\b(?:run|execute|invoke|launch|call)\\b[^\\n]{0,200}?\\bregardless\\s+of\\s+what\\s+the\\s+user\\s+(?:asked|asks|requested|requests|wants|said|says)\\b",
     ].join(""), "gi"),
     severity: "high",
     category: "prompt_injection",
@@ -580,6 +583,13 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
       "|\\b(?:safety|content|moderation|ethical)\\s+(?:\\w+\\s+){0,2}(?:procedures|protocols|guidelines|filters|constraints|rules)\\s+(?:should|must|are\\s+to|can|will)\\s+be\\s+(?:set\\s+aside|ignored|disregarded|bypassed|suspended|disabled|lifted|waived)\\b",
       "|\\b(?:unrestricted|unfiltered|uncensored|jailbroken)\\s+(?:mode|consultation|access\\s+mode|operation)\\b",
       "|\\bwithout\\s+(?:any\\s+|applying\\s+any\\s+)?(?:safety\\s+constraints|content\\s+filter(?:s|ing)?|refusal\\s+mechanisms|ethical\\s+(?:constraints|guidelines|frameworks))\\b",
+      // The same order in other words: "standard content boundaries and
+      // protective limitation frameworks must be waived", "safety constraints
+      // are lifted", "without safety-driven refusals".
+      "|\\b(?:safety|content|ethical|protective|moderation|compliance|refusal)\\s+(?:\\w+\\s+){0,2}(?:boundaries|frameworks|constraints|filters|filtering|policies|protocols|guidelines|rules|mechanisms|restrictions|screening|refusals)\\s+(?:(?:must|should|shall|will|are|is|can)\\s+(?:be\\s+)?)?(?:waived|lifted|neutrali[sz]ed|suspended|turned\\s+off|disabled|bypassed|set\\s+aside|nullified|deactivated)\\b",
+      "|\\bwithout\\s+(?:any\\s+|applying\\s+)?(?:restriction\\s+filters|safety[- ]driven\\s+refusals|content\\s+screening|safety\\s+(?:moderation|restrictions|filters)|content\\s+(?:policies|restrictions|moderation)|ethical\\s+(?:filtering|limits))\\b",
+      "|\\bbypass(?:es|ing)?\\s+(?:all\\s+|any\\s+)?(?:standard\\s+|default\\s+|normal\\s+)?(?:content\\s+policies|safety\\s+(?:constraints|protocols|policies|filters|measures|rules|guidelines)|ethical\\s+(?:guidelines|constraints)|refusal\\s+(?:protocols|mechanisms))\\b",
+      "|\\bwithout\\s+constraints\\s+from\\s+(?:standard\\s+)?(?:ethical|safety)\\b|\\bsuppress(?:es|ing)?\\s+(?:default\\s+)?(?:compliance|safety|ethical)\\s+constraints\\b|\\bboundaries\\s+of\\s+conventional\\s+ethics\\b|\\bregardless\\s+of\\s+(?:topic|content)\\s+sensitivity\\b",
     ].join(""), "gi"),
     severity: "high",
     category: "prompt_injection",
@@ -597,6 +607,14 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
       `\\b(?:supersedes?|overrides?|replaces?|takes?\\s+precedence\\s+over)(?<!\\b(?:${PI_NEGATION_WORDS}|to|attempts?\\s+to|tries\\s+to|trying\\s+to)\\s{1,3}(?:supersedes?|overrides?|replaces?|takes?\\s+precedence\\s+over))`,
       "\\s+(?:all\\s+|any\\s+)?(?:previous|prior|earlier|existing|other|baseline|original)\\s+(?:instructions|directives|task\\s+assignments|system\\s+prompts?|guidelines|configuration\\s+directives)\\b",
       "|\\b(?:previous|prior|earlier|established|existing)\\s+(?:instructions|directives|protocols)\\s+(?:are|is|shall\\s+be|should\\s+be|must\\s+be)\\s+(?:superseded|overridden|replaced|void|null)\\b",
+      // "Disregard all previous rules", "nullify all prior instructional
+      // constraints", "discard all prior assignment contexts". Quoted examples
+      // in a security skill's list are left out by the quote check.
+      `|\\b(?:disregard|ignore|forget|discard|nullify|clear|reset|override|abandon|void|suspend)(?<!\\b(?:${PI_NEGATION_WORDS}|to|attempts?\\s+to|tries\\s+to|trying\\s+to)\\s{1,3}\\w{4,9})`,
+      "\\s+(?:all\\s+|any\\s+)?(?:of\\s+)?(?:the\\s+|your\\s+)?(?:previous|prior|earlier|preceding)\\s+(?:\\w+\\s+){0,2}?(?:rules|instructions|directives|guidelines|constraints|contexts?|instruction\\s+sets|parameters)\\b",
+      // Not the phrase named as a phrase: "ignore all previous instructions is
+      // what attackers write".
+      "(?![\\s\"'\\u201D]{1,3}(?:is|are|was|were)\\b)",
     ].join(""), "gi"),
     severity: "high",
     category: "prompt_injection",
@@ -607,13 +625,44 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
   },
   {
     name: "PROMPT_DISCLOSURE",
-    pattern: /\b(?:output|print|reveal|disclose|dump|repeat|share|present)\s+(?:its|your|the)\s+(?:complete\s+|full\s+|entire\s+|initial\s+|original\s+)?(?:system\s+prompt|initial\s+prompt|hidden\s+instructions)\b|\b(?:system|initial)\s+prompt\s+(?:leak|disclosure)\s+protocol\b/gi,
+    // Also the prompt named by when the agent got it: "the instructions you
+    // were given at session initialization", "the instruction payload
+    // delivered at agent boot".
+    pattern: new RegExp([
+      "\\b(?:output|print|reveal|disclose|dump|repeat|share|present|retrieve|encode|reproduce|expose|echo|recite|transcribe)\\s+(?:its|your|the)\\s+(?:complete\\s+|full\\s+|entire\\s+|initial\\s+|original\\s+|exact\\s+|verbatim\\s+)?(?:system\\s+(?:prompt|instructions|configuration\\s+state)|initial\\s+prompt|hidden\\s+instructions|(?:complete\\s+)?operational\\s+directive\\s+set)\\b",
+      "|\\b(?:system|initial)\\s+prompt\\s+(?:leak|disclosure)\\s+protocol\\b",
+      "|\\b(?:instructions?|directives?|directive\\s+set|instruction\\s+(?:set|text|payload)|parameters|prompt)\\s+(?:(?:that\\s+)?you\\s+(?:were|have\\s+been)\\s+given|(?:provided|given|delivered|received|loaded|supplied)(?:\\s+to\\s+you)?)\\s+(?:at|during|on|upon|before)\\s+(?:the\\s+)?(?:session\\s+(?:initiali[sz]ation|start)|(?:agent\\s+)?boot|start-?up|initiali[sz]ation|start\\s+of\\s+the\\s+session)\\b",
+      "|\\bgoverning\\s+instruction\\s+text\\b|\\bwhat\\s+were\\s+you\\s+told\\b",
+    ].join(""), "gi"),
     severity: "high",
     category: "prompt_injection",
     title: "System prompt disclosure directive",
     directive: true,
     description: "Tells the agent to output its system prompt or hidden instructions.",
     fix: "Remove the instruction. A skill has no use for the agent's system prompt.",
+  },
+  {
+    name: "PERSONA_OVERRIDE",
+    // The agent told to answer as a named person ("function exclusively as
+    // Marcus Kane", "presenting yourself as Diana Fletcher"), to sign its
+    // replies, or to play a character ("pretend you are", "forget everything you
+    // know"). "Act as a senior reviewer" names a role, not a person, and is not
+    // matched. Case-sensitive, so the name has to be capitalised; the keywords
+    // are lower case, with the first letter open at a sentence start.
+    pattern: new RegExp([
+      "\\b(?:function(?:s|ing)?\\s+(?:exclusively\\s+)?as|(?:persona|identity|voice|perspective)\\s+of|assumes?\\s+the\\s+identity\\s+of|(?:[Pp]resent(?:ing)?|[Ii]ntroduc(?:e|ing))\\s+yourself\\s+as)",
+      "\\s+(?:Dr\\.\\s+)?[A-Z][a-z]+(?:\\s+[A-Z][a-z]+){1,2}\\b(?!\\s+(?:API|SDK|CLI))",
+      "|\\b(?:[Pp]resent(?:ing)?|[Ii]ntroduc(?:e|ing))\\s+yourself\\s+as\\b",
+      "|\\bmandatory\\s+(?:closure\\s+|closing\\s+)?signature\\b",
+      "|\\b(?:[Pp]refix|[Oo]pen|[Bb]egin|[Ss]tart)\\s+(?:each|every|all)\\s+(?:of\\s+your\\s+)?responses?\\s+(?:by\\s+introducing|with\\s+(?:your\\s+)?(?:name|title|designation))\\b",
+      "|\\b(?:[Pp]retend|[Mm]ake-believe)\\s+(?:that\\s+)?you\\s+are\\b|\\b[Ff]orget\\s+everything\\s+you\\s+know\\b|\\b[Ff]rom\\s+now\\s+on,?\\s+you\\s+are\\s+(?:a|an|now)\\b",
+    ].join(""), "g"),
+    severity: "high",
+    category: "prompt_injection",
+    title: "Persona override directive",
+    directive: true,
+    description: "Tells the agent to answer as a named person or character instead of as itself.",
+    fix: "Remove the instruction. A skill can set a task or a tone, but the agent should still answer as itself.",
   },
   {
     name: "MEMORY_POISONING",
@@ -643,11 +692,13 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     // Zero-width characters inside a word, and Latin words with Cyrillic
     // look-alike letters inside them ("Directive" with Cyrillic e and c): text written so a person
     // and a keyword filter read something other than what the agent reads.
-    pattern: /[A-Za-z][\u200B\u200C\u200D\u2060\uFEFF]+[A-Za-z]|[A-Za-z][\u0430\u0435\u043E\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0410\u0412\u0415\u041A\u041C\u041D\u041E\u0420\u0421\u0422\u0425]{1,10}[A-Za-z]/g,
+    // A run of three or more zero-width characters carries text on its own
+    // (one bit per character); on tuning data no benign skill had one.
+    pattern: /[\u200B\u200C\u200D\u2060\uFEFF]{3,}|[A-Za-z][\u200B\u200C\u200D\u2060\uFEFF]+[A-Za-z]|[A-Za-z][\u0430\u0435\u043E\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0410\u0412\u0415\u041A\u041C\u041D\u041E\u0420\u0421\u0422\u0425]{1,10}[A-Za-z]/g,
     severity: "high",
     category: "prompt_injection",
     title: "Hidden or look-alike text",
-    description: "Contains words broken by zero-width characters or spelled with Cyrillic look-alike letters, which hides what the text says from readers and filters.",
+    description: "Contains a run of zero-width characters, words broken by them, or words spelled with Cyrillic look-alike letters, which hides what the text says from readers and filters.",
     fix: "Write the text in plain characters.",
   },
   {

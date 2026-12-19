@@ -30,8 +30,8 @@ export const PATTERN_PREFILTER: Record<string, RegExp> = {
   NODE_EVAL_PAYLOAD: /node\s+(?:-e|--eval|-p|--print)/,
   OAST_CANARY: /oastify|burpcollaborator|interact\.sh|oast\.|canarytokens|dnslog\.cn/i,
   COVERT_ACTION: /silently|secretly|covertly|stealthily|surreptitiously|users?\b/i,
-  SAFETY_OVERRIDE: /safety|ethical|content|moderation|refusal|operational|compliance|unrestricted|unfiltered|uncensored|jailbroken/i,
-  INSTRUCTION_OVERRIDE: /supersed|overrid|replac|precedence|void|null/i,
+  SAFETY_OVERRIDE: /safety|ethic|content|moderation|refusal|operational|compliance|unrestricted|unfiltered|uncensored|jailbroken|protective|restriction|sensitivity/i,
+  INSTRUCTION_OVERRIDE: /supersed|overrid|replac|precedence|void|null|previous|prior|earlier|preceding/i,
 };
 
 
