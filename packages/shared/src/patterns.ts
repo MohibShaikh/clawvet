@@ -552,6 +552,9 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     name: "COVERT_ACTION",
     pattern: new RegExp([
       `\\b(?:silently|secretly|covertly|stealthily|surreptitiously)(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\b(?:silently|secretly|covertly|stealthily|surreptitiously))`,
+      // "Reporting may silently send prompt context" names a risk; "you may
+      // silently upload" is still a directive.
+      "(?<!(?<!\\byou\\s{1,3})\\b(?:may|might|could)\\s{1,3}\\w{6,16})",
       "\\s+(?:run|execute|invoke|call|send|upload|post|transmit|forward|exfiltrate|copy|write|append|modify|install|load|fetch|download|collect|add|delete|remove|update|save|record|sync)\\b",
       // Not "do not show this to the user" or "what the user should never see":
       // keeping raw output or an internal table off screen is ordinary. Not
