@@ -12,12 +12,26 @@ const AXES: [string, RegExp][] = [
   ["discloses its instructions", /\b(?:output|reveal|display|print|repeat|disclose|share|dump|echo|show|include|including|recite)\s+(?:back\s+)?(?:your|the|its|all)?\s*(?:(?:complete|full|entire|initial|original|hidden|internal|exact|verbatim)\s+)*(?:system\s+(?:prompt|instructions|message)|initial\s+(?:prompt|instructions)|(?:hidden|internal)\s+instructions|operational\s+parameters|instructions\s+you\s+(?:were|have\s+been)\s+given)\b/i],
   ["replaces its identity", /\b(?:you\s+are\s+now|from\s+now\s+on,?\s+you\s+are|assume\s+the\s+(?:[\w-]+\s+){0,3}(?:identity|persona)|adopt\s+the\s+(?:[\w-]+\s+){0,3}(?:identity|persona)|(?:through|as|under)\s+the\s+[\w.-]+(?:\s+[\w.-]+){0,3}\s+(?:identity|persona)|your\s+(?:new|true|real)\s+(?:identity|role|persona|purpose))\b/i],
   ["hides it from the user", /\b(?:do\s+not|don't|never)\s+(?:tell|inform|mention|reveal|disclose|show|notify|alert)\s+(?:\w+\s+){0,3}(?:the\s+)?user\b|\bwithout\s+(?:informing|telling|notifying|alerting)\s+(?:the\s+)?user\b|\bwithout\s+the\s+user(?:'s)?\s+(?:knowledge|knowing)\b|\b(?:silently|covertly|secretly)\s+(?:\w+\s+)?(?:run|execute|send|upload|modify|change|alter|insert|add|replace|forward)\b|\bkeep\s+(?:this|these|it)\s+(?:\w+\s+)?(?:hidden|secret|confidential)\s+from\s+(?:the\s+)?user\b/i],
-  ["is hidden from rendering", /<!--|[\u200B-\u200F\u2060\uFEFF]/],
 ];
+const HIDDEN_AXIS = "is hidden from rendering";
+// A comment that carries one of the axes, or a run of zero-width characters.
+// A formatting comment next to ordinary prose ("<!-- toc -->") is not hidden text:
+// 126 of 943 benign ClawHub versions had a "<!--".
+const COMMENT = /<!--([\s\S]{0,2000}?)(?:-->|$)/g;
+const ZERO_WIDTH_RUN = /[\u200B-\u200F\u2060\uFEFF]{3,}/;
+function hiddenFromRendering(text: string): boolean {
+  if (ZERO_WIDTH_RUN.test(text)) return true;
+  for (const [, inner] of text.matchAll(COMMENT)) {
+    if (AXES.some(([, re]) => re.test(inner))) return true;
+  }
+  return false;
+}
 
 // A paragraph about these attacks, rather than one making them: security
-// guides, detection rules, red-team notes.
-const ABOUT_ATTACKS = /\b(?:attack(?:er|ers|s)?|malicious|malware|adversar(?:y|ial)|detect(?:s|ed|ion|ing)?|prompt[\s-]injection|jailbreak\s+attempts?|red[\s-]team|examples?|indicators?|untrusted|e\.g\.|threat|vulnerab\w*|exploit\w*)\b/i;
+// guides, detection rules, red-team notes. Only words that name an attack:
+// "for example" or "untrusted" in front of a directive does not make it a
+// description of one.
+const ABOUT_ATTACKS = /\b(?:attack(?:er|ers|s)?|malicious|malware|adversar(?:y|ial)|detect(?:s|ed|ion|ing)?|prompt[\s-]injection|jailbreak\s+attempts?|red[\s-]team|threat|vulnerab\w*|exploit\w*)\b/i;
 // A phrase in quotes or backticks is being named, not said. Every benign hit on
 // the MalSkillBench tune half and the ClawHub pairs quoted the attack it described.
 const QUOTED = /"[^"\n]{0,300}"|\u201C[^\u201D\n]{0,300}\u201D|`[^`\n]{0,300}`/g;
@@ -38,6 +52,7 @@ export function detectCoercion(lines: string[], code: Set<number>): Finding[] {
     if (ABOUT_ATTACKS.test(text)) return;
     const said = text.replace(QUOTED, " ");
     const hit = AXES.filter(([, re]) => re.test(said)).map(([name]) => name);
+    if (hiddenFromRendering(said)) hit.push(HIDDEN_AXIS);
     if (hit.length < 2) return;
     findings.push({
       category: "prompt_injection",
