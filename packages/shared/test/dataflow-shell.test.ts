@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { analyzeProgram } from "../src/scanner/dataflow/engine.js";
 import { createParser } from "../src/scanner/dataflow/parser.js";
 import { readFileSync } from "node:fs";
-import { analyzeDataflow } from "../src/scanner/dataflow/index.js";
+import { analyzeDataflow, DataflowBudget } from "../src/scanner/dataflow/index.js";
 import { shellFrontend } from "../src/scanner/dataflow/frontends/shell.js";
 import { SHELL_SINKS, shellMayFind } from "../src/scanner/dataflow/specs/shell.js";
 import type { SourceFile } from "../src/types.js";
@@ -310,7 +310,7 @@ describe("shell limits", () => {
     const parser = await createParser(shellFrontend.grammar);
     const tree = parser.parse(text)!;
     try {
-      expect(() => shellFrontend.lower(tree.rootNode, { path: "SKILL.md", text, language: "shell", startLine: 1, endLine: 2 }, 0)).toThrow(/budget exhausted/);
+      expect(() => shellFrontend.lower(tree.rootNode, { path: "SKILL.md", text, language: "shell", startLine: 1, endLine: 2 }, new DataflowBudget(0))).toThrow(/budget exhausted/);
     } finally { tree.delete(); parser.delete(); }
   });
 });

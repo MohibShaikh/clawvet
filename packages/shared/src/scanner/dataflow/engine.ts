@@ -1,5 +1,5 @@
 import type { Finding, SourceFile } from "../../types.js";
-import { DataflowDeadline, type AccessRule, type CallRule, type DataflowState, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type TaintFlag, type TaintKind } from "./ir.js";
+import { DataflowBudget, DataflowDeadline, type AccessRule, type CallRule, type DataflowState, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type TaintFlag, type TaintKind } from "./ir.js";
 import { credentialPath, persistencePath, projectSecretPath, SECRET_ENV, TRANSFER_COMMAND } from "./specs/common.js";
 
 interface Trace { kind: TaintKind; line: number; detail: string; parameter?: number; authOnly?: boolean }
@@ -287,11 +287,11 @@ function capEvents(events: Event[], max: number, state: DataflowState): Event[] 
   state.incomplete = true;
   return kept.slice(0, max);
 }
-function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, summaries: Summaries, deadline: number, state: DataflowState): Event[] {
+function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, summaries: Summaries, budget: DataflowBudget, state: DataflowState): Event[] {
   const events: Event[] = [];
   for (const node of fn.nodes) {
     if (events.length >= MAX_FUNCTION_EVENTS) { state.incomplete = true; break; }
-    if ((node.id & 127) === 0 && performance.now() >= deadline) throw new DataflowDeadline();
+    if (budget.spend()) throw new DataflowDeadline();
     if (node.op === "xor" && has(values[node.id], "file")) events.push({ kind: "encrypt", data: values[node.id], target: EMPTY, line: node.line, name: "XOR", loops: node.loops });
     if (node.op !== "call") continue;
     const name = canonical(node, values);
@@ -338,7 +338,7 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
   }
   return events;
 }
-function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadline: number, state: DataflowState, globals: Globals = new Map<string, Value>(), exports?: Record<string, number>): Summary {
+function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, budget: DataflowBudget, state: DataflowState, globals: Globals = new Map<string, Value>(), exports?: Record<string, number>): Summary {
   const n = fn.nodes.length;
   const values: Value[] = new Array(n).fill(EMPTY);
   const dependents: number[][] = Array.from({ length: n }, () => []);
@@ -355,7 +355,7 @@ function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadl
   for (let i = 0; i < n; i++) queue[i] = fn.nodes[i].id;
   let head = 0;
   while (head < queue.length) {
-    if ((head & 255) === 0 && performance.now() >= deadline) break;
+    if (budget.spend()) break;
     const id = queue[head++]; queued[id] = false;
     if (updates[id]++ >= MAX_UPDATES) { state.incomplete = true; continue; }
     const node = fn.nodes[id];
@@ -398,7 +398,7 @@ function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadl
     const extra = own.traces.filter((t) => !(t.kind === "parameter" && t.parameter === node.parameter));
     if (extra.length) mutates[node.parameter] = { ...own, traces: extra };
   }
-  return { result: merge(fn.returns.map((id) => values[id]), state), events: capEvents(collectEvents(fn, values, specs, summaries, deadline, state), MAX_FUNCTION_EVENTS, state), mutates,
+  return { result: merge(fn.returns.map((id) => values[id]), state), events: capEvents(collectEvents(fn, values, specs, summaries, budget, state), MAX_FUNCTION_EVENTS, state), mutates,
     parameters: fn.parameters, positions: new Map(fn.parameters.map((name, index) => [name, index])), globals: exports ? new Map(Object.entries(exports).map(([name, id]) => [name, values[id]])) : undefined };
 }
 // Two definitions with one name (a redefinition, or a frontend that cannot tell
@@ -501,9 +501,9 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
 }
 
 /** Bounded worklists and summaries keep work linear in the IR size. */
-export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadline = Infinity, state: DataflowState = { incomplete: false }): Finding[] {
+export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, budget = new DataflowBudget(Infinity), state: DataflowState = { incomplete: false }): Finding[] {
   const summaries = new Map<string, Summary>();
-  let module = solve(program.module, specs, summaries, deadline, state, undefined, program.functions.length ? program.globals : undefined);
+  let module = solve(program.module, specs, summaries, budget, state, undefined, program.functions.length ? program.globals : undefined);
   const serialized = new Map<string, string>();
   // A function's summary depends only on the summaries it looked up and the
   // module globals it read. When none of those changed since it was last
@@ -511,7 +511,7 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadlin
   const solved = new Map<IRFunction, { summary: Summary; calls: Set<string>; reads: Map<string, Value | undefined> }>();
   let changedBefore: Set<string> | undefined;
   let converged = false;
-  for (let round = 0; round < MAX_ROUNDS && performance.now() < deadline; round++) {
+  for (let round = 0; round < MAX_ROUNDS && !budget.spent; round++) {
     const changedNow = new Set<string>();
     const next = new Map<string, Summary>();
     const globals = module.globals;
@@ -521,13 +521,13 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadlin
         && [...entry.reads].every(([name, value]) => { const now = globals?.get(name); return value === now || value !== undefined && now !== undefined && same(value, now); });
       if (!entry || !current) {
         const calls = new Set<string>(), reads = new Map<string, Value | undefined>();
-        const summary = solve(fn, specs, { get: (name) => { calls.add(name); return summaries.get(name); } }, deadline, state,
+        const summary = solve(fn, specs, { get: (name) => { calls.add(name); return summaries.get(name); } }, budget, state,
           { get: (name) => { const value = globals?.get(name); reads.set(name, value); return value; } });
         entry = { summary, calls, reads };
         solved.set(fn, entry);
       }
       next.set(fn.name, combine(next.get(fn.name), entry.summary, state));
-      if (performance.now() >= deadline) break;
+      if (budget.spent) break;
     }
     for (const [name, summary] of next) {
       const text = JSON.stringify(summary);
@@ -535,10 +535,10 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadlin
     }
     if (!changedNow.size) { converged = true; break; }
     changedBefore = changedNow;
-    module = solve(program.module, specs, summaries, deadline, state, undefined, program.globals);
+    module = solve(program.module, specs, summaries, budget, state, undefined, program.globals);
   }
   // Out of rounds, not out of time (index.ts reports that): summaries may be stale.
-  if (!converged && program.functions.length && performance.now() < deadline) state.incomplete = true;
+  if (!converged && program.functions.length && !budget.spent) state.incomplete = true;
   const events = [...module.events, ...[...summaries.values()].flatMap((s) => s.events)];
   const result = findingsForEvents(events, program.source);
   const seen = new Set<string>();

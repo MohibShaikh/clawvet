@@ -1,12 +1,12 @@
 import type { Finding, SourceFile } from "../../types.js";
-import { DataflowDeadline, type DataflowFrontend, type DataflowState } from "./ir.js";
+import { DataflowBudget, DataflowDeadline, type DataflowFrontend, type DataflowState } from "./ir.js";
 import { analyzeProgram } from "./engine.js";
 import { acquireParser, releaseParser } from "./parser.js";
 import { pythonFrontend } from "./frontends/python.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "./frontends/javascript.js";
 import { shellFrontend } from "./frontends/shell.js";
 
-export { DataflowDeadline } from "./ir.js";
+export { DataflowBudget, DataflowDeadline } from "./ir.js";
 export type { DataflowFrontend, DataflowState, IRProgram, IRFunction, IRNode, LanguageSpecs, CallRule, AccessRule, TaintKind, TaintFlag } from "./ir.js";
 export { analyzeProgram } from "./engine.js";
 
@@ -22,9 +22,20 @@ export const DATAFLOW_TRUNCATED_TITLE = "Dataflow analysis truncated";
 /** Every file was analysed, but a solver precision cap merged or dropped some flows. Large ordinary code hits this. */
 export const DATAFLOW_IMPRECISE_TITLE = "Dataflow analysis imprecise";
 
-export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number } = {}): Promise<Finding[]> {
-  const budget = options.budgetMs ?? 500;
-  let remaining = Number.isFinite(budget) ? Math.max(0, budget) : 500;
+// Steps one skill's dataflow pass may take, and the wall-clock backstop. On the
+// tune data (2023 MalSkillBench attacks, 1961 benign skills, 945 ClawHub
+// versions) the most any one pass took was 132,533 steps (ClawHub
+// web-search-plus 3.3.0, 590 ms for the whole gate); the 99th percentile was
+// 92,505. 250,000 leaves about twice the largest. Dense synthetic code runs
+// about 105 steps per ms here, so a pass that spends it all takes up to about
+// 2.4 s. The wall limit only stops a host that has stalled.
+export const DATAFLOW_STEPS = 250_000;
+export const DATAFLOW_WALL_MS = 5000;
+
+export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number; budgetSteps?: number } = {}): Promise<Finding[]> {
+  const wall = options.budgetMs ?? DATAFLOW_WALL_MS;
+  let remaining = Number.isFinite(wall) ? Math.max(0, wall) : DATAFLOW_WALL_MS;
+  const budget = new DataflowBudget(options.budgetSteps ?? DATAFLOW_STEPS);
   const findings: Finding[] = [];
   let truncated = false;
   let truncatedSource: SourceFile | undefined;
@@ -36,23 +47,23 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     if (!frontend) continue;
     // Most fenced snippets name no API a finding needs; parsing them is the bulk of the cost.
     if (frontend.mayFind && !frontend.mayFind(source.text)) continue;
-    if (remaining <= 0) { truncated = true; truncatedSource ??= source; break; }
+    if (remaining <= 0 || budget.spent) { truncated = true; truncatedSource ??= source; break; }
     // One-time WASM runtime and grammar loading happen outside the per-skill
     // analysis budget so a cold process does not silently truncate its first skill.
     const parser = await acquireParser(frontend.grammar);
     const stepStart = performance.now();
-    const deadline = stepStart + remaining;
+    budget.wallDeadline = stepStart + remaining;
     const wasIncomplete = state.incomplete;
     const wasSkipped = state.skipped;
     let tree;
     try {
       // Cancel a parse that crosses the deadline, so one huge file cannot hold
       // the install hook past its budget. Returning true cancels (web-tree-sitter).
-      const progressCallback = (() => performance.now() >= deadline) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"];
+      const progressCallback = (() => budget.wallExpired()) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"];
       tree = parser.parse(source.text, null, { progressCallback });
       if (!tree) { truncated = true; truncatedSource ??= source; break; }
-      const program = frontend.lower(tree.rootNode, source, deadline, state);
-      findings.push(...analyzeProgram(program, frontend.specs, deadline, state));
+      const program = frontend.lower(tree.rootNode, source, budget, state);
+      findings.push(...analyzeProgram(program, frontend.specs, budget, state));
     } catch (err) {
       // Out of budget mid-file: report truncation. Anything else is an
       // unexpected partial-tree shape and must not stop the rest of the scan,
@@ -67,7 +78,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     if (!wasIncomplete && state.incomplete) incompleteSource ??= source;
     if (!wasSkipped && state.skipped) skippedSource ??= source;
     if (truncated) break;
-    if (remaining <= 0) { truncated = true; truncatedSource ??= source; break; }
+    if (remaining <= 0 || budget.spent) { truncated = true; truncatedSource ??= source; break; }
   }
   // Across sources too: SKILL.md shows one API key in a dozen fenced examples.
   const keysSent = new Set<string>();
@@ -87,7 +98,9 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       category: "coverage",
       severity: "low",
       title: DATAFLOW_TRUNCATED_TITLE,
-      description: "The per-skill dataflow time budget was exhausted; remaining code was not analysed.",
+      description: budget.wallHit
+        ? "The dataflow pass ran past its time limit; remaining code was not analysed."
+        : "The per-skill dataflow work budget was spent; remaining code was not analysed.",
       ...(truncatedSource ? { evidence: truncatedSource.path, lineNumber: truncatedSource.startLine } : {}),
       analysisPass: "dataflow",
     });

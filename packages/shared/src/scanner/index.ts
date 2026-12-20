@@ -9,7 +9,7 @@ import { detectCoercion } from "./coercion.js";
 import { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
 import { getCached, setCached } from "./cache.js";
 import { codeLines, collectSources } from "./sources.js";
-import { analyzeDataflow, DATAFLOW_IMPRECISE_TITLE, DATAFLOW_TRUNCATED_TITLE } from "./dataflow/index.js";
+import { analyzeDataflow, DATAFLOW_IMPRECISE_TITLE, DATAFLOW_STEPS, DATAFLOW_TRUNCATED_TITLE, DATAFLOW_WALL_MS } from "./dataflow/index.js";
 import { analyzeDeobfuscatedStatic, deobfuscateSources } from "./deobfuscate.js";
 import { extractCapabilities, refreshBehaviours } from "./capabilities.js";
 
@@ -32,7 +32,11 @@ export interface ScanOptions {
    * the cache key or the cached entry.
    */
   timings?: boolean;
-  /** Per-scan time budget in ms for Tree-sitter dataflow analysis (default 500 ms). */
+  /**
+   * Wall-clock backstop in ms for Tree-sitter dataflow analysis (default
+   * DATAFLOW_WALL_MS). A step budget normally stops the pass first, so the
+   * verdict does not depend on how fast or busy the machine is.
+   */
   dataflowBudgetMs?: number;
 }
 
@@ -134,7 +138,8 @@ export async function scanSkill(
   const dataflow = (await analyzeDataflow(sources, { budgetMs: options.dataflowBudgetMs })).filter((f) => !ignored(f) && !vendorInstaller(f));
   const deobDataflow: Finding[] = [];
   if (deob.decoded.length > 0 || deob.folded.length > 0) {
-    const deobBudget = Math.min(options.dataflowBudgetMs ?? 500, 250);
+    // Decoded and folded copies get a share of the main pass's budget.
+    const wallMs = options.dataflowBudgetMs ?? DATAFLOW_WALL_MS;
     const seenDf = new Set(dataflow.map((f) => `${f.title}\u0000${f.lineNumber ?? ""}\u0000${f.evidence ?? ""}`));
     const pushDf = (hits: Finding[], fixedLine?: number) => {
       for (const f of hits) {
@@ -147,11 +152,11 @@ export async function scanSkill(
       }
     };
     if (deob.folded.length > 0) {
-      pushDf(await analyzeDataflow(deob.folded.map((f) => f.source), { budgetMs: deobBudget }));
+      pushDf(await analyzeDataflow(deob.folded.map((f) => f.source), { budgetMs: wallMs / 2, budgetSteps: DATAFLOW_STEPS / 2 }));
     }
     for (const item of deob.decoded) {
       const childSource = { ...item.source, startLine: 1, endLine: item.source.text.split("\n").length };
-      pushDf(await analyzeDataflow([childSource], { budgetMs: Math.min(deobBudget, 100) }), item.originLine);
+      pushDf(await analyzeDataflow([childSource], { budgetMs: wallMs / 5, budgetSteps: DATAFLOW_STEPS / 5 }), item.originLine);
     }
   }
   timer?.lap("dataflow");
