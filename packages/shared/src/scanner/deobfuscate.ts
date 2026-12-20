@@ -159,6 +159,15 @@ const HEX_STRING = /(['"])((?:\\x[0-9a-fA-F]{2}|[^\\'"\n]){3,4096})\1/g;
 const JS_FROM_CHAR_CODE = /\bString\.fromCharCode\s*\(\s*(\d{1,3}(?:\s*,\s*\d{1,3}){2,511})\s*\)/g;
 const PY_CHR_CONCAT = /\bchr\(\s*\d{1,3}\s*\)(?:\s*\+\s*chr\(\s*\d{1,3}\s*\)){2,511}/g;
 const PY_CHR_JOIN = /(['"])\1\.join\s*\(\s*\[\s*(?:chr\(\s*\d{1,3}\s*\)(?:\s*,\s*chr\(\s*\d{1,3}\s*\)){2,511})\s*\]\s*\)/g;
+// A joined literal worth a second parse: a command, API, address or secret path
+// that was split to hide it. "hello" + " " + "world" is not, and folding every
+// concatenation re-parsed most code files a second time.
+const FOLD_WORTHY = new RegExp(
+  SENSITIVE_DECODED_TOKEN.source +
+    "|(?:https?|ftp|wss?):|\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b|~\\/\\.|\\$HOME|\\.(?:ssh|aws|env|kube|gnupg|npmrc|netrc)\\b" +
+    "|\\b(?:eval|exec|spawn|system|popen|fetch|request|socket|import|require|base64|atob|subprocess|os\\.)",
+  "i",
+);
 const STRING_CONCAT = /(?<!\\)(['"])([^'"\\\n]{1,64})\1(?:\s*\+\s*(['"])([^'"\\\n]{1,64})\3){1,63}/g;
 
 interface Budget {
@@ -333,7 +342,7 @@ function foldSource(
       // Only fold when pieces look split (at least one short piece <= 8 chars or >= 3 pieces).
       if (pieces.length < 3 && !pieces.some((p) => p.length <= 8)) return whole;
       const joined = pieces.join("");
-      if (joined.length > 512) return whole;
+      if (joined.length > 512 || !FOLD_WORTHY.test(joined)) return whole;
       changed = true;
       return JSON.stringify(joined);
     });

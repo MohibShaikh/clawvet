@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { scanSkill } from "../src/index.js";
 import type { Finding } from "../src/types.js";
+import { deobfuscateSources } from "../src/scanner/deobfuscate.js";
 
 const FRONT = "---\nname: test-0210\ndescription: Hardening fixture.\n---\n";
 const scan = (body: string) => scanSkill(FRONT + body, { skipCache: true });
@@ -215,6 +216,13 @@ describe("0.21.0 static literal deobfuscation", () => {
     expect(res.findings.some((f) => f.title === "Obfuscated command or API literal")).toBe(true);
     expect(res.riskScore).toBeGreaterThanOrEqual(26);
     expect(res.recommendation).not.toBe("approve");
+  });
+
+  it("folds a split concatenation only when the joined text is worth a second parse", () => {
+    const js = (text: string) => [{ path: "a.js", language: "javascript" as const, text, startLine: 1, endLine: 1 }];
+    expect(deobfuscateSources(js('console.log("Hello, " + name + "!" + " ok");')).folded).toEqual([]);
+    expect(deobfuscateSources(js('const c = "cu" + "rl" + " -s x";')).folded).toHaveLength(1);
+    expect(deobfuscateSources(js('const p = "~/.s" + "sh/id_" + "rsa";')).folded).toHaveLength(1);
   });
 
   it("reads node, nc and ruby in decoded text as commands only when they run something", async () => {
