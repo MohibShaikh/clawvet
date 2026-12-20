@@ -41,12 +41,16 @@ export interface DeobfuscationResult {
 
 // Security-relevant commands, APIs, and credential paths that have no ordinary
 // reason to be hidden inside hex escapes, char-code arrays, or encoded literals.
+// "node", "nc", "ruby", "perl" and "python" are also ordinary words and JSON
+// keys ({"node": "root", "state": "NC"}), so those count only when run: with a
+// flag, a script or an address after them.
 const SENSITIVE_DECODED_TOKEN = new RegExp(
   [
-    "\\b(?:curl|wget|bash|zsh|powershell|pwsh|cmd\\.exe|nc|ncat|netcat|",
-    "python[23]?|perl|ruby|node|child_process|execSync|execFile|spawnSync|",
+    "\\b(?:curl|wget|bash|zsh|powershell|pwsh|cmd\\.exe|",
+    "child_process|execSync|execFile|spawnSync|",
     "chmod|crontab|systemctl|xmrig|stratum\\+|/bin/(?:ba|z|da)?sh|",
     "/etc/(?:passwd|shadow)|\\.ssh/id_|\\.aws/credentials|\\.kube/config)\\b",
+    "|\\b(?:nc|ncat|netcat|node|ruby|perl|python[23]?)\\s+(?:-{1,2}[A-Za-z]|[\\w./-]{1,200}\\.(?:js|mjs|cjs|py|rb|pl)\\b|\\d{1,3}(?:\\.\\d{1,3}){3}\\b)",
   ].join(""),
   "i",
 );
