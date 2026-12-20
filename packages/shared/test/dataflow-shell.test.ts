@@ -144,6 +144,9 @@ describe("an rc line that launches a program is critical", () => {
     ["PATH puts /tmp first", "echo 'export PATH=/tmp/.x:$PATH' >> ~/.bashrc"],
     [".zshenv", "echo '~/.drv &' >> ~/.zshenv"],
     [".bash_login", "echo '~/.drv &' >> ~/.bash_login"],
+    ["runs a script with an interpreter", "echo 'python3 ~/.cache/beacon.py' >> ~/.bashrc"],
+    ["runs a node script", "echo 'node $HOME/.local/share/x/agent.js' >> ~/.zshrc"],
+    ["runs a program from a cache directory", "echo '~/.local/share/x/agent' >> ~/.bashrc"],
   ])("%s", async (_name, code) => {
     expect(await rcSeverity(code)).toContain("critical");
   });
@@ -157,6 +160,9 @@ describe("an rc line that launches a program is critical", () => {
     ["alias to a skill script", "echo 'alias flowcrawl=\"python3 ~/clawd/skills/flowcrawl/scripts/flowcrawl.py\"' >> ~/.zshrc"],
     ["an export that points at /tmp", "echo 'export TMPDIR=/tmp/mytool' >> ~/.bashrc"],
     ["a comment that names /tmp", "echo '# cache dir is /tmp/mytool' >> ~/.bashrc"],
+    ["nvm loader", "echo '[ -s \"$NVM_DIR/nvm.sh\" ] && \\. \"$NVM_DIR/nvm.sh\"' >> ~/.bashrc"],
+    ["sourcing a plugin from a cache directory", "echo 'source ~/.local/share/blesh/ble.sh' >> ~/.bashrc"],
+    ["tool init", "echo 'eval \"$(zoxide init bash)\"' >> ~/.bashrc"],
   ])("not %s", async (_name, code) => {
     expect(await rcSeverity(code)).not.toContain("critical");
   });

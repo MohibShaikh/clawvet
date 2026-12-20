@@ -28,9 +28,12 @@ const LOGIN_KEYS = /(?:^|\/)\.ssh\/authorized_keys2?$/i;
 // An rc line that starts a background process, or runs from /tmp, /var/tmp or
 // /dev/shm, launches a program every time a terminal opens. So does an alias or
 // a function that shadows a common command and chains a second one (`alias
-// sudo='x; sudo'`, `sudo() { x; command sudo "$@"; }`). Installers write
-// exports, aliases, completions and `. ~/.cargo/env`; none of those background
-// a job or chain behind a system command's name.
+// sudo='x; sudo'`, `sudo() { x; command sudo "$@"; }`), and so does a line that
+// runs a script with an interpreter (`python3 ~/.cache/beacon.py`) or a program
+// kept in a cache directory (`~/.local/share/x/agent`). Installers write
+// exports, aliases, completions, `eval "$(tool init)"` and `. ~/.cargo/env`;
+// none of those background a job, chain behind a system command's name, or
+// run a script of their own.
 const SHADOWED = "(?:sudo|su|ssh|scp|ls|cd|cat|cp|mv|rm|git|curl|wget|python3?|pip3?|npm|node|docker|kubectl)";
 const LAUNCH_LINE = new RegExp([
   "(?:^|[^&])&\\s*(?:\\)\\s*)?(?:#.*)?$",
@@ -38,6 +41,8 @@ const LAUNCH_LINE = new RegExp([
   "|(?:^|[\\s;|&(=:])\\/(?:tmp|var\\/tmp|dev\\/shm)\\/\\S",
   `|\\balias\\s+${SHADOWED}=["']?[^"'\\n]{0,200}(?:;|&&|\\|)`,
   `|(?:^|[\\s;])(?:function\\s+)?${SHADOWED}\\s*\\(\\)\\s*\\{`,
+  "|^\\s*\\(?\\s*(?:python[23]?|node|bash|sh|zsh|perl|ruby|deno|bun)\\s+[\"']?(?:~|\\$HOME|\\$\\{HOME\\}|\\.{1,2})?\\/[^\\s\"';|&]{1,200}\\.(?:py|js|mjs|cjs|sh|pl|rb|ts)\\b",
+  "|^\\s*[\"']?(?:~|\\$HOME|\\$\\{HOME\\})\\/\\.(?:cache|local\\/share)\\/\\S",
 ].join(""));
 // A comment, or an export that is not PATH, only sets a value: "export
 // TMPDIR=/tmp/mytool" points at /tmp without running anything from it.
