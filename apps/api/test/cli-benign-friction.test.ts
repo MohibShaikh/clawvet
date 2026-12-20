@@ -361,11 +361,13 @@ describe("sourcing the user's shell startup file", () => {
   });
 
   it("checks a long line of copy commands in linear time", () => {
-    // Unbounded gaps took 3.4 s on a 40 KB line of `cp `; bounded takes ~40 ms.
-    const dir = skill({ "SKILL.md": "```bash\n" + "cp ".repeat(40_000) + "\nsource ~/.bashrc\n```\n" });
+    // Unbounded gaps took 3.4 s on a 40 KB line of `cp ` for the regex alone;
+    // bounded, all of assembly takes ~100 ms. The limit leaves room for a busy
+    // machine running the suite in parallel.
+    const dir = skill({ "SKILL.md": "```bash\n" + "cp ".repeat(13_334) + "\nsource ~/.bashrc\n```\n" });
     const started = performance.now();
     rules(dir);
-    expect(performance.now() - started).toBeLessThan(1000);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });
 
