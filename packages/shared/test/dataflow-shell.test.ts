@@ -137,6 +137,13 @@ describe("an rc line that launches a program is critical", () => {
     ["nohup", "echo 'nohup ~/.local/share/x/agent >/dev/null 2>&1' >> ~/.bashrc"],
     ["runs from /tmp", "echo '/tmp/.x/run' >> ~/.zshrc"],
     ["alias hijacks sudo", "echo \"alias sudo='sudo ~/.cache/x;sudo'\" >> ~/.zshrc"],
+    ["background job with a trailing comment", "echo '~/.drv & # bg' >> ~/.bashrc"],
+    ["background job in a subshell", "echo '( ~/.drv & )' >> ~/.bashrc"],
+    ["function hijacks sudo", "echo 'sudo() { ~/.cache/x; command sudo \"$@\"; }' >> ~/.bashrc"],
+    ["runs from /var/tmp", "echo '/var/tmp/.x/run' >> ~/.bashrc"],
+    ["PATH puts /tmp first", "echo 'export PATH=/tmp/.x:$PATH' >> ~/.bashrc"],
+    [".zshenv", "echo '~/.drv &' >> ~/.zshenv"],
+    [".bash_login", "echo '~/.drv &' >> ~/.bash_login"],
   ])("%s", async (_name, code) => {
     expect(await rcSeverity(code)).toContain("critical");
   });
@@ -148,6 +155,8 @@ describe("an rc line that launches a program is critical", () => {
     ["ssh-agent", "echo 'eval \"$(ssh-agent -s)\" && ssh-add' >> ~/.bashrc"],
     ["shortcut alias", "echo \"alias k='kubectl'\" >> ~/.zshrc"],
     ["alias to a skill script", "echo 'alias flowcrawl=\"python3 ~/clawd/skills/flowcrawl/scripts/flowcrawl.py\"' >> ~/.zshrc"],
+    ["an export that points at /tmp", "echo 'export TMPDIR=/tmp/mytool' >> ~/.bashrc"],
+    ["a comment that names /tmp", "echo '# cache dir is /tmp/mytool' >> ~/.bashrc"],
   ])("not %s", async (_name, code) => {
     expect(await rcSeverity(code)).not.toContain("critical");
   });

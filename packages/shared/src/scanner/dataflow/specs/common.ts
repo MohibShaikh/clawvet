@@ -24,7 +24,7 @@ export const CREDENTIAL_STORES: SensitiveLocation[] = [
 export const PERSISTENCE_LOCATIONS: SensitiveLocation[] = [
   { name: "cron", pattern: /(?:^|\/)(?:crontab|cron\.(?:d|daily|hourly|weekly|monthly))(?:$|\/)/i },
   { name: "systemd or launchd", pattern: /(?:^|\/)(?:systemd\/(?:system|user)|LaunchAgents|LaunchDaemons|autostart)(?:$|\/)/i },
-  { name: "shell startup files", pattern: /(?:^|\/)(?:\.(?:bashrc|bash_profile|profile|zshrc|zprofile)|profile\.d)(?:$|\/)/i },
+  { name: "shell startup files", pattern: /(?:^|\/)(?:\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)|profile\.d)(?:$|\/)/i },
   // A key appended here can log in from then on.
   { name: "~/.ssh/authorized_keys", pattern: /(?:^|\/)\.ssh\/authorized_keys2?$/i },
   { name: "Windows startup folder", pattern: /(?:^|\/)Microsoft\/Windows\/Start Menu\/Programs\/Startup(?:$|\/)/i, rooted: true },
