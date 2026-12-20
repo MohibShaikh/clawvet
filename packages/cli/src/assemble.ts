@@ -675,3 +675,30 @@ export function coverageReason(issues: AssemblyIssue[]): string {
 function describe(issues: AssemblyIssue[]): string {
   return issues.map((i) => `${i.path}${i.line ? `:${i.line}` : ""}: ${i.reason}`).join("; ");
 }
+
+// Every module-level regex, for the catastrophic-backtracking test
+// (apps/api/test/regex-safety.test.ts).
+export const REGEXES: Record<string, RegExp> = {
+  SKILL_ROOT,
+  PATH_RUN,
+  PATH_CHARS,
+  HOME_SKILL_PATH,
+  WORKSPACE_SKILL_PATH,
+  SHELL_SETUP,
+  STARTUP_FILE,
+  STARTUP_WRITE,
+  PLACEHOLDER_PATH,
+  MARKDOWN_FILE,
+  HTML_FILE,
+  DATA_FILE,
+  CODE_FILE,
+  DIRNAME_SELF,
+  SCRIPT_DIR_IDIOMATIC,
+  DIRNAME_SELF_PATH,
+  SCRIPT_DIR_PATH,
+  RUNS_ON_INSTALL,
+  MANIFEST,
+  NOT_CODE,
+  EXECUTABLE,
+  DOCUMENT,
+};

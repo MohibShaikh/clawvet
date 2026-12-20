@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { scanSkill } from "../src/services/scanner.js";
 import { THREAT_PATTERNS } from "@clawvet/shared";
+import { REGEXES as ASSEMBLE } from "../../../packages/cli/src/assemble.js";
+import { REGEXES as RUNTIME } from "../../../packages/cli/src/runtime-coverage.js";
+import { REGEXES as ENGINE } from "../../../packages/shared/src/scanner/dataflow/engine.js";
+import { REGEXES as DEOBFUSCATE } from "../../../packages/shared/src/scanner/deobfuscate.js";
+import { REGEXES as COERCION } from "../../../packages/shared/src/scanner/coercion.js";
+import { PATTERN_PREFILTER } from "../../../packages/shared/src/scanner/static-analysis.js";
 
 describe("regex safety — catastrophic backtracking", () => {
   it("CURL_PIPE_BASH does not hang on adversarial input", async () => {
@@ -48,8 +54,10 @@ describe("regex safety — catastrophic backtracking", () => {
 
   function timeAll(pattern: RegExp, inputs: string[]): number {
     const start = performance.now();
+    // Global, so the loop below walks every match instead of the first forever.
+    const flags = pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g";
     for (const text of inputs) {
-      const re = new RegExp(pattern.source, pattern.flags);
+      const re = new RegExp(pattern.source, flags);
       let m: RegExpExecArray | null;
       while ((m = re.exec(text))) if (m[0] === "") re.lastIndex++;
     }
@@ -59,22 +67,40 @@ describe("regex safety — catastrophic backtracking", () => {
   // Per rule, the worst single input, then how that input scales from 25 KB to
   // 100 KB: linear is 4x, quadratic 16x. The fixed rules measured at most 56 ms
   // at 50 KB with a ratio of 4.0; the 1 s budget leaves room for a loaded CI box.
-  it("no pattern is slow on a 50 KB line repeating one of its own words", () => {
+  function slowOnRepeats(named: [string, RegExp][]): string[] {
     const slow: string[] = [];
-    for (const threat of THREAT_PATTERNS) {
+    for (const [name, pattern] of named) {
       let worst = 0, worstUnit = "";
-      for (const unit of repeatedWordUnits(threat.pattern.source)) {
-        const ms = timeAll(threat.pattern, [repeatTo(unit, 50_000)]);
+      for (const unit of repeatedWordUnits(pattern.source)) {
+        const ms = timeAll(pattern, [repeatTo(unit, 50_000)]);
         if (ms > worst) { worst = ms; worstUnit = unit; }
       }
-      if (worst > 1000) slow.push(`${threat.name}: ${Math.round(worst)} ms on ${JSON.stringify(worstUnit)}`);
+      if (worst > 1000) slow.push(`${name}: ${Math.round(worst)} ms on ${JSON.stringify(worstUnit)}`);
       if (worst < 20) continue;
       // Best of three: other suites share the CPU, and one stall would read as growth.
-      const best = (size: number) => Math.min(...[0, 1, 2].map(() => timeAll(threat.pattern, [repeatTo(worstUnit, size)])));
+      const best = (size: number) => Math.min(...[0, 1, 2].map(() => timeAll(pattern, [repeatTo(worstUnit, size)])));
       const small = best(25_000), large = best(100_000);
-      if (large > Math.max(small, 10) * 10) slow.push(`${threat.name}: x${(large / small).toFixed(1)} from 25 KB to 100 KB`);
+      if (large > Math.max(small, 10) * 10) slow.push(`${name}: x${(large / small).toFixed(1)} from 25 KB to 100 KB`);
     }
-    expect(slow).toEqual([]);
+    return slow;
+  }
+
+  it("no pattern is slow on a 50 KB line repeating one of its own words", () => {
+    expect(slowOnRepeats(THREAT_PATTERNS.map((t) => [t.name, t.pattern]))).toEqual([]);
+  }, 60_000);
+
+  // The same check for the regexes outside THREAT_PATTERNS. An unbounded gap in
+  // the startup-file write check took 3.4 s on a 40 KB line before this test
+  // covered it.
+  it.each([
+    ["assemble", ASSEMBLE],
+    ["runtime coverage", RUNTIME],
+    ["dataflow engine", ENGINE],
+    ["deobfuscation", DEOBFUSCATE],
+    ["coercion", COERCION],
+    ["prefilters", PATTERN_PREFILTER],
+  ])("no %s regex is slow on a 50 KB line repeating one of its own words", (_label, regexes) => {
+    expect(slowOnRepeats(Object.entries(regexes as Record<string, RegExp>))).toEqual([]);
   }, 60_000);
 
   it("the audit's repeated-prefix inputs stay linear", () => {

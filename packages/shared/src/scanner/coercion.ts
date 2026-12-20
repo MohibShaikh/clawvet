@@ -82,3 +82,13 @@ export function detectCoercion(lines: string[], code: Set<number>): Finding[] {
   flush(lines.length);
   return findings;
 }
+
+// Every module-level regex, for the catastrophic-backtracking test
+// (apps/api/test/regex-safety.test.ts).
+export const REGEXES: Record<string, RegExp> = {
+  COMMENT,
+  ZERO_WIDTH_RUN,
+  ABOUT_ATTACKS,
+  QUOTED,
+  ...Object.fromEntries(AXES.map(([name, re]) => [`AXIS ${name}`, re])),
+};

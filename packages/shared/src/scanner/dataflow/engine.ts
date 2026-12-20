@@ -544,3 +544,16 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadlin
   const seen = new Set<string>();
   return result.filter((f) => { const key = `${f.category}:${f.lineNumber}:${f.severity}`; if (seen.has(key)) return false; seen.add(key); return true; });
 }
+
+// Every module-level regex, for the catastrophic-backtracking test
+// (apps/api/test/regex-safety.test.ts).
+export const REGEXES: Record<string, RegExp> = {
+  SHELL_RC,
+  CONFIG_LINE,
+  LOGIN_KEYS,
+  LAUNCH_LINE,
+  QUIET_RC_LINE,
+  READER_COMMAND,
+  FIXED_DOMAIN,
+  NON_HTTP_SECRET_ENV,
+};

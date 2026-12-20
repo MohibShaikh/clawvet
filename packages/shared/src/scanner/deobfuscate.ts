@@ -508,3 +508,23 @@ export function analyzeDeobfuscatedStatic(
 
   return out;
 }
+
+// Every module-level regex, for the catastrophic-backtracking test
+// (apps/api/test/regex-safety.test.ts).
+export const REGEXES: Record<string, RegExp> = {
+  SENSITIVE_DECODED_TOKEN,
+  SHELL_B64_PIPE,
+  SHELL_B64_HERESTR,
+  JS_BUFFER_B64,
+  JS_ATOB,
+  PY_B64,
+  PS_ENC,
+  JS_BUFFER_HEX,
+  PY_HEX,
+  HEX_STRING,
+  JS_FROM_CHAR_CODE,
+  PY_CHR_CONCAT,
+  PY_CHR_JOIN,
+  FOLD_WORTHY,
+  STRING_CONCAT,
+};
