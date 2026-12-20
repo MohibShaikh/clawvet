@@ -149,8 +149,10 @@ function matchesAny(value: string, allowed: string[]): boolean {
   return allowed.some((entry) => {
     const a = entry.toLowerCase();
     if (!a) return false;
-    if (a.includes("any") || a.includes("user-supplied") || a.includes("user chosen")) return true;
-    return v.includes(a) || a.includes(v);
+    // A wildcard entry ("any host", "user-supplied URL") covers everything. Match
+    // "any" as a word: "api.company.com" and "germany" are not wildcards.
+    if (/\bany\b/.test(a) || a.includes("user-supplied") || a.includes("user chosen")) return true;
+    return v.includes(a) || (v.length >= 3 && a.includes(v));
   });
 }
 
