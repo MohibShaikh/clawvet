@@ -171,7 +171,9 @@ const SHELL_SETUP = /(?:^|\/)bin\/activate(?:\.(?:fish|csh|ps1))?$/;
 // a startup file: then `source ~/.bashrc` runs whatever was appended. On 945
 // ClawHub versions, 37 were warned only for sourcing one, and 35 never wrote.
 const STARTUP_FILE = /^(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)$/;
-const STARTUP_WRITE = /(?:>>?|\btee\b[^\n|;&]*?|\bsed\s+-i\b[^\n|;&]*?|\bcp\b[^\n|;&]*?|\bmv\b[^\n|;&]*?|\bln\b[^\n|;&]*?)\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)\b/;
+// Each gap is bounded: an unbounded lazy gap rescans to the end of the line
+// from every `cp`/`mv`/..., which is quadratic on one long line.
+const STARTUP_WRITE = /(?:>>?|\btee\b[^\n|;&]{0,200}?|\bsed\s+-i\b[^\n|;&]{0,200}?|\bcp\b[^\n|;&]{0,200}?|\bmv\b[^\n|;&]{0,200}?|\bln\b[^\n|;&]{0,200}?)\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)\b/;
 
 // "/path/to/script.py" and "/Users/..." are documentation placeholders, not locations.
 const PLACEHOLDER_PATH = /^\/(?:path\/to|your|absolute\/path)\/|\/\.\.\.(?:\/|$)/i;

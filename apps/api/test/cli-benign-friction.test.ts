@@ -358,6 +358,14 @@ describe("sourcing the user's shell startup file", () => {
   ])("still asks when the skill also writes a startup file: %s", (_label, files) => {
     expect(rules(skill(files as Record<string, string>)).some((p) => /\.(?:bashrc|zshrc)$/.test(p))).toBe(true);
   });
+
+  it("checks a long line of copy commands in linear time", () => {
+    // Unbounded gaps took 3.4 s on a 40 KB line of `cp `; bounded takes ~40 ms.
+    const dir = skill({ "SKILL.md": "```bash\n" + "cp ".repeat(40_000) + "\nsource ~/.bashrc\n```\n" });
+    const started = performance.now();
+    rules(dir);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe("a bare relative directory in prose is not a command", () => {
