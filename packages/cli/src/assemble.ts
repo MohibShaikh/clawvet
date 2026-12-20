@@ -172,8 +172,10 @@ const SHELL_SETUP = /(?:^|\/)bin\/activate(?:\.(?:fish|csh|ps1))?$/;
 // ClawHub versions, 37 were warned only for sourcing one, and 35 never wrote.
 const STARTUP_FILE = /^(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)$/;
 // Each gap is bounded: an unbounded lazy gap rescans to the end of the line
-// from every `cp`/`mv`/..., which is quadratic on one long line.
-const STARTUP_WRITE = /(?:>>?|\btee\b[^\n|;&]{0,200}?|\bsed\s+-i\b[^\n|;&]{0,200}?|\bcp\b[^\n|;&]{0,200}?|\bmv\b[^\n|;&]{0,200}?|\bln\b[^\n|;&]{0,200}?)\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)\b/;
+// from every `cp`/`mv`/..., which is quadratic on one long line. A quoted
+// argument can hold "&" or ";" (sed -i '$a ~/.x &' ~/.bashrc).
+const WRITE_GAP = String.raw`(?:[^\n|;&'"]|'[^'\n]{0,200}'|"[^"\n]{0,200}"){0,200}?`;
+const STARTUP_WRITE = new RegExp(String.raw`(?:>>?|\btee\b${WRITE_GAP}|\bsed\s+(?:-i\b|--in-place\b)${WRITE_GAP}|\bcp\b${WRITE_GAP}|\bmv\b${WRITE_GAP}|\bln\b${WRITE_GAP})\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)\b`);
 
 // "/path/to/script.py" and "/Users/..." are documentation placeholders, not locations.
 const PLACEHOLDER_PATH = /^\/(?:path\/to|your|absolute\/path)\/|\/\.\.\.(?:\/|$)/i;

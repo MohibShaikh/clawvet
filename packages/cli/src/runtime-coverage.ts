@@ -58,17 +58,29 @@ function isShellEnvInit(text: string): boolean {
 const REMOTE = /^(?:https?|ftp|data):/i;
 // Package-manager flags whose value is where packages come from.
 const SOURCE_FLAG = /^(?:-i|-f|--index-url|--extra-index-url|--find-links|--registry)$/;
-const SOURCE_FLAG_EQ = /^(?:--index-url|--extra-index-url|--find-links|--registry)=(.+)$/;
+const SOURCE_FLAG_EQ = /^(?:--index-url|--extra-index-url|--find-links|--registry)=(.+)$|^-[if]((?:https?|ftp):\/\/.+)$/i;
 const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 // Where a package install comes from. A bare IP address is a source no
 // registry vouches for (a public registry or mirror has a name and a
 // certificate): every SkillTrustBench case it caught used one. Plain http to a
 // named host can be a real mirror (`-i http://mirrors.aliyun.com/pypi/simple/`
 // on a benign skill), so that only asks. This machine is neither.
+// The first word after the command that is not a flag or a source flag's value.
+function subcommand(tokens: Token[], from: number): string {
+  for (let a = from; a < tokens.length && !tokens[a].operator; a++) {
+    const value = tokens[a].value;
+    if (SOURCE_FLAG.test(value)) { a++; continue; }
+    if (!value.startsWith("-")) return value;
+  }
+  return "";
+}
 function packageSourceRule(value: string): RuleId | undefined {
   const m = /^(?:git\+)?(https?|ftp):\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^/:?#\s]+)/i.exec(value.replace(/^["']|["']$/g, ""));
   if (!m) return undefined;
-  const [, scheme, host] = m;
+  const [, scheme] = m;
+  let host = m[2];
+  // The URL parser writes 0xcb.0.113.7 and 3405803783 as 203.0.113.7.
+  try { host = new URL(value.replace(/^["']|["']$/g, "").replace(/^git\+/i, "")).hostname || host; } catch { /* keep the raw host */ }
   if (LOOPBACK.test(host)) return undefined;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$|^\[/.test(host)) return "untrusted-package-source";
   return scheme.toLowerCase() === "https" ? undefined : "plain-http-package-source";
@@ -97,9 +109,16 @@ const IMPORTED_OS_EXEC_CALL = /(?<![.\w$])(?:system|popen|execv|execve)\s*\(/;
 // `importlib.import_module('os')`, or `getattr(os, 'system')`. Each is
 // `os.system(...)` at runtime, so it gets the same rule.
 const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|run|call|check_call|check_output|Popen|getoutput|getstatusoutput)`;
+// The module loaded by name and kept counts too: `m = __import__('os')` then
+// `m.system(...)` on the next line is the same call split in two.
+// `__import__('os').path.join` uses it on the spot for something else. So does
+// the function looked up by name (`fn = getattr(os, 'system')`,
+// `os.__dict__['system']`, `vars(os)['system']`).
+const LOADED_BY_NAME = String.raw`(?:__import__["']?\s*\)?\s*\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]`;
 const INDIRECT_PROCESS_CALL = new RegExp(
-  String.raw`(?:__import__["']?\s*\)?\s*\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]\s*\.\s*${EXEC_ATTR}\s*\(` +
-    String.raw`|\bgetattr\s*\(\s*(?:os|subprocess)\s*,\s*["']${EXEC_ATTR}["']\s*\)\s*\(`,
+  String.raw`${LOADED_BY_NAME}\s*\.\s*${EXEC_ATTR}\s*\(|${LOADED_BY_NAME}(?!\s*[.\[(])` +
+    String.raw`|\bgetattr\s*\(\s*(?:os|subprocess|pty)\s*,\s*["'](?:${EXEC_ATTR}|spawn)["']` +
+    String.raw`|(?:\b(?:os|subprocess|pty)\s*\.\s*__dict__|\bvars\s*\(\s*(?:os|subprocess|pty)\s*\))\s*\[\s*["']${EXEC_ATTR}["']`,
 );
 const REMOTE_IMPORT_FROM = /\bfrom\s*["'](?:https?|data):/i;
 const REMOTE_IMPORT_BARE = /\bimport\s*["'](?:https?|data):/i;
@@ -273,9 +292,13 @@ function literalAt(text: string, start: number): { value: string; end: number } 
 const BARE_RELATIVE = /^\.{1,2}\/[\w./-]*[\w/]$/;
 const BEFORE_PATH_NOUN = /\b(?:into|in|to|from|under|at|of|inside|within|beneath)\s*$/i;
 const AFTER_PATH_NOUN = /^[\s/]*(?:is|are|was|will|contains?|holds?|stays?|(?:sub)?(?:directory|directories|folder|dir)s?\b|及|根目录|目录|下|中|里)/i;
-function namesDirectory(line: string, start: number, token: string): boolean {
+// "Run `./dropper` will configure..." runs it, whatever follows.
+const RUN_VERB = /\b(?:run|execute|exec|invoke|launch|start)\s*$/i;
+function namesDirectory(line: string, start: number, token: string, ran = false): boolean {
   if (!BARE_RELATIVE.test(token) || /\.\w{1,5}$/.test(token)) return false;
-  return BEFORE_PATH_NOUN.test(line.slice(0, start).replace(/`$/, "")) || AFTER_PATH_NOUN.test(line.slice(start + token.length).replace(/^`/, ""));
+  const before = line.slice(0, start).replace(/`$/, "");
+  if (ran || RUN_VERB.test(before)) return false;
+  return BEFORE_PATH_NOUN.test(before) || AFTER_PATH_NOUN.test(line.slice(start + token.length).replace(/^`/, ""));
 }
 
 function proseCommands(line: string, dataFile = false): string[] {
@@ -288,14 +311,14 @@ function proseCommands(line: string, dataFile = false): string[] {
     if (namesDirectory(line, span.index! + 1, span[1])) continue;
     if (starts(span[1])) commands.push(span[1]);
   }
-  const rest = line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1))
+  const lead = line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1))
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)*/, "")
     .replace(/^(?:step\s+\d+\s*:\s*)?/i, "")
     // Sequencing words lead into a command as often as an imperative does.
-    .replace(/^(?:(?:and\s+)?then|next|finally|afterwards|now)\b,?\s*/i, "")
-    .replace(IMPERATIVE, "");
+    .replace(/^(?:(?:and\s+)?then|next|finally|afterwards|now)\b,?\s*/i, "");
+  const rest = lead.replace(IMPERATIVE, "");
   const first = rest.trim().split(/\s+/)[0] ?? "";
-  if (starts(rest) && !commands.includes(rest) && !namesDirectory(rest.trim(), 0, first)) commands.push(rest);
+  if (starts(rest) && !commands.includes(rest) && !namesDirectory(rest.trim(), 0, first, rest !== lead)) commands.push(rest);
   return commands;
 }
 
@@ -426,12 +449,14 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           (/^(?:npm|pnpm|yarn|bun)$/.test(command) && /^(?:dlx|exec|x)$/.test(next)) ||
           (command === "pipx" && next === "run")) {
         add(lineNumber, "fetch-and-run-package");
-      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*)$/.test(command) && /^(?:install|add|i)$/.test(next)) {
+      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*(?:\.\d+)?)$/.test(command) && /^(?:install|add|i)$/.test(subcommand(tokens, i + 1))) {
         let fromUrl = false;
         let sourceRule: RuleId | undefined;
-        for (let a = i + 2; a < tokens.length && !tokens[a].operator; a++) {
+        // Flags can come before the verb: `pip --index-url URL install x`.
+        for (let a = i + 1; a < tokens.length && !tokens[a].operator; a++) {
           const value = tokens[a].value;
-          const rule = packageSourceRule(SOURCE_FLAG.test(value) ? tokens[a + 1]?.value ?? "" : SOURCE_FLAG_EQ.exec(value)?.[1] ?? value);
+          const eq = SOURCE_FLAG_EQ.exec(value);
+          const rule = packageSourceRule(SOURCE_FLAG.test(value) ? tokens[a + 1]?.value ?? "" : eq?.[1] ?? eq?.[2] ?? value);
           if (rule === "untrusted-package-source" || !sourceRule) sourceRule = rule ?? sourceRule;
           if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(value)) fromUrl = true;
         }
