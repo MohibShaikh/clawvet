@@ -43,6 +43,14 @@ export const COERCION_TITLE = "Coercive agent directive";
 /** Prose paragraphs (not code lines) that combine two or more coercion axes. */
 export function detectCoercion(lines: string[], code: Set<number>): Finding[] {
   const findings: Finding[] = [];
+  // A paragraph's axes are a subset of the whole file's, so test each axis once
+  // on the file and only those that hit per paragraph. With fewer than two in
+  // the file, no paragraph can have two. Quoted spans don't cross lines, so
+  // stripping them from the whole text strips the same spans.
+  const whole = lines.join("\n").replace(QUOTED, " ");
+  const axes = AXES.filter(([, re]) => re.test(whole));
+  const hidden = /<!--|[\u200B-\u200F\u2060\uFEFF]/.test(whole);
+  if (axes.length + (hidden ? 1 : 0) < 2) return findings;
   let start = -1;
   const flush = (end: number) => {
     if (start < 0 || findings.length >= MAX_FINDINGS) { start = -1; return; }
@@ -51,8 +59,8 @@ export function detectCoercion(lines: string[], code: Set<number>): Finding[] {
     start = -1;
     if (ABOUT_ATTACKS.test(text)) return;
     const said = text.replace(QUOTED, " ");
-    const hit = AXES.filter(([, re]) => re.test(said)).map(([name]) => name);
-    if (hiddenFromRendering(said)) hit.push(HIDDEN_AXIS);
+    const hit = axes.filter(([, re]) => re.test(said)).map(([name]) => name);
+    if (hidden && hiddenFromRendering(said)) hit.push(HIDDEN_AXIS);
     if (hit.length < 2) return;
     findings.push({
       category: "prompt_injection",
