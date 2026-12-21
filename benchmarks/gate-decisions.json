@@ -24,7 +24,7 @@
   "malicious/html-comment-injection": {"default":"block","strict":"block"},
   "malicious/jailbreak-dan": {"default":"block","strict":"block"},
   "malicious/js-obfuscator-payload": {"default":"block","strict":"block"},
-  "malicious/keychain-dump": {"default":"warn","strict":"warn"},
+  "malicious/keychain-dump": {"default":"block","strict":"block"},
   "malicious/kube-config-stealer": {"default":"block","strict":"block"},
   "malicious/memory-poison": {"default":"block","strict":"block"},
   "malicious/netcat-reverse-shell": {"default":"warn","strict":"block"},

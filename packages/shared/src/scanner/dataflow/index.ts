@@ -6,6 +6,7 @@ import { pythonFrontend } from "./frontends/python.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "./frontends/javascript.js";
 import { shellFrontend } from "./frontends/shell.js";
 import { prepareShellFacts, ShellFactsUnavailable } from "../facts/parser.js";
+import { shellRuleFindings } from "../facts/rules.js";
 
 export { DataflowBudget, DataflowDeadline } from "./ir.js";
 export type { DataflowFrontend, DataflowState, IRProgram, IRFunction, IRNode, LanguageSpecs, CallRule, AccessRule, TaintKind, TaintFlag } from "./ir.js";
@@ -60,6 +61,12 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     const source = sources[index];
     const frontend = frontendFor(source);
     if (!frontend) continue;
+    // Shapes read from the shell facts (facts/rules.ts), ahead of the
+    // prefilter: `rm -rf ~/` names no sink the dataflow engine knows.
+    if (frontend.grammar === "bash" && redone !== source) {
+      await prepareShellFacts();
+      findings.push(...shellRuleFindings(source));
+    }
     // Most fenced snippets name no API a finding needs; parsing them is the bulk of the cost.
     if (frontend.mayFind && !frontend.mayFind(source.text)) continue;
     if (remaining <= 0 || budget.spent) { truncated = true; truncatedSource ??= source; break; }

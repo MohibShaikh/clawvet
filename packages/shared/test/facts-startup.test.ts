@@ -75,7 +75,7 @@ describe("shell facts", () => {
 
   it("keeps the source of a dynamic piece", () => {
     const [arg] = shellFacts('echo "$(id -u)"').commands[0].args;
-    expect(arg.parts).toEqual([{ dynamic: "command_substitution", text: "$(id -u)", quoted: true }]);
+    expect(arg.parts).toEqual([{ dynamic: "command_substitution", text: "$(id -u)", quoted: true, id: expect.any(Number) }]);
   });
 
   it("unwraps wrappers with option values", () => {

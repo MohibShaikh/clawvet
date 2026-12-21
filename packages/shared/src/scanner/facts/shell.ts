@@ -12,7 +12,7 @@ import { parseShell } from "./parser.js";
  * running shell knows: a command substitution, arithmetic, `${x:-y}`; `text`
  * is its source. `quoted` is false where the shell would split and glob it.
  */
-export type Part = string | { var: string; quoted: boolean } | { dynamic: string; text: string; quoted: boolean };
+export type Part = string | { var: string; quoted: boolean } | { dynamic: string; text: string; quoted: boolean; id?: number };
 export interface Word {
   parts: Part[];
   /** An unquoted *, ? or [ the shell would expand against the filesystem. */
@@ -59,6 +59,12 @@ export interface CommandFact {
   declaration?: string;
   background: boolean;
   stdin?: Stdin;
+  /** Files the command's output is redirected into: `> f`, `>> f`, `&> f`. */
+  writes?: Word[];
+  /** Which pipeline and which stage of it, counting from 0. */
+  pipeline?: { id: number; stage: number };
+  /** The `$(...)`, backquote or `<(...)` this command runs inside; its id matches the dynamic piece it produces. */
+  inside?: { id: number; kind: string };
   scope: Scope;
   /** 0-based row in the parsed text. */
   line: number;
@@ -206,9 +212,11 @@ function wordParts(node: Node, into: Building, first: boolean, quoted: boolean):
       return;
     }
     default:
-      push(into.parts, { dynamic: node.type, text: node.text, quoted });
+      push(into.parts, SUBSTITUTIONS.has(node.type) ? { dynamic: node.type, text: node.text, quoted, id: node.id } : { dynamic: node.type, text: node.text, quoted });
   }
 }
+
+const SUBSTITUTIONS = new Set(["command_substitution", "process_substitution"]);
 
 export function wordOf(node: Node): Word {
   const into: Building = { parts: [], glob: false };
@@ -241,7 +249,7 @@ export function shellFacts(text: string, scope: Scope = "run"): ShellFacts {
 export function shellFactsFromTree(root: Node, scope: Scope = "run"): ShellFacts {
   const facts: ShellFacts = { commands: [], functions: [], statements: [], errors: [] };
   for (const child of root.namedChildren) if (child && child.type !== "comment") facts.statements.push(child.type);
-  visit(root, scope, false, undefined, 0, facts);
+  visit(root, { scope, background: false }, 0, facts);
   return facts;
 }
 
@@ -250,11 +258,24 @@ function heredocText(redirect: Node): Word | undefined {
   return body ? word(body.text) : undefined;
 }
 
-function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | undefined, depth: number, facts: ShellFacts): void {
+interface Context {
+  scope: Scope;
+  background: boolean;
+  /** For the command this node is, not for commands below it. */
+  stdin?: Stdin;
+  writes?: Word[];
+  pipeline?: { id: number; stage: number };
+  inside?: { id: number; kind: string };
+}
+
+function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void {
   if (depth > MAX_DEPTH) { facts.errors.push(node.startPosition.row); return; }
   if (node.isError || node.isMissing) facts.errors.push(node.startPosition.row);
   const line = node.startPosition.row;
   const named = node.namedChildren.filter((c): c is Node => c !== null);
+  const { scope, background } = ctx;
+  const where = { ...(ctx.pipeline ? { pipeline: ctx.pipeline } : {}), ...(ctx.inside ? { inside: ctx.inside } : {}) };
+  const below: Context = { scope, background, ...where };
   switch (node.type) {
     case "command": {
       const nameNode = node.childForFieldName("name");
@@ -263,8 +284,8 @@ function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | und
       // `bash <<< 'text'`: the grammar puts a herestring inside the command.
       const here = named.find((c) => c.type === "herestring_redirect");
       const content = here?.namedChildren.find((c) => c && c.type !== "file_descriptor");
-      const input: Stdin | undefined = here ? { kind: "herestring", ...(content ? { text: wordOf(content) } : {}) } : stdin;
-      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, ...(input ? { stdin: input } : {}), scope, line });
+      const input: Stdin | undefined = here ? { kind: "herestring", ...(content ? { text: wordOf(content) } : {}) } : ctx.stdin;
+      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, ...(input ? { stdin: input } : {}), ...(ctx.writes ? { writes: ctx.writes } : {}), ...where, scope, line });
       break;
     }
     case "declaration_command": {
@@ -274,7 +295,7 @@ function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | und
         ...named.filter((c) => c.type === "variable_assignment").map(assignmentOf).filter((a): a is Assignment => !!a),
         ...words.map((w) => splitAssignment(w)).filter((a): a is Assignment => !!a),
       ];
-      facts.commands.push({ name: word(keyword), args: words, assignments, declaration: DECLARATIONS.has(keyword) ? keyword : undefined, background, scope, line });
+      facts.commands.push({ name: word(keyword), args: words, assignments, declaration: DECLARATIONS.has(keyword) ? keyword : undefined, background, ...where, scope, line });
       break;
     }
     case "variable_assignment": {
@@ -282,7 +303,7 @@ function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | und
       const parent = node.parent?.type;
       if (parent !== "command" && parent !== "declaration_command") {
         const assignment = assignmentOf(node);
-        if (assignment) facts.commands.push({ args: [], assignments: [assignment], background, scope, line });
+        if (assignment) facts.commands.push({ args: [], assignments: [assignment], background, ...where, scope, line });
       }
       break;
     }
@@ -290,13 +311,26 @@ function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | und
       const name = node.childForFieldName("name");
       if (name) facts.functions.push({ name: wordOf(name), line });
       const body = node.childForFieldName("body");
-      if (body) visit(body, "function", background, undefined, depth + 1, facts);
+      if (body) visit(body, { scope: "function", background }, depth + 1, facts);
       return;
     }
+    case "command_substitution":
+    case "process_substitution":
+      // Commands in here run apart from the pipeline around them.
+      for (const child of node.children) if (child) visit(child, { scope, background, inside: { id: node.id, kind: node.type } }, depth + 1, facts);
+      return;
     case "redirected_statement": {
-      // A heredoc or herestring is the body's standard input.
-      let input = stdin;
+      // A heredoc or herestring is the body's standard input; `>` and `>>` name
+      // the files its output goes to. `2>` and `>&` move a stream, not a file.
+      let input = ctx.stdin;
+      const writes: Word[] = [];
       for (const r of named) {
+        if (r.type === "file_redirect") {
+          const op = r.children.find((c) => c && !c.isNamed)?.type ?? "";
+          const descriptor = r.namedChildren.find((c) => c?.type === "file_descriptor")?.text;
+          const dest = r.childForFieldName("destination");
+          if (dest && (op === ">" || op === ">>" || op === ">|" || op === "&>" || op === "&>>") && (descriptor === undefined || descriptor === "1")) writes.push(wordOf(dest));
+        }
         if (r.type === "heredoc_redirect") input = { kind: "heredoc", text: heredocText(r) };
         else if (r.type === "herestring_redirect") {
           const content = r.namedChildren.find((c) => c && c.type !== "file_descriptor");
@@ -306,7 +340,7 @@ function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | und
       const body = node.childForFieldName("body");
       for (const child of node.children) {
         if (!child) continue;
-        visit(child, scope, background, child.id === body?.id ? input : undefined, depth + 1, facts);
+        visit(child, child.id === body?.id ? { ...below, ...(input ? { stdin: input } : {}), ...(writes.length ? { writes } : {}) } : below, depth + 1, facts);
       }
       return;
     }
@@ -315,8 +349,9 @@ function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | und
       let stage = 0;
       for (const child of node.children) {
         if (!child) continue;
-        const input = !child.isNamed ? undefined : stage++ === 0 ? stdin : { kind: "pipe" as const };
-        visit(child, scope, background, input, depth + 1, facts);
+        if (!child.isNamed) { visit(child, below, depth + 1, facts); continue; }
+        const input = stage === 0 ? ctx.stdin : { kind: "pipe" as const };
+        visit(child, { scope, background, ...(ctx.inside ? { inside: ctx.inside } : {}), pipeline: { id: node.id, stage: stage++ }, ...(input ? { stdin: input } : {}) }, depth + 1, facts);
       }
       return;
     }
@@ -328,7 +363,7 @@ function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | und
     // `x &` and `( x & )`: the job token follows the statement it sends away.
     const next = node.child(i + 1);
     const sent = background || (child.isNamed && next?.type === "&" && !next.isNamed);
-    visit(child, scope, sent, undefined, depth + 1, facts);
+    visit(child, { ...below, background: sent }, depth + 1, facts);
   }
 }
 
