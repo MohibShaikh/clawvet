@@ -33,6 +33,11 @@ export function prepareShellFacts(): Promise<void> {
   return promise;
 }
 
+/** True when prepareShellFacts() has finished for the current parser configuration. */
+export function shellFactsReady(): boolean {
+  return ready?.generation === configGeneration();
+}
+
 /** Parse `text` as bash. The caller deletes the tree. */
 export function parseShell(text: string): Tree {
   if (!ready || ready.generation !== configGeneration()) throw new ShellFactsUnavailable();

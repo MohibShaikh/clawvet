@@ -1,5 +1,5 @@
 import { basename, dirname } from "node:path";
-import { scanSkill } from "@clawvet/shared";
+import { prepareShellFacts, scanSkill } from "@clawvet/shared";
 import type { ScanResult } from "@clawvet/shared";
 import { assembleSkill, coverageReason, coverageWarning, type AssemblyResult } from "./assemble.js";
 import { applyProfile, missingScriptsAsFiles, withDataflowGap, type Profile } from "./policy.js";
@@ -36,6 +36,7 @@ export async function scanLocalSkill(
   options: Parameters<typeof scanSkill>[1] = {},
   profile: Profile = "default",
 ): Promise<LocalScanResult> {
+  await prepareShellFacts();
   const assembly = assembleSkill(dirname(skillFile), undefined, basename(skillFile));
   const result = await scanSkill(assembly.content, { ...options, files: assembly.coverage.files });
   return applyCoverage(result, assembly, profile);

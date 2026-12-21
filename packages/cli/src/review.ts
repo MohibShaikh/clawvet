@@ -5,7 +5,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { scanSkill, type ScanResult } from "@clawvet/shared";
+import { prepareShellFacts, scanSkill, type ScanResult } from "@clawvet/shared";
 import { assembleSkill, ASSEMBLY_LIMITS } from "./assemble.js";
 import { applyCoverage } from "./local-scan.js";
 
@@ -128,6 +128,7 @@ export async function createReview(target: string, blockAt = 76): Promise<Review
   if (!Number.isInteger(blockAt) || blockAt < 0 || blockAt > 100) throw new Error("block-at must be 0–100");
   const root = skillRoot(target);
   const before = snapshot(root);
+  await prepareShellFacts();
   const assembly = assembleSkill(root);
   // Approving a skill should mean all of it was inspected, so review is strict.
   const scan = applyCoverage(await scanSkill(assembly.content, { skipCache: true, skillName: basename(root), files: assembly.coverage.files }), assembly, "strict");

@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { lineIndex, onlyTrustedInstallers, parseFences, stripBom } from "@clawvet/shared";
+import { lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -399,6 +399,56 @@ function proseCommands(line: string, dataFile = false): string[] {
 }
 
 /** Recognized runtime loading boundaries that static file assembly cannot inspect. */
+// Shell variables set exactly once, to a literal, in the shell code of a
+// file: `U="http://198.51.100.7/pkg.tgz"` then `npm install "$U"` is an
+// install from that address. A variable set twice, computed, or read is left
+// unknown. Needs the bash parser (prepareShellFacts); without it, none.
+function shellConstants(text: string): Map<string, string> {
+  const consts = new Map<string, string>();
+  if (!text.includes("$") || !text.includes("=") || !shellFactsReady()) return consts;
+  let facts;
+  try { facts = shellFacts(text); } catch { return consts; }
+  const seen = new Map<string, number>();
+  for (const command of facts.commands) {
+    for (const a of command.assignments) {
+      seen.set(a.name, (seen.get(a.name) ?? 0) + 1);
+      const value = wordLiteral(a.value);
+      if (value !== undefined && value !== "" && !value.includes("\n")) consts.set(a.name, value);
+    }
+    // `read U`, `for U in ...`: set at run time.
+    if (command.name && ["read", "mapfile", "readarray", "getopts"].includes(wordLiteral(command.name) ?? "")) for (const arg of command.args) { const n = wordLiteral(arg); if (n) seen.set(n, 2); }
+  }
+  for (const [name, count] of seen) if (count !== 1) consts.delete(name);
+  return consts;
+}
+
+const identifierChar = (c: string | undefined) => !!c && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
+const SHELL_SAFE = (value: string) => ![..." \t;|&()<>`'\"\\$*?[#~"].some((c) => value.includes(c));
+
+// $NAME and ${NAME} outside single quotes, for a known constant whose value
+// needs no quoting.
+function substituteConstants(line: string, consts: Map<string, string>): string {
+  if (!consts.size || !line.includes("$")) return line;
+  let out = "";
+  let single = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "'" ) single = !single;
+    if (c !== "$" || single) { out += c; continue; }
+    let j = i + 1;
+    const braced = line[j] === "{";
+    if (braced) j++;
+    let name = "";
+    while (identifierChar(line[j])) name += line[j++];
+    if (braced && line[j] !== "}") { out += c; continue; }
+    const value = consts.get(name);
+    if (!name || value === undefined || !SHELL_SAFE(value)) { out += c; continue; }
+    out += value;
+    i = braced ? j : j - 1;
+  }
+  return out;
+}
+
 export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false): RuntimeCoverage {
   content = stripBom(content);
   const result: RuntimeCoverage = { issues: [], downloads: [], executedFiles: [], instructionFiles: [] };
@@ -430,6 +480,12 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       if (block.closed) fenceLines.set(block.lineEnd - 1, { open: false, char, language: "" });
     }
   }
+  // The shell code of this file, for constants: shell and unlabeled fences in
+  // markdown, the whole text of a shell script.
+  const shellCode = markdown
+    ? parseFences(content).filter((b) => b.info === "" || SHELL_FENCE.test(b.info)).map((b) => b.content).join("\n")
+    : code || dataFile ? "" : content;
+  const consts = shellConstants(shellCode);
   let heredoc: string | undefined;
   const download = (target: string, line: number) => {
     if (target === "-") return;
@@ -495,6 +551,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     return false;
   };
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
+    if (shell && !prose) text = substituteConstants(text, consts);
     const tokens = shell ? tokenize(text) : [];
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
