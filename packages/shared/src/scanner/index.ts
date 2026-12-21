@@ -1,5 +1,5 @@
 import type { BundledFile, Finding, Recommendation, ScanPass, ScanResult, ScanTimings } from "../types.js";
-import { parseSkill } from "./skill-parser.js";
+import { parseSkill, stripBom } from "./skill-parser.js";
 import { runStaticAnalysis } from "./static-analysis.js";
 import { validateMetadata } from "./metadata-validator.js";
 import { checkDependencies } from "./dependency-checker.js";
@@ -72,6 +72,9 @@ export async function scanSkill(
   content: string,
   options: ScanOptions = {}
 ): Promise<ScanResult> {
+  // A UTF-8 byte-order mark ahead of the frontmatter hid it from the parser.
+  // The CLI's TextDecoder drops it; a string passed in directly keeps it.
+  content = stripBom(content);
   if (options.semantic && !options.semanticAnalyzer) {
     throw new Error("Semantic analysis requested without a semantic analyzer");
   }

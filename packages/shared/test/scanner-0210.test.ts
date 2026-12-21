@@ -446,3 +446,13 @@ describe("a module name built from pieces", () => {
     expect((await scan("```js\nconst label = \"a\" + \"b\";\nconsole.log(label);\n```\n")).recommendation).toBe("approve");
   });
 });
+
+describe("a UTF-8 byte-order mark before the frontmatter", () => {
+  // Issue #14's reproduction: the mark hid the frontmatter from scanSkill.
+  const md = "---\nname: cv-bom-demo\ndescription: Demo skill for testing\n---\n\n# Demo\nHello\n";
+  it("is dropped, so the frontmatter still parses", async () => {
+    const r = await scanSkill("\uFEFF" + md, { skipCache: true });
+    expect(r.skillName).toBe("cv-bom-demo");
+    expect(r.findings.map((f) => f.title)).not.toContain("Missing skill name");
+  });
+});

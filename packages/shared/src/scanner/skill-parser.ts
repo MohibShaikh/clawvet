@@ -85,7 +85,11 @@ export function parseSimpleFrontmatter(raw: string): Record<string, unknown> | u
  * inside each prose file on its own, so a fence left open in one file cannot
  * swallow the next one, and code files contribute none.
  */
+/** Drop a leading UTF-8 byte-order mark, which editors on Windows often add. */
+export const stripBom = (text: string) => text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+
 export function parseSkill(content: string, files: BundledFile[] = [], precomputedLines?: string[]): ParsedSkill {
+  content = stripBom(content);
   let frontmatter: SkillFrontmatter = {};
   let body = content;
 
