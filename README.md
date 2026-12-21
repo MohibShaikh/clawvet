@@ -185,7 +185,7 @@ Static gate, default profile, in the same sandbox. Measured once on commit `7b8c
 | MalSkillBench test half: prompt-injection / code-injection / mixed attacks stopped | 38.8% / **84.5%** / **89.4%** | **43.6%** / 82.2% / 85.4% |
 | Rug-pull test half, gate + diff: code-injection / prompt-injection pairs caught | **93.5%** / 45.5% | 91.9% / **48.5%** |
 
-After that run, a re-audit found ways round the new missing-script note and other gaps; the twelve fixes since then are measured on the tuning sets below, where they stopped 10 more benign MalSkillBench skills (0.5 points) and 3 more attacks. The prompt-injection gain is less than half the tuning-set gain: one rule matched the tuning set's wording, and dropping the missing-script stop cost more prompt-injection catches here.
+After that run, two re-audits found ways round the new missing-script note and other gaps. The fixes since then are measured on the tuning sets below, where they stopped 18 more benign MalSkillBench skills (1.0 point) and 14 more attacks. The prompt-injection gain is less than half the tuning-set gain: one rule matched the tuning set's wording, and dropping the missing-script stop cost more prompt-injection catches here.
 
 ### 0.21.0 on the tuning sets
 
@@ -195,13 +195,13 @@ Measured with `scripts/bench-scoreboard.mjs` in the same sandbox, against 0.20.1
 |---|---|---|
 | SkillTrustBench (3,564 cases): malicious recall | 0.831 | **0.899** |
 | SkillTrustBench: accuracy | 0.689 | **0.733** |
-| SkillTrustBench: normal skills flagged | 20.6% | **14.9%** |
-| MalSkillBench tune half: benign skills stopped (1,961) | 30.4% | **15.1%** |
+| SkillTrustBench: normal skills flagged | 20.6% | **15.1%** |
+| MalSkillBench tune half: benign skills stopped (1,961) | 30.4% | **15.6%** |
 | MalSkillBench: prompt-injection attacks stopped | 36.6% | **47.9%** |
-| MalSkillBench: code-injection attacks stopped | **84.1%** | 82.0% |
-| MalSkillBench: mixed attacks stopped | **90.8%** | 87.8% |
+| MalSkillBench: code-injection attacks stopped | **84.1%** | 83.0% |
+| MalSkillBench: mixed attacks stopped | **90.8%** | 89.5% |
 | MalSkillBench: code-injection attacks blocked | 70.3% | 70.3% |
-| ClawHub (941 benign versions): stopped / blocked | 31.5% / 15.7% | **25.5%** / 15.7% |
+| ClawHub (941 benign versions): stopped / blocked | 31.5% / 15.7% | **25.8%** / 15.7% |
 
 Most of the drop in benign skills stopped comes from no longer asking about a script a skill names but does not ship, unless the skill also fetches something. The attacks this lets through were stopped only by that missing script; their payload went undetected either way. No block rate went down, and `--strict` still blocks a missing script.
 
