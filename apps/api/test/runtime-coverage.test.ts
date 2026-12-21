@@ -57,6 +57,14 @@ describe("runtime inspection boundaries", () => {
     "import importlib\nm = importlib.import_module('pty')\nm.__dict__['spawn']('/bin/sh')",
     "m = __import__('os')\nx = m\nx.system('id')",
     "m = __import__('os')\ngetattr(m, 'system')('id')",
+    // The namespace reached on the spot, posix_spawn, a second kept module.
+    "__import__('os').__dict__['system']('id')",
+    "import sys; sys.modules['os'].__dict__['system']('id')",
+    "m = __import__('os').__dict__; m['system']('id')",
+    "m = __import__('os'); m.__getattribute__('system')('id')",
+    "import os; os.__getattribute__('system')('id')",
+    "a = __import__('os'); b = __import__('os')\nprint(a.getcwd())\nb.system('id')",
+    "m = __import__('os'); m.posix_spawn('/bin/sh', ['/bin/sh'], {})",
   ])("an os or subprocess call reached indirectly is a process call: %s", (source) => {
     expect(inspectRuntimeCoverage(source).issues.map((i) => i.rule)).toContain("process");
   });
@@ -68,6 +76,12 @@ describe("runtime inspection boundaries", () => {
     "import os\nos = __import__('os')\nprint(os.path.join('a', 'b'))",
     "m = importlib.import_module('os')\nprint(m.getcwd())",
     "m = __import__('os'); print(m.environ['HOME'])",
+    // Comments, strings, rebinding and tests of the name are not uses.
+    "m = __import__('os')\n# Use m for path ops\nprint(m.getcwd())",
+    "os = __import__('os')\nprint('running on os')\nprint(os.path.join('a', 'b'))",
+    "m = __import__('os')\nm = None",
+    "m = __import__('os')\nprint(f'mod={m}')\nprint(m.getcwd())",
+    "m = __import__('os')\nif m:\n    print(m.getcwd())",
   ])("an indirect import that runs nothing is not: %s", (source) => {
     expect(inspectRuntimeCoverage(source).issues.map((i) => i.rule)).not.toContain("process");
   });
@@ -156,6 +170,11 @@ describe("runtime inspection boundaries", () => {
     "npm -g config set registry https://registry.npmjs.org/",
   ])("leaves named https, loopback and registry installs alone: %s", (source) => {
     expect(rules(source)).not.toContain("untrusted-package-source");
+  });
+
+  it("does not read prose after a code block as a use of a kept module", () => {
+    const md = "```python\nm = __import__('os')\nprint(m.getcwd())\n```\n\nDistance is measured in m for clarity.\n";
+    expect(inspectRuntimeCoverage(md, true).issues.map((i) => i.rule)).not.toContain("process");
   });
 
   it("reads pip3.12 in a prose command", () => {

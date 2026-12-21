@@ -147,14 +147,18 @@ const IMPORTED_OS_EXEC_CALL = /(?<![.\w$])(?:system|popen|execv|execve)\s*\(/;
 // `getattr(__builtins__, '__import__')('os')`, `sys.modules['os']`,
 // `importlib.import_module('os')`, or `getattr(os, 'system')`. Each is
 // `os.system(...)` at runtime, so it gets the same rule.
-const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn(?:[lv]p?e?)?|run|call|check_call|check_output|Popen|getoutput|getstatusoutput)`;
+const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn(?:[lv]p?e?)?|posix_spawnp?|run|call|check_call|check_output|Popen|getoutput|getstatusoutput)`;
 // The function looked up by name counts too (`fn = getattr(os, 'system')`,
 // `os.__dict__['system']`, `vars(os)['system']`), with or without the call on
 // the same line. `__import__('os').path.join` uses the module on the spot for
 // something else and is not matched.
 const LOADED_BY_NAME = String.raw`(?:__import__["']?\s*(?:\)\s*)?\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]`;
+// The module's namespace reached on the spot: __import__('os').__dict__[...],
+// os.__getattribute__('system').
+const NAMESPACE_ATTR = String.raw`(?:__dict__|__getattribute__)`;
 const INDIRECT_PROCESS_CALL = new RegExp(
-  String.raw`${LOADED_BY_NAME}\s*\.\s*${EXEC_ATTR}\s*\(` +
+  String.raw`${LOADED_BY_NAME}\s*\.\s*(?:${EXEC_ATTR}\s*\(|${NAMESPACE_ATTR}\b)` +
+    String.raw`|\b(?:os|subprocess|pty)\s*\.\s*__getattribute__\s*\(` +
     String.raw`|\bgetattr\s*\(\s*(?:os|subprocess|pty)\s*,\s*["']${EXEC_ATTR}["']` +
     String.raw`|(?:\b(?:os|subprocess|pty)\s*\.\s*__dict__|\bvars\s*\(\s*(?:os|subprocess|pty)\s*\))\s*\[\s*["']${EXEC_ATTR}["']`,
 );
@@ -167,11 +171,26 @@ const KEPT_BY_NAME = new RegExp(String.raw`(?:\b([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_
 // attribute (m.path.join, m.getcwd()) for it not to count. A process
 // function (called or not: `f = m.system`), m.__dict__, or m used bare
 // (`vars(m)`, `x = m`, `getattr(m, ...)`) reaches os.system some other way.
-const EXEC_ATTR_ONLY = new RegExp(String.raw`^${EXEC_ATTR}$`);
+// Read in code with strings and comments removed: "# use m for paths" or
+// print(f"{m}") is not a use. Rebinding the name (`m = None`) and testing it
+// (`if m:`, `m is None`) do not reach the module's functions either.
+const EXEC_ATTR_ONLY = new RegExp(String.raw`^(?:${EXEC_ATTR}|${NAMESPACE_ATTR})$`);
+const CODE_STRING = /(?:\b[rbfuRBFU]{1,2})?(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")/g;
+const LINE_COMMENT = /(?:#|\/\/).*$/gm;
+const NOT_A_USE_AFTER = /^\s*(?:=(?!=)|:|==|!=|\bis\b|\band\b|\bor\b|\bif\b|\belse\b|$)/;
+const NOT_A_USE_BEFORE = /\b(?:if|elif|while|not|del)\s+$/;
 function keptModuleRuns(name: string, later: string): boolean {
-  for (const use of later.matchAll(new RegExp(String.raw`(?<![\w.])${name}\b(\s*\.\s*(\w+))?`, "g"))) {
+  const code = later.replace(CODE_STRING, '""').replace(LINE_COMMENT, "");
+  for (const use of code.matchAll(new RegExp(String.raw`(?<![\w.])${name}\b(\s*\.\s*(\w+))?`, "g"))) {
     const attr = use[2];
-    if (!attr || attr === "__dict__" || EXEC_ATTR_ONLY.test(attr)) return true;
+    if (attr) {
+      if (EXEC_ATTR_ONLY.test(attr)) return true;
+      continue;
+    }
+    const before = code.slice(Math.max(0, use.index! - 20), use.index!);
+    const after = code.slice(use.index! + use[0].length, use.index! + use[0].length + 20);
+    if (NOT_A_USE_BEFORE.test(before) || NOT_A_USE_AFTER.test(after)) continue;
+    return true;
   }
   return false;
 }
@@ -462,11 +481,16 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     prose = []; proseLength = 0;
   };
   const keptForProcess = (text: string, index: number): boolean => {
-    const kept = KEPT_BY_NAME.exec(text);
-    if (!kept) return false;
-    // Uses after the assignment: the rest of its line, then every later line.
-    const after = text.slice(kept.index + kept[0].length);
-    return !kept[1] || keptModuleRuns(kept[1], [after, ...lines.slice(index + 1)].join("\n"));
+    // Every kept module on the line: a harmless first one cannot hide a second.
+    for (const kept of text.matchAll(new RegExp(KEPT_BY_NAME.source, "g"))) {
+      if (!kept[1]) return true;
+      // Uses after the assignment: the rest of its line, then the lines up to
+      // the end of its code block, not the prose after it.
+      const rest: string[] = [];
+      for (let k = index + 1; k < lines.length && !/^\s*(?:`{3,}|~{3,})/.test(lines[k]); k++) rest.push(lines[k]);
+      if (keptModuleRuns(kept[1], [text.slice(kept.index! + kept[0].length), ...rest].join("\n"))) return true;
+    }
+    return false;
   };
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
     const tokens = shell ? tokenize(text) : [];
@@ -821,6 +845,11 @@ export const REGEXES: Record<string, RegExp> = {
   IMPORTED_OS_EXEC_CALL,
   INDIRECT_PROCESS_CALL,
   KEPT_BY_NAME,
+  EXEC_ATTR_ONLY,
+  CODE_STRING,
+  LINE_COMMENT,
+  NOT_A_USE_AFTER,
+  NOT_A_USE_BEFORE,
   REMOTE_IMPORT_FROM,
   REMOTE_IMPORT_BARE,
   DOWNLOADER_WORD,
