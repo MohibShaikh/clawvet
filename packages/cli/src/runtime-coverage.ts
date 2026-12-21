@@ -74,6 +74,10 @@ function installs(tokens: Token[], from: number): boolean {
   }
   return false;
 }
+function hasWord(tokens: Token[], from: number, word: string): boolean {
+  for (let a = from; a < tokens.length && !tokens[a].operator; a++) if (tokens[a].value === word) return true;
+  return false;
+}
 // A registry set by environment or config rather than a flag:
 // `PIP_INDEX_URL=http://203.0.113.7/simple pip install x`, `export NPM_CONFIG_REGISTRY=...`.
 const SOURCE_ENV = /^(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:EXTRA_)?INDEX_URL|UV_DEFAULT_INDEX|NPM_CONFIG_REGISTRY|YARN_REGISTRY|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY)=(.+)$/i;
@@ -481,13 +485,14 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           (/^(?:npm|pnpm|yarn|bun)$/.test(command) && /^(?:dlx|exec|x)$/.test(next)) ||
           (command === "pipx" && next === "run")) {
         add(lineNumber, "fetch-and-run-package");
-      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*(?:\.\d+)?)$/.test(command) && next === "config") {
-        // `npm config set registry URL`, `pip config set global.index-url URL`.
-        for (let a = i + 2; a < tokens.length && !tokens[a].operator; a++) {
+      } else if (/^(?:npm|pnpm|yarn|bun|uv|pip\d*(?:\.\d+)?)$/.test(command) && hasWord(tokens, i + 1, "config")) {
+        // `npm config set registry URL`, `pip config set global.index-url URL`,
+        // with global flags anywhere before (`npm -g config set ...`).
+        for (let a = i + 1; a < tokens.length && !tokens[a].operator; a++) {
           const rule = packageSourceRule(tokens[a].value);
           if (rule) { add(lineNumber, rule); break; }
         }
-      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*(?:\.\d+)?)$/.test(command) && installs(tokens, i + 1)) {
+      } else if (/^(?:npm|pnpm|yarn|bun|uv|pip\d*(?:\.\d+)?)$/.test(command) && installs(tokens, i + 1)) {
         let fromUrl = false;
         let sourceRule: RuleId | undefined;
         // Flags can come before the verb: `pip --index-url URL install x`.
