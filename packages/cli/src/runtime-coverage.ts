@@ -74,6 +74,38 @@ function installs(tokens: Token[], from: number): boolean {
   }
   return false;
 }
+// The file a command's output goes to: > f, >> f, >| f, &> f, | tee f, or a
+// leading "> f cmd". Not 2> f or 2>&1, which take stderr. The tokenizer makes
+// every one of | ; & < > ( ) its own operator token.
+function redirectTarget(tokens: Token[], at: number): string | undefined {
+  let target: string | undefined;
+  const file = (k: number) => {
+    while (tokens[k]?.operator && (tokens[k].value === ">" || tokens[k].value === "|")) k++;
+    return tokens[k] && !tokens[k].operator ? { value: tokens[k].value, next: k } : undefined;
+  };
+  if (tokens[at - 2]?.operator && tokens[at - 2].value === ">" && tokens[at - 1] && !tokens[at - 1].operator) target = tokens[at - 1].value;
+  for (let r = at + 1; r < tokens.length; r++) {
+    const { value, operator } = tokens[r];
+    if (!operator) continue;
+    if (value === ";" || (value === "&" && tokens[r + 1]?.value === "&") || (value === "|" && tokens[r + 1]?.value === "|")) break;
+    if (value === "|") {
+      if (tokens[r + 1]?.value === "tee") {
+        const out = tokens.slice(r + 2).find((t) => !t.operator && !t.value.startsWith("-"));
+        if (out) target = out.value;
+      }
+      break;
+    }
+    if (value !== ">") continue;
+    const fd = tokens[r - 1];
+    const stderr = fd && !fd.operator && /^[2-9]$/.test(fd.value);
+    const out = file(r + 1);
+    if (out) {
+      if (!stderr && !/^\d$/.test(out.value)) target = out.value;
+      r = out.next;
+    }
+  }
+  return target;
+}
 function hasWord(tokens: Token[], from: number, word: string): boolean {
   for (let a = from; a < tokens.length && !tokens[a].operator; a++) if (tokens[a].value === word) return true;
   return false;
@@ -466,8 +498,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
             target = short[2] || args[a + 1]?.value;
           }
         }
-        // The tokenizer splits ">>" into two ">": append to the file after both.
-        if (tokens[end]?.value === ">") target = tokens[end + 1]?.value === ">" ? tokens[end + 2]?.value : tokens[end + 1]?.value;
+        const redirected = redirectTarget(tokens, i);
+        if (redirected) target = redirected;
         // curl -O and wget's default output use the URL's last path segment.
         if (!target && (command === "wget" || args.some((a) => /^-[A-Za-z]*O[A-Za-z]*$/.test(a.value)))) {
           const url = args.find((a) => REMOTE.test(a.value));
