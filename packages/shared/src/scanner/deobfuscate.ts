@@ -2,7 +2,7 @@ import type { Finding, SourceFile, SourceLanguage } from "../types.js";
 import { parseSkill } from "./skill-parser.js";
 import { runStaticAnalysis } from "./static-analysis.js";
 import { isCode } from "./sources.js";
-import { lineIndex } from "./lines.js";
+import { countNewlines, lineIndex } from "./lines.js";
 
 // Bounded, deterministic static literal deobfuscation pass.
 // Decodes constant base64 (shell, JS/TS, Python, PowerShell UTF-16LE), hex
@@ -249,15 +249,27 @@ function foldSource(
 ): FoldedSource | undefined {
   if (!isCode(source.language)) return undefined;
   const origLines = source.text.split("\n");
-  const lineOf = lineIndex(source.text);
-  const absLine = (index: number) => source.startLine + lineOf(index) - 1;
   let text = source.text;
   let changed = false;
+  // Each pass replaces in the text the previous one left, so offsets index
+  // that text. Every replacement keeps the newlines it replaced, so a line
+  // number there is a line number in the original.
+  let lineOf = lineIndex(text);
+  const absLine = (index: number) => source.startLine + lineOf(index) - 1;
+  const fold = (re: RegExp, replace: (whole: string, ...rest: any[]) => string) => {
+    re.lastIndex = 0;
+    lineOf = lineIndex(text);
+    text = text.replace(re, (whole: string, ...rest: any[]) => {
+      const out = replace(whole, ...rest);
+      if (out === whole) return whole;
+      const lost = countNewlines(whole) - countNewlines(out);
+      return lost > 0 ? out + "\n".repeat(lost) : out;
+    });
+  };
 
   // 1. Hex-escaped string literals ("\x63\x75\x72\x6c...")
   if (text.includes("\\x")) {
-    HEX_STRING.lastIndex = 0;
-    text = text.replace(HEX_STRING, (whole, _q: string, body: string, offset: number) => {
+    fold(HEX_STRING, (whole, _q: string, body: string, offset: number) => {
       if (!body.includes("\\x")) return whole;
       const res = decodeHexEscapes(body);
       if (!res) return whole;
@@ -269,8 +281,7 @@ function foldSource(
 
   // 2. String.fromCharCode(99, 117, 114, 108)
   if (text.includes("fromCharCode")) {
-    JS_FROM_CHAR_CODE.lastIndex = 0;
-    text = text.replace(JS_FROM_CHAR_CODE, (whole, argList: string, offset: number) => {
+    fold(JS_FROM_CHAR_CODE, (whole, argList: string, offset: number) => {
       const nums = argList.split(",").map((s) => Number(s.trim()));
       const res = decodeCharCodes(nums);
       if (!res) return whole;
@@ -290,24 +301,20 @@ function foldSource(
       addDecoded(decodedOut, findings, budget, res, source, absLine(offset), "charcode", source.language, true);
       return JSON.stringify(res);
     };
-    PY_CHR_JOIN.lastIndex = 0;
-    text = text.replace(PY_CHR_JOIN, (whole, _q: string, offset: number) => foldChr(whole, offset));
-    PY_CHR_CONCAT.lastIndex = 0;
-    text = text.replace(PY_CHR_CONCAT, (whole, offset: number) => foldChr(whole, offset));
+    fold(PY_CHR_JOIN, (whole, _q: string, offset: number) => foldChr(whole, offset));
+    fold(PY_CHR_CONCAT, (whole, offset: number) => foldChr(whole, offset));
   }
 
   // 4. Constant JS/TS Buffer.from("...", "base64") / atob("...") / Buffer.from("...", "hex")
   if (text.includes("Buffer.from")) {
-    JS_BUFFER_B64.lastIndex = 0;
-    text = text.replace(JS_BUFFER_B64, (whole, _q1: string, b64: string, _q2: string, _q3: string, offset: number) => {
+    fold(JS_BUFFER_B64, (whole, _q1: string, b64: string, _q2: string, _q3: string, offset: number) => {
       const res = decodeBase64Utf8(b64);
       if (!res) return whole;
       changed = true;
       addDecoded(decodedOut, findings, budget, res, source, absLine(offset), "base64", "shell", true);
       return JSON.stringify(res);
     });
-    JS_BUFFER_HEX.lastIndex = 0;
-    text = text.replace(JS_BUFFER_HEX, (whole, _q1: string, hex: string, _q2: string, _q3: string, offset: number) => {
+    fold(JS_BUFFER_HEX, (whole, _q1: string, hex: string, _q2: string, _q3: string, offset: number) => {
       const res = decodeHexBuffer(hex);
       if (!res) return whole;
       changed = true;
@@ -316,8 +323,7 @@ function foldSource(
     });
   }
   if (text.includes("atob")) {
-    JS_ATOB.lastIndex = 0;
-    text = text.replace(JS_ATOB, (whole, _q: string, b64: string, offset: number) => {
+    fold(JS_ATOB, (whole, _q: string, b64: string, offset: number) => {
       const res = decodeBase64Utf8(b64);
       if (!res) return whole;
       changed = true;
@@ -328,8 +334,7 @@ function foldSource(
 
   // 5. Constant Python base64.b64decode("...") / bytes.fromhex("...")
   if (text.includes("b64decode")) {
-    PY_B64.lastIndex = 0;
-    text = text.replace(PY_B64, (whole, _q: string, b64: string, offset: number) => {
+    fold(PY_B64, (whole, _q: string, b64: string, offset: number) => {
       const res = decodeBase64Utf8(b64);
       if (!res) return whole;
       changed = true;
@@ -338,8 +343,7 @@ function foldSource(
     });
   }
   if (text.includes("fromhex")) {
-    PY_HEX.lastIndex = 0;
-    text = text.replace(PY_HEX, (whole, _q: string, hex: string, offset: number) => {
+    fold(PY_HEX, (whole, _q: string, hex: string, offset: number) => {
       const res = decodeHexBuffer(hex);
       if (!res) return whole;
       changed = true;
@@ -350,8 +354,7 @@ function foldSource(
 
   // 6. Simple string literal concatenations ('cu' + 'rl' + ' ev' -> "curl ev")
   if (text.includes("+") && (source.language === "javascript" || source.language === "typescript" || source.language === "python")) {
-    STRING_CONCAT.lastIndex = 0;
-    text = text.replace(STRING_CONCAT, (whole) => {
+    fold(STRING_CONCAT, (whole) => {
       const pieces = [...whole.matchAll(/(['"])([^'"\\\n]{1,64})\1/g)].map((m) => m[2]);
       if (pieces.length < 2) return whole;
       // Only fold when pieces look split (at least one short piece <= 8 chars or >= 3 pieces).
@@ -445,7 +448,10 @@ export function deobfuscateSources(sources: SourceFile[], rawContent = ""): Deob
       const nestedDecoded: DecodedPayload[] = [];
       const nestedFindings: Finding[] = [];
       extractStandalonePayloads(syntheticChild, nestedDecoded, nestedFindings, budget);
-      foldSource(syntheticChild, nestedDecoded, nestedFindings, budget);
+      // A decoded payload's own concatenations and escapes, folded: later
+      // passes read the folded text in its place ("cu" + "rl ... | ba" + "sh").
+      const foldedChild = foldSource(syntheticChild, nestedDecoded, nestedFindings, budget);
+      if (foldedChild) decoded[i] = { ...child, source: { ...child.source, text: foldedChild.source.text } };
       // Map nested payloads & findings back to the root origin line in the skill.
       for (const n of nestedDecoded) {
         decoded.push({
