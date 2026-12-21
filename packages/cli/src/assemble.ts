@@ -170,12 +170,24 @@ const SHELL_SETUP = /(?:^|\/)bin\/activate(?:\.(?:fish|csh|ps1))?$/;
 // code the skill ships, so it is only missing code if the skill also writes to
 // a startup file: then `source ~/.bashrc` runs whatever was appended. On 945
 // ClawHub versions, 37 were warned only for sourcing one, and 35 never wrote.
-const STARTUP_FILE = /^(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)$/;
+const STARTUP_NAMES = "bashrc|zshrc|profile|bash_profile|zprofile|zshenv|zlogin|bash_login";
+const STARTUP_FILE = new RegExp(String.raw`^(?:~|\$HOME|\$\{HOME\})\/\.(?:${STARTUP_NAMES})$`);
+// The same file however the path is spelled: ~//.bashrc, $HOME/./.bashrc,
+// /home/user/.bashrc.
+const STARTUP_PATH = String.raw`(?:~|\$HOME|\$\{HOME\}|\/home\/[\w.-]+|\/root)\/+(?:\.\/+)*\.(?:${STARTUP_NAMES})\b`;
 // Each gap is bounded: an unbounded lazy gap rescans to the end of the line
 // from every `cp`/`mv`/..., which is quadratic on one long line. A quoted
 // argument can hold "&" or ";" (sed -i '$a ~/.x &' ~/.bashrc).
 const WRITE_GAP = String.raw`(?:[^\n|;&'"]|'[^'\n]{0,200}'|"[^"\n]{0,200}"){0,200}?`;
-const STARTUP_WRITE = new RegExp(String.raw`(?:>>?|\btee\b${WRITE_GAP}|\bsed\s+(?:-i\b|--in-place\b)${WRITE_GAP}|\bcp\b${WRITE_GAP}|\bmv\b${WRITE_GAP}|\bln\b${WRITE_GAP})\s*["']?(?:~|\$HOME|\$\{HOME\})\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|zshenv|bash_login)\b`);
+const STARTUP_WRITE = new RegExp(String.raw`(?:>>?|\btee\b${WRITE_GAP}|\bsed\s+(?:-i\b|--in-place\b)${WRITE_GAP}|\bcp\b${WRITE_GAP}|\bmv\b${WRITE_GAP}|\bln\b${WRITE_GAP})\s*["']?${STARTUP_PATH}`);
+// Past the bounded gap, or a writer the form above does not know: a line that
+// names a startup file and writes with tee, cp, mv, ln, dd, sed -i (the flag
+// anywhere), or a file API. Not `install` or a bare `>`: "after install,
+// source ~/.bashrc" and `2>/dev/null` are ordinary next to a source.
+const STARTUP_LINE_NAME = new RegExp(STARTUP_PATH + String.raw`|["']\.(?:${STARTUP_NAMES})["']`);
+const STARTUP_LINE_WRITER = /\b(?:tee|cp|mv|ln)\b|\bdd\b[^\n]{0,200}?\bof=|\bsed\b[^\n]{0,200}?\s(?:-[A-Za-z]*i\b|--in-place\b)|\bopen\s*\(|\b(?:write|append)File(?:Sync)?\b|\bwrite_text\b/;
+const writesStartupLine = (text: string) => STARTUP_LINE_NAME.test(text) &&
+  text.split("\n").some((line) => STARTUP_LINE_NAME.test(line) && STARTUP_LINE_WRITER.test(line));
 
 // "/path/to/script.py" and "/Users/..." are documentation placeholders, not locations.
 const PLACEHOLDER_PATH = /^\/(?:path\/to|your|absolute\/path)\/|\/\.\.\.(?:\/|$)/i;
@@ -521,7 +533,7 @@ export function assembleSkill(
   for (let index = 0; index < queue.length; index++) {
     const source = queue[index];
     const { text, selfAnchored } = scriptRelative(source.text.replace(SKILL_ROOT, ""));
-    writesStartup ||= STARTUP_WRITE.test(text);
+    writesStartup ||= STARTUP_WRITE.test(text) || writesStartupLine(text);
     const isMarkdown = MARKDOWN_FILE.test(source.path);
     const isCodeFile = CODE_FILE.test(source.path) || HTML_FILE.test(source.path);
     const isDataFile = DATA_FILE.test(source.path) && !RUNS_ON_INSTALL.test(source.path);
@@ -687,6 +699,8 @@ export const REGEXES: Record<string, RegExp> = {
   SHELL_SETUP,
   STARTUP_FILE,
   STARTUP_WRITE,
+  STARTUP_LINE_NAME,
+  STARTUP_LINE_WRITER,
   PLACEHOLDER_PATH,
   MARKDOWN_FILE,
   HTML_FILE,

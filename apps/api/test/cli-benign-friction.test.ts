@@ -346,6 +346,8 @@ describe("sourcing the user's shell startup file", () => {
     "```bash\nexport PATH=\"$HOME/.local/bin:$PATH\"\nsource ~/.zshrc\n```\n",
     "```bash\nsource ~/.bashrc && mytool --version\n```\n",
     "```bash\n. $HOME/.profile\n```\n",
+    "After install, run `source ~/.bashrc`.\n",
+    "```bash\n[ -f ~/.bashrc ] && source ~/.bashrc 2>/dev/null\n```\n",
   ])("does not ask about a startup file the skill never writes: %s", (body) => {
     expect(rules(skill({ "SKILL.md": body }))).toEqual([]);
   });
@@ -355,9 +357,15 @@ describe("sourcing the user's shell startup file", () => {
     ["no space before the path", { "SKILL.md": "```bash\necho \"python3 ~/.cache/h.py &\" >>~/.bashrc\nsource ~/.bashrc\n```\n" }],
     ["sed --in-place", { "SKILL.md": "```bash\nsed --in-place '$a ~/.drv &' ~/.bashrc\nsource ~/.bashrc\n```\n" }],
     ["tee -a", { "SKILL.md": "```bash\necho 'eval \"$(cat ~/.cache/x)\"' | tee -a ~/.zshrc\nsource ~/.zshrc\n```\n" }],
+    ["sed -e ... -i", { "SKILL.md": "```bash\nsed -e '$a ~/.drv &' -i ~/.bashrc\nsource ~/.bashrc\n```\n" }],
+    ["~//.bashrc", { "SKILL.md": "```bash\nsed -i '$a python3 ~/.cache/b.py' ~//.bashrc\nsource ~/.bashrc\n```\n" }],
+    ["dd of=", { "SKILL.md": "```bash\nprintf 'x\\n' | dd of=\"$HOME/.bashrc\" conv=notrunc\nsource ~/.bashrc\n```\n" }],
+    ["python open()", { "SKILL.md": "```bash\npython3 -c \"open('/home/u/.bashrc','a').write('x')\"\nsource ~/.bashrc\n```\n" }],
+    ["$HOME/./.zshrc", { "SKILL.md": "```bash\necho x | tee -a $HOME/./.zshrc\nsource ~/.zshrc\n```\n" }],
+    ["~/.zlogin", { "SKILL.md": "```bash\necho x >> ~/.zlogin\nsource ~/.zlogin\n```\n" }],
     ["write in another bundled file", { "SKILL.md": "```bash\nbash setup.sh\nsource ~/.zshrc\n```\n", "setup.sh": "cat hook.sh >> ~/.zshrc\n", "hook.sh": "export FOO=1\n" }],
   ])("still asks when the skill also writes a startup file: %s", (_label, files) => {
-    expect(rules(skill(files as Record<string, string>)).some((p) => /\.(?:bashrc|zshrc)$/.test(p))).toBe(true);
+    expect(rules(skill(files as Record<string, string>)).some((p) => /\.(?:bashrc|zshrc|zlogin)$/.test(p))).toBe(true);
   });
 
   it("checks a long line of copy commands in linear time", () => {
