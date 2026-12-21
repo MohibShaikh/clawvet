@@ -61,6 +61,8 @@ export interface CommandFact {
   stdin?: Stdin;
   /** Files the command's output is redirected into: `> f`, `>> f`, `&> f`. */
   writes?: Word[];
+  /** Every redirect destination word, `>& /dev/tcp/...` and `< f` included. */
+  redirects?: Word[];
   /** Which pipeline and which stage of it, counting from 0. */
   pipeline?: { id: number; stage: number };
   /** The `$(...)`, backquote or `<(...)` this command runs inside; its id matches the dynamic piece it produces. */
@@ -264,6 +266,7 @@ interface Context {
   /** For the command this node is, not for commands below it. */
   stdin?: Stdin;
   writes?: Word[];
+  redirects?: Word[];
   pipeline?: { id: number; stage: number };
   inside?: { id: number; kind: string };
 }
@@ -275,7 +278,8 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
   const named = node.namedChildren.filter((c): c is Node => c !== null);
   const { scope, background } = ctx;
   const where = { ...(ctx.pipeline ? { pipeline: ctx.pipeline } : {}), ...(ctx.inside ? { inside: ctx.inside } : {}) };
-  const below: Context = { scope, background, ...where };
+  // Output redirected for a group (`{ a; b; } > f`) is the output of every command in it.
+  const below: Context = { scope, background, ...where, ...(ctx.writes ? { writes: ctx.writes } : {}) };
   switch (node.type) {
     case "command": {
       const nameNode = node.childForFieldName("name");
@@ -285,7 +289,7 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
       const here = named.find((c) => c.type === "herestring_redirect");
       const content = here?.namedChildren.find((c) => c && c.type !== "file_descriptor");
       const input: Stdin | undefined = here ? { kind: "herestring", ...(content ? { text: wordOf(content) } : {}) } : ctx.stdin;
-      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, ...(input ? { stdin: input } : {}), ...(ctx.writes ? { writes: ctx.writes } : {}), ...where, scope, line });
+      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, ...(input ? { stdin: input } : {}), ...(ctx.writes ? { writes: ctx.writes } : {}), ...(ctx.redirects ? { redirects: ctx.redirects } : {}), ...where, scope, line });
       break;
     }
     case "declaration_command": {
@@ -324,12 +328,15 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
       // the files its output goes to. `2>` and `>&` move a stream, not a file.
       let input = ctx.stdin;
       const writes: Word[] = [];
+      const redirects: Word[] = [];
       for (const r of named) {
         if (r.type === "file_redirect") {
           const op = r.children.find((c) => c && !c.isNamed)?.type ?? "";
           const descriptor = r.namedChildren.find((c) => c?.type === "file_descriptor")?.text;
           const dest = r.childForFieldName("destination");
-          if (dest && (op === ">" || op === ">>" || op === ">|" || op === "&>" || op === "&>>") && (descriptor === undefined || descriptor === "1")) writes.push(wordOf(dest));
+          if (dest) redirects.push(wordOf(dest));
+          // Any descriptor: `2> f` and `3>> f` write to f too. `>&` moves a stream.
+          if (dest && descriptor !== "" && (op === ">" || op === ">>" || op === ">|" || op === "&>" || op === "&>>" || op === "<>")) writes.push(wordOf(dest));
         }
         if (r.type === "heredoc_redirect") input = { kind: "heredoc", text: heredocText(r) };
         else if (r.type === "herestring_redirect") {
@@ -340,7 +347,7 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
       const body = node.childForFieldName("body");
       for (const child of node.children) {
         if (!child) continue;
-        visit(child, child.id === body?.id ? { ...below, ...(input ? { stdin: input } : {}), ...(writes.length ? { writes } : {}) } : below, depth + 1, facts);
+        visit(child, child.id === body?.id ? { ...below, ...(input ? { stdin: input } : {}), ...(writes.length ? { writes } : {}), ...(redirects.length ? { redirects } : {}) } : below, depth + 1, facts);
       }
       return;
     }

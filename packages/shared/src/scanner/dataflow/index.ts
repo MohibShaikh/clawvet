@@ -23,7 +23,7 @@ const frontendFor = (source: SourceFile) =>
 // An unlabeled fence is read as the language whose grammar parses it with the
 // fewest errors, among those whose prefilter says it could hold a finding.
 // Ties go to shell, the most common unlabeled code in a skill.
-const GUESSES: DataflowFrontend[] = [shellFrontend, pythonFrontend, javascriptFrontend];
+const GUESSES: DataflowFrontend[] = [shellFrontend, pythonFrontend, javascriptFrontend, typescriptFrontend];
 async function guessFrontend(source: SourceFile): Promise<DataflowFrontend | undefined> {
   const candidates = GUESSES.filter((f) => !f.mayFind || f.mayFind(source.text) || (f === shellFrontend && shellRulesMayMatch(source.text)));
   if (candidates.length <= 1) return candidates[0];
@@ -81,7 +81,10 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
   let redone: SourceFile | undefined;
   for (let index = 0; index < sources.length; index++) {
     const source = sources[index];
+    // The guess parses the fence once per candidate grammar; that time counts.
+    const guessing = performance.now();
     const frontend = source.unlabeled ? await guessFrontend(source) : frontendFor(source);
+    if (source.unlabeled) remaining -= performance.now() - guessing;
     if (!frontend) continue;
     // Shapes read from the shell facts (facts/rules.ts), ahead of the
     // prefilter: `rm -rf ~/` names no sink the dataflow engine knows.

