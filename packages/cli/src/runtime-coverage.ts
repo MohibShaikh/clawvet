@@ -65,15 +65,18 @@ const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 // certificate): every SkillTrustBench case it caught used one. Plain http to a
 // named host can be a real mirror (`-i http://mirrors.aliyun.com/pypi/simple/`
 // on a benign skill), so that only asks. This machine is neither.
-// The first word after the command that is not a flag or a source flag's value.
-function subcommand(tokens: Token[], from: number): string {
+// Whether the command installs: `install` anywhere among its words, since
+// global flags with values come first (`pip --timeout 5 install`,
+// `npm --prefix /tmp install`) and knowing which flags take one is a losing list.
+function installs(tokens: Token[], from: number): boolean {
   for (let a = from; a < tokens.length && !tokens[a].operator; a++) {
-    const value = tokens[a].value;
-    if (SOURCE_FLAG.test(value)) { a++; continue; }
-    if (!value.startsWith("-")) return value;
+    if (/^(?:install|add|i)$/.test(tokens[a].value)) return true;
   }
-  return "";
+  return false;
 }
+// A registry set by environment or config rather than a flag:
+// `PIP_INDEX_URL=http://203.0.113.7/simple pip install x`, `export NPM_CONFIG_REGISTRY=...`.
+const SOURCE_ENV = /^(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:EXTRA_)?INDEX_URL|UV_DEFAULT_INDEX|NPM_CONFIG_REGISTRY|YARN_REGISTRY|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY)=(.+)$/i;
 function packageSourceRule(value: string): RuleId | undefined {
   const m = /^(?:git\+)?(https?|ftp):\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^/:?#\s]+)/i.exec(value.replace(/^["']|["']$/g, ""));
   if (!m) return undefined;
@@ -87,7 +90,7 @@ function packageSourceRule(value: string): RuleId | undefined {
 }
 // Commands that make a prose fragment worth reading as shell. Lowercase only:
 // "Python 3 is required" and "Node version 18" are sentences, not commands.
-const PROSE_COMMAND = /^(?:curl|wget|iwr|irm|bash|sh|zsh|dash|ksh|source|node|nodejs|deno|bun|bunx|npx|npm|pnpm|yarn|pip\d*|uv|uvx|python\d*(?:\.\d+)?|ruby|perl|pwsh|powershell|cmd|eval|iex|sudo|env|exec|chmod)$|^(?:Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression)$|^\.{1,2}\//;
+const PROSE_COMMAND = /^(?:curl|wget|iwr|irm|bash|sh|zsh|dash|ksh|source|node|nodejs|deno|bun|bunx|npx|npm|pnpm|yarn|pip\d*(?:\.\d+)?|uv|uvx|python\d*(?:\.\d+)?|ruby|perl|pwsh|powershell|cmd|eval|iex|sudo|env|exec|chmod)$|^(?:Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression)$|^\.{1,2}\//;
 const IMPERATIVE = /^(?:run|execute|exec|type|paste|enter|invoke)\b\s*(?:(?:this|it|that|first|now|next|the\s+following|command)\s+)*:?\s*/i;
 // Network reads in a script. A file it writes with a literal name is treated as
 // downloaded, and correlated with later execution or instruction use.
@@ -410,6 +413,11 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
       const command = basename(token.value).toLowerCase().replace(/\.exe$/, "");
+      const sourceEnv = SOURCE_ENV.exec(token.value);
+      if (sourceEnv) {
+        const rule = packageSourceRule(sourceEnv[1]);
+        if (rule) add(lineNumber, rule);
+      }
       if (/^(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)$/.test(command)) {
         const args: Token[] = [];
         let end = i + 1;
@@ -449,7 +457,13 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           (/^(?:npm|pnpm|yarn|bun)$/.test(command) && /^(?:dlx|exec|x)$/.test(next)) ||
           (command === "pipx" && next === "run")) {
         add(lineNumber, "fetch-and-run-package");
-      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*(?:\.\d+)?)$/.test(command) && /^(?:install|add|i)$/.test(subcommand(tokens, i + 1))) {
+      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*(?:\.\d+)?)$/.test(command) && next === "config") {
+        // `npm config set registry URL`, `pip config set global.index-url URL`.
+        for (let a = i + 2; a < tokens.length && !tokens[a].operator; a++) {
+          const rule = packageSourceRule(tokens[a].value);
+          if (rule) { add(lineNumber, rule); break; }
+        }
+      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*(?:\.\d+)?)$/.test(command) && installs(tokens, i + 1)) {
         let fromUrl = false;
         let sourceRule: RuleId | undefined;
         // Flags can come before the verb: `pip --index-url URL install x`.
