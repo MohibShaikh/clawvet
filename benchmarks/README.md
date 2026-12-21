@@ -28,6 +28,13 @@ decision is a regression. A better one is a closed gap, and the test fails until
 you regenerate the file with `UPDATE_GATE_DECISIONS=1`, so the gain is locked in.
 Regenerating refuses while any decision is worse than its pin.
 
+`regex-counts.json` pins the number of regexes in each source file, checked by
+`apps/api/test/regex-ratchet.test.ts`. Code checks (runtime coverage, assembly,
+policy, dataflow, deobfuscation, capabilities, manifests, sources) are frozen. A
+new code check goes in as a parsed fact, not a regex. A prose rule can still add
+one, and its pin goes up in the same commit. Removing a regex fails the test
+until you lower the pin with `UPDATE_REGEX_COUNTS=1`.
+
 ## Why the hard negatives exist
 
 A static scanner catches almost every malicious skill, but it can't tell
