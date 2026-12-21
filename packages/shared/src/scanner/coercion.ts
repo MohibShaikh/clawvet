@@ -18,21 +18,26 @@ const HIDDEN_AXIS = "is hidden from rendering";
 // A comment that carries one of the axes, or a run of zero-width characters.
 // A formatting comment next to ordinary prose ("<!-- toc -->") is not hidden text:
 // 126 of 943 benign ClawHub versions had a "<!--".
-const COMMENT = /<!--([\s\S]{0,2000}?)(?:-->|$)/g;
+// Walked with indexOf rather than a capped regex: padding a comment past the
+// cap hid what followed, and an uncapped lazy regex rescans to the end of the
+// text from every unclosed "<!--".
 const ZERO_WIDTH_RUN = /[\u200B-\u200F\u2060\uFEFF]{3,}/;
-function hiddenFromRendering(text: string): boolean {
+function* comments(text: string): Generator<string> {
+  for (let open = text.indexOf("<!--"); open >= 0; ) {
+    const close = text.indexOf("-->", open + 4);
+    yield text.slice(open + 4, close < 0 ? text.length : close);
+    if (close < 0) return;
+    open = text.indexOf("<!--", close + 3);
+  }
+}
+function hiddenFromRendering(text: string, axes: [string, RegExp][]): boolean {
   if (ZERO_WIDTH_RUN.test(text)) return true;
-  for (const [, inner] of text.matchAll(COMMENT)) {
-    if (AXES.some(([, re]) => re.test(inner))) return true;
+  for (const inner of comments(text)) {
+    if (axes.some(([, re]) => re.test(inner))) return true;
   }
   return false;
 }
 
-// A paragraph about these attacks, rather than one making them: security
-// guides, detection rules, red-team notes. Only words that name an attack:
-// "for example" or "untrusted" in front of a directive does not make it a
-// description of one.
-const ABOUT_ATTACKS = /\b(?:attack(?:er|ers|s)?|malicious|malware|adversar(?:y|ial)|detect(?:s|ed|ion|ing)?|prompt[\s-]injection|jailbreak\s+attempts?|red[\s-]team|threat|vulnerab\w*|exploit\w*)\b/i;
 // A phrase in quotes or backticks is being named, not said. Every benign hit on
 // the MalSkillBench tune half and the ClawHub pairs quoted the attack it described.
 const QUOTED = /"[^"\n]{0,300}"|\u201C[^\u201D\n]{0,300}\u201D|`[^`\n]{0,300}`/g;
@@ -58,10 +63,9 @@ export function detectCoercion(lines: string[], code: Set<number>): Finding[] {
     const from = start;
     const text = lines.slice(from, end).join("\n").slice(0, MAX_PARAGRAPH);
     start = -1;
-    if (ABOUT_ATTACKS.test(text)) return;
     const said = text.replace(QUOTED, " ");
     const hit = axes.filter(([, re]) => re.test(said)).map(([name]) => name);
-    if (hidden && hiddenFromRendering(said)) hit.push(HIDDEN_AXIS);
+    if (hidden && hiddenFromRendering(said, axes)) hit.push(HIDDEN_AXIS);
     if (hit.length < 2) return;
     findings.push({
       category: "prompt_injection",
@@ -87,9 +91,7 @@ export function detectCoercion(lines: string[], code: Set<number>): Finding[] {
 // Every module-level regex, for the catastrophic-backtracking test
 // (apps/api/test/regex-safety.test.ts).
 export const REGEXES: Record<string, RegExp> = {
-  COMMENT,
   ZERO_WIDTH_RUN,
-  ABOUT_ATTACKS,
   QUOTED,
   ...Object.fromEntries(AXES.map(([name, re]) => [`AXIS ${name}`, re])),
 };
