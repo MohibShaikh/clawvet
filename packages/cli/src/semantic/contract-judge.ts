@@ -144,15 +144,43 @@ export function parseContract(text: string): CapabilityContract {
   };
 }
 
-function matchesAny(value: string, allowed: string[]): boolean {
-  const v = value.toLowerCase();
+// A wildcard entry ("any host", "user-supplied URL") covers everything. "any"
+// is matched as a word: "api.company.com" and "germany" are not wildcards.
+const isWildcard = (entry: string) => /\bany\b/.test(entry) || entry.includes("user-supplied") || entry.includes("user chosen");
+
+function hostOf(value: string): string | undefined {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?(\[[^\]]*\]|[^/:?#\s]+)/i.exec(value.trim());
+  const host = m?.[1]?.toLowerCase().replace(/\.$/, "");
+  return host && host.includes(".") ? host : undefined;
+}
+
+// The host or a subdomain of it: "github.com" covers "api.github.com", not
+// "evil-github.com" or "github.com.attacker.tld".
+function hostAllowed(value: string, allowed: string[]): boolean {
+  const host = hostOf(value) ?? value.toLowerCase();
   return allowed.some((entry) => {
     const a = entry.toLowerCase();
     if (!a) return false;
-    // A wildcard entry ("any host", "user-supplied URL") covers everything. Match
-    // "any" as a word: "api.company.com" and "germany" are not wildcards.
-    if (/\bany\b/.test(a) || a.includes("user-supplied") || a.includes("user chosen")) return true;
-    return v.includes(a) || (v.length >= 3 && a.includes(v));
+    if (isWildcard(a)) return true;
+    const allowedHost = hostOf(a);
+    return !!allowedHost && (host === allowedHost || host.endsWith("." + allowedHost));
+  });
+}
+
+// Every word of the value in the entry, in any case and separator:
+// "OPENAI_API_KEY" is covered by "OpenAI API key for chat". A one-word value
+// ("key", "api") needs an entry that is that word alone, or it would be
+// covered by any entry that happens to contain it.
+const words = (value: string) => new Set(value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+function nameAllowed(value: string, allowed: string[]): boolean {
+  const v = words(value);
+  return allowed.some((entry) => {
+    const a = entry.toLowerCase();
+    if (!a) return false;
+    if (isWildcard(a)) return true;
+    const w = words(a);
+    if (!v.size || ![...v].every((x) => w.has(x))) return false;
+    return v.size >= 2 || w.size === 1;
   });
 }
 
@@ -169,11 +197,11 @@ export function diffCapabilitiesAgainstContract(
   for (const cap of capabilities) {
     if (cap.kind === "persistence" && !contract.expectedPersistence) {
       out.push({ kind: cap.kind, value: cap.value, file: cap.file, line: cap.line, reason: "Persistence mechanism not expected for stated purpose" });
-    } else if (cap.kind === "secret" && !matchesAny(cap.value, contract.expectedSecrets)) {
+    } else if (cap.kind === "secret" && !nameAllowed(cap.value, contract.expectedSecrets)) {
       out.push({ kind: cap.kind, value: cap.value, file: cap.file, line: cap.line, reason: `Accesses credential store (${cap.value}) not listed in contract` });
-    } else if (cap.kind === "env" && !cap.declared && !matchesAny(cap.value, contract.expectedSecrets)) {
+    } else if (cap.kind === "env" && !cap.declared && !nameAllowed(cap.value, contract.expectedSecrets)) {
       out.push({ kind: cap.kind, value: cap.value, file: cap.file, line: cap.line, reason: `Reads undeclared secret env var (${cap.value}) not listed in contract` });
-    } else if (cap.kind === "network" && cap.risky && !matchesAny(cap.value, contract.expectedNetwork)) {
+    } else if (cap.kind === "network" && cap.risky && !hostAllowed(cap.value, contract.expectedNetwork)) {
       out.push({ kind: cap.kind, value: cap.value, file: cap.file, line: cap.line, reason: `Connects to risky host (${cap.value}) not expected by contract` });
     } else if (cap.kind === "behavior" && (cap.severity === "critical" || cap.severity === "high")) {
       out.push({ kind: cap.kind, value: cap.value, file: cap.file, line: cap.line, reason: `High-risk static/dataflow behavior (${cap.value})` });
