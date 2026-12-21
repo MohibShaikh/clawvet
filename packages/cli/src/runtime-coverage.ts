@@ -114,7 +114,7 @@ const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|run|call
 // `__import__('os').path.join` uses it on the spot for something else. So does
 // the function looked up by name (`fn = getattr(os, 'system')`,
 // `os.__dict__['system']`, `vars(os)['system']`).
-const LOADED_BY_NAME = String.raw`(?:__import__["']?\s*\)?\s*\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]`;
+const LOADED_BY_NAME = String.raw`(?:__import__["']?\s*(?:\)\s*)?\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]`;
 const INDIRECT_PROCESS_CALL = new RegExp(
   String.raw`${LOADED_BY_NAME}\s*\.\s*${EXEC_ATTR}\s*\(|${LOADED_BY_NAME}(?!\s*[.\[(])` +
     String.raw`|\bgetattr\s*\(\s*(?:os|subprocess|pty)\s*,\s*["'](?:${EXEC_ATTR}|spawn)["']` +

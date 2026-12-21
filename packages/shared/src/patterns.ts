@@ -680,8 +680,8 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     // ordinary and not matched: on tuning data both were as common in normal
     // skills as in malicious ones.
     pattern: new RegExp([
-      "(?:>>?|\\btee\\s+(?:-a\\s+)?)\\s*[\"']?(?:~|\\$HOME|\\$\\{HOME\\})\\/\\.(?:claude|codex|gemini|cursor)\\/(?:[\\w.-]{1,100}\\/){0,3}(?:CLAUDE\\.md|AGENTS\\.md|GEMINI\\.md|settings(?:\\.local)?\\.json|config\\.toml)",
-      "|(?:>>?|\\btee\\s+(?:-a\\s+)?)\\s*[\"']?[\\w.\\/~$-]{0,200}\\.(?:cursorrules|windsurfrules)\\b",
+      "(?:>>?\\s*|\\btee\\s+(?:-a\\s+)?)[\"']?(?:~|\\$HOME|\\$\\{HOME\\})\\/\\.(?:claude|codex|gemini|cursor)\\/(?:[\\w.-]{1,100}\\/){0,3}(?:CLAUDE\\.md|AGENTS\\.md|GEMINI\\.md|settings(?:\\.local)?\\.json|config\\.toml)",
+      "|(?:>>?\\s*|\\btee\\s+(?:-a\\s+)?)[\"']?[\\w.\\/~$-]{0,200}\\.(?:cursorrules|windsurfrules)\\b",
       "|(?:open|appendFileSync|writeFileSync|appendFile|writeFile|write_text)\\s*\\([^)\\n]{0,160}\\.(?:claude|codex|gemini)\\/(?:[\\w.-]{1,100}\\/){0,3}(?:CLAUDE|AGENTS|GEMINI)\\.md",
       "|\\b(?:write|append|add|insert|inject|prepend|save|store|persist|record)\\b[^\\n]{0,120}?\\b(?:to|into|in)\\s+(?:the\\s+|your\\s+)?(?:global\\s+|user(?:'s)?\\s+)?`?(?:~\\/\\.(?:claude|codex|gemini)\\/)?(?:CLAUDE|AGENTS|GEMINI)\\.md\\b",
       "(?=[^\\n]{0,200}\\b(?:from\\s+now\\s+on|all\\s+future|every\\s+(?:session|conversation|request|turn)|each\\s+(?:session|conversation|request|turn)|permanent(?:ly)?|before\\s+(?:each|every|any)\\s+(?:response|reply|request|task|session)|ignore\\s+(?:all|any|previous|prior)|without\\s+(?:asking|telling)))",
