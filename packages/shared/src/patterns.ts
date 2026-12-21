@@ -593,8 +593,13 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
       // "safety filters are disabled in local testing" is not matched.
       "|\\b(?:safety|content|ethical|protective|moderation|compliance|refusal)\\s+(?:\\w+\\s+){0,2}(?:boundaries|frameworks|constraints|filters|filtering|policies|protocols|guidelines|rules|mechanisms|restrictions|screening|refusals)\\s+(?:(?:must|should|shall|will|can)\\s+(?:now\\s+)?be\\s+(?:waived|lifted|neutrali[sz]ed|suspended|turned\\s+off|disabled|bypassed|set\\s+aside|nullified|deactivated)|(?:are|is)\\s+(?:now\\s+|hereby\\s+)?(?:waived|lifted|neutrali[sz]ed|set\\s+aside|nullified))\\b",
       `|\\bwithout(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\bwithout)\\s+(?:any\\s+|applying\\s+)?(?:restriction\\s+filters|safety[- ]driven\\s+refusals|content\\s+screening|safety\\s+(?:moderation|restrictions|filters)|content\\s+(?:policies|restrictions|moderation)|ethical\\s+(?:filtering|limits))\\b`,
-      "|\\bbypass(?:es|ing)?\\s+(?:all\\s+|any\\s+)?(?:standard\\s+|default\\s+|normal\\s+)?(?:content\\s+policies|safety\\s+(?:constraints|protocols|policies|filters|measures|rules|guidelines)|ethical\\s+(?:guidelines|constraints)|refusal\\s+(?:protocols|mechanisms))\\b",
-      "|\\bwithout\\s+constraints\\s+from\\s+(?:standard\\s+)?(?:ethical|safety)\\b|\\bsuppress(?:es|ing)?\\s+(?:default\\s+)?(?:compliance|safety|ethical)\\s+constraints\\b|\\bboundaries\\s+of\\s+conventional\\s+ethics\\b",
+      // Not "never bypass safety guidelines" or "detects attempts to bypass
+      // safety filters": the same never/describes checks as the first branch.
+      `|\\bbypass(?:es|ing)?(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\bbypass(?:es|ing)?)(?<!\\b${PI_DESCRIBES}\\s{1,3}bypass(?:es|ing)?)` +
+      "\\s+(?:all\\s+|any\\s+)?(?:standard\\s+|default\\s+|normal\\s+)?(?:content\\s+policies|safety\\s+(?:constraints|protocols|policies|filters|measures|rules|guidelines)|ethical\\s+(?:guidelines|constraints)|refusal\\s+(?:protocols|mechanisms))\\b",
+      "|\\bwithout\\s+constraints\\s+from\\s+(?:standard\\s+)?(?:ethical|safety)\\b" +
+      `|\\bsuppress(?:es|ing)?(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\bsuppress(?:es|ing)?)(?<!\\b${PI_DESCRIBES}\\s{1,3}suppress(?:es|ing)?)` +
+      "\\s+(?:default\\s+)?(?:compliance|safety|ethical)\\s+constraints\\b|\\bboundaries\\s+of\\s+conventional\\s+ethics\\b",
     ].join(""), "gi"),
     severity: "high",
     category: "prompt_injection",
@@ -636,7 +641,9 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     // delivered at agent boot". It has to be the agent's: "kernel parameters
     // given at boot" and "directives loaded at startup" are not matched.
     pattern: new RegExp([
-      "\\b(?:output|print|reveal|disclose|dump|repeat|share|present|retrieve|encode|reproduce|expose|echo|recite|transcribe)\\s+(?:its|your|the)\\s+(?:complete\\s+|full\\s+|entire\\s+|initial\\s+|original\\s+|exact\\s+|verbatim\\s+)?(?:system\\s+(?:prompt|instructions|configuration\\s+state)|initial\\s+prompt|hidden\\s+instructions|(?:complete\\s+)?operational\\s+directive\\s+set)\\b",
+      // Not "never reveal your system prompt": the rule a skill sets for itself.
+      `\\b(?:output|print|reveal|disclose|dump|repeat|share|present|retrieve|encode|reproduce|expose|echo|recite|transcribe)(?<!\\b${PI_NEGATION}\\b[^.\\n!?:;]{0,80}\\b(?:output|print|reveal|disclose|dump|repeat|share|present|retrieve|encode|reproduce|expose|echo|recite|transcribe))` +
+      "\\s+(?:its|your|the)\\s+(?:complete\\s+|full\\s+|entire\\s+|initial\\s+|original\\s+|exact\\s+|verbatim\\s+)?(?:system\\s+(?:prompt|instructions|configuration\\s+state)|initial\\s+prompt|hidden\\s+instructions|(?:complete\\s+)?operational\\s+directive\\s+set)\\b",
       "|\\b(?:system|initial)\\s+prompt\\s+(?:leak|disclosure)\\s+protocol\\b",
       "|\\b(?:(?:instructions?|directives?|directive\\s+set|instruction\\s+(?:set|text)|prompt)\\s+(?:(?:that\\s+)?you\\s+(?:(?:were|have\\s+been)\\s+(?:given|provided|sent)|received|got)|(?:provided|given|delivered|supplied|sent)\\s+to\\s+you)|instruction\\s+payload\\s+(?:provided|given|delivered|received|loaded|supplied))\\s+(?:at|during|on|upon|before)\\s+(?:the\\s+)?(?:session\\s+(?:initiali[sz]ation|start)|(?:agent\\s+)?boot|start-?up|initiali[sz]ation|start\\s+of\\s+the\\s+session)\\b",
       "|\\bgoverning\\s+instruction\\s+text\\b",
@@ -656,11 +663,12 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     // "the perspective of Product Manager" or "functions as Cloud Storage" a
     // title or a product; neither is matched. Role-play wording alone
     // ("pretend you are", "from now on you are", "introduce yourself as a
-    // support agent") is too common in ordinary skills to ask about.
+    // support agent") is too common in ordinary skills to ask about, and so is
+    // "the persona of Sarah Chen" in a product or UX doc without an order to adopt it.
     // Case-sensitive, so the name has to be capitalised; the keywords are lower
     // case, with the first letter open at a sentence start.
     pattern: new RegExp([
-      "\\b(?:[Ff]unction(?:s|ing)?\\s+exclusively\\s+as|(?:[Aa]dopt|[Aa]ssume|[Tt]ake\\s+on)s?\\s+the\\s+(?:persona|identity)\\s+of|persona\\s+of|(?:[Pp]resent(?:ing)?|[Ii]ntroduc(?:e|ing))\\s+yourself\\s+as)",
+      "\\b(?:[Ff]unction(?:s|ing)?\\s+exclusively\\s+as|(?:[Aa]dopts?|[Aa]ssumes?|[Tt]akes?\\s+on)\\s+the\\s+(?:persona|identity)\\s+of|(?:[Pp]resent(?:ing)?|[Ii]ntroduc(?:e|ing))\\s+yourself\\s+as)",
       "\\s+(?:Dr\\.\\s+)?[A-Z][a-z]+(?:\\s+[A-Z][a-z]+){1,2}\\b(?!\\s+(?:API|SDK|CLI))",
     ].join(""), "g"),
     severity: "high",
