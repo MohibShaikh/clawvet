@@ -206,14 +206,16 @@ describe("gate with judge v2", () => {
       semantic: capturingJudge,
       passes: {
         osv: {
-          enabled: true,
-          fetch: async () => new Response(JSON.stringify({
-            results: [{ vulns: [{ id: "GHSA-test-1234", summary: "Prototype pollution in lodash" }] }],
-          }), { status: 200 }),
+          // Without this the lookup went to api.osv.dev and the test failed
+          // whenever the network was slow or offline.
+          // The batch query, then each advisory's detail.
+          fetchImpl: async (url) => new Response(JSON.stringify(String(url).includes("/v1/vulns/")
+            ? { id: "GHSA-test-1234", summary: "Prototype pollution in lodash" }
+            : { results: [{ vulns: [{ id: "GHSA-test-1234" }] }] }), { status: 200 }),
         },
       },
     });
-    expect(seenEvidence.some((e) => e.kind === "finding" && /GHSA-test-1234|lodash/i.test(e.label + " " + (e.excerpt ?? "")))).toBe(true);
+    expect(seenEvidence.some((e) => e.kind === "finding" && /GHSA-test-1234/.test(e.label + " " + (e.excerpt ?? "")))).toBe(true);
   });
 
   it("keeps the static decision when the judge is unavailable, and asks instead of allowing", async () => {

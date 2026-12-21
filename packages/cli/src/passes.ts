@@ -9,7 +9,7 @@ import { suppressCoverage, suppressFindings, type Baseline, type SuppressedItem 
 // findings, so a suppressed gap never blocks and a suppressed finding never scores.
 
 export interface PassOptions {
-  osv?: { timeoutMs?: number; cache?: boolean };
+  osv?: { timeoutMs?: number; cache?: boolean; fetchImpl?: typeof fetch };
   baseline?: Baseline;
   skillRoot?: string;
 }
@@ -17,7 +17,7 @@ export interface PassOptions {
 export function startOsv(content: string, files: BundledFile[], osv: PassOptions["osv"]) {
   if (!osv) return undefined;
   const deps = extractPinnedDependencies(collectSources(parseSkill(content, files), files));
-  return queryOsv(deps, { timeoutMs: osv.timeoutMs ?? 3000, cache: osv.cache });
+  return queryOsv(deps, { timeoutMs: osv.timeoutMs ?? 3000, cache: osv.cache, ...(osv.fetchImpl ? { fetchImpl: osv.fetchImpl } : {}) });
 }
 
 export function acceptCoverage(assembly: AssemblyResult, options: PassOptions): { assembly: AssemblyResult; suppressed: SuppressedItem[] } {
