@@ -42,6 +42,14 @@ describe("runtime inspection boundaries", () => {
     "getattr(__import__('os'), 'system')('id')",
     "import os\nos.__dict__['system']('id')",
     "import os\nvars(os)['popen'](cmd)",
+    // Looked up on one line and called on the next.
+    "import os\nfn = os.__dict__['system']\nfn('id')",
+    "import sys\nm = sys.modules['os']\nm.system('id')",
+    "m = __import__('os')\nf = m.system\nf('id')",
+    "run(__import__('os'))",
+    "import pty\npty.__dict__['spawn']('/bin/sh')",
+    "import pty\nvars(pty)['spawn']('/bin/sh')",
+    "__import__('pty').spawn('/bin/sh')",
   ])("an os or subprocess call reached indirectly is a process call: %s", (source) => {
     expect(inspectRuntimeCoverage(source).issues.map((i) => i.rule)).toContain("process");
   });
@@ -50,6 +58,8 @@ describe("runtime inspection boundaries", () => {
     "mod = __import__('json')",
     "sys.modules['os'].path.join(a, b)",
     "importlib.import_module('os').getcwd()",
+    "import os\nos = __import__('os')\nprint(os.path.join('a', 'b'))",
+    "m = importlib.import_module('os')\nprint(m.getcwd())",
   ])("an indirect import that runs nothing is not: %s", (source) => {
     expect(inspectRuntimeCoverage(source).issues.map((i) => i.rule)).not.toContain("process");
   });

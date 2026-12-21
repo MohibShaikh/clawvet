@@ -111,18 +111,24 @@ const IMPORTED_OS_EXEC_CALL = /(?<![.\w$])(?:system|popen|execv|execve)\s*\(/;
 // `getattr(__builtins__, '__import__')('os')`, `sys.modules['os']`,
 // `importlib.import_module('os')`, or `getattr(os, 'system')`. Each is
 // `os.system(...)` at runtime, so it gets the same rule.
-const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|run|call|check_call|check_output|Popen|getoutput|getstatusoutput)`;
-// The module loaded by name and kept counts too: `m = __import__('os')` then
-// `m.system(...)` on the next line is the same call split in two.
-// `__import__('os').path.join` uses it on the spot for something else. So does
-// the function looked up by name (`fn = getattr(os, 'system')`,
-// `os.__dict__['system']`, `vars(os)['system']`).
+const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn(?:[lv]p?e?)?|run|call|check_call|check_output|Popen|getoutput|getstatusoutput)`;
+// The function looked up by name counts too (`fn = getattr(os, 'system')`,
+// `os.__dict__['system']`, `vars(os)['system']`), with or without the call on
+// the same line. `__import__('os').path.join` uses the module on the spot for
+// something else and is not matched.
 const LOADED_BY_NAME = String.raw`(?:__import__["']?\s*(?:\)\s*)?\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]`;
 const INDIRECT_PROCESS_CALL = new RegExp(
-  String.raw`${LOADED_BY_NAME}\s*\.\s*${EXEC_ATTR}\s*\(|${LOADED_BY_NAME}(?!\s*[.\[(])` +
-    String.raw`|\bgetattr\s*\(\s*(?:os|subprocess|pty)\s*,\s*["'](?:${EXEC_ATTR}|spawn)["']` +
+  String.raw`${LOADED_BY_NAME}\s*\.\s*${EXEC_ATTR}\s*\(` +
+    String.raw`|\bgetattr\s*\(\s*(?:os|subprocess|pty)\s*,\s*["']${EXEC_ATTR}["']` +
     String.raw`|(?:\b(?:os|subprocess|pty)\s*\.\s*__dict__|\bvars\s*\(\s*(?:os|subprocess|pty)\s*\))\s*\[\s*["']${EXEC_ATTR}["']`,
 );
+// The module loaded by name and kept: `m = __import__('os')`, then
+// `m.system(...)` later is the same call split in two. Kept only for
+// `m.path.join`, it is not a process call. Loaded and handed on without a name
+// (`run(__import__('os'))`), where it goes cannot be followed, so that counts.
+const KEPT_BY_NAME = new RegExp(String.raw`(?:\b([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*){0,3})?${LOADED_BY_NAME}(?!\s*[.\[(])`);
+// Any reference counts, called or not: `f = m.system` then `f('id')`.
+const keptModuleCalls = (name: string) => new RegExp(String.raw`\b${name}\s*\.\s*${EXEC_ATTR}\b|\bgetattr\s*\(\s*${name}\s*,`);
 const REMOTE_IMPORT_FROM = /\bfrom\s*["'](?:https?|data):/i;
 const REMOTE_IMPORT_BARE = /\bimport\s*["'](?:https?|data):/i;
 const DOWNLOADER_WORD = /\b(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)\b/gi;
@@ -408,6 +414,11 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     }
     prose = []; proseLength = 0;
   };
+  const keptForProcess = (text: string, index: number): boolean => {
+    const kept = KEPT_BY_NAME.exec(text);
+    if (!kept) return false;
+    return !kept[1] || keptModuleCalls(kept[1]).test(lines.slice(index).join("\n"));
+  };
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
     const tokens = shell ? tokenize(text) : [];
     for (let i = 0; i < tokens.length; i++) {
@@ -612,9 +623,15 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         // to resolve those expressions with a shell tokenizer.
         add(lineNumber, "process");
       }
-      if (importedOsExec && IMPORTED_OS_EXEC_CALL.test(text) || INDIRECT_PROCESS_CALL.test(text)) {
+      if (importedOsExec && IMPORTED_OS_EXEC_CALL.test(text)) {
         add(lineNumber, "process");
       }
+    }
+    // Outside the "(" check: `fn = os.__dict__['system']` and
+    // `m = sys.modules['os']` have none, and the call comes on a later line.
+    if ((text.includes("__") || text.includes("module") || text.includes("vars") || text.includes("getattr")) &&
+        (INDIRECT_PROCESS_CALL.test(text) || keptForProcess(text, index))) {
+      add(lineNumber, "process");
     }
     if (text.includes(":") && (REMOTE_IMPORT_FROM.test(text) || REMOTE_IMPORT_BARE.test(text))) {
       add(lineNumber, "remote-import");
@@ -751,6 +768,7 @@ export const REGEXES: Record<string, RegExp> = {
   PROCESS_CALLS,
   IMPORTED_OS_EXEC_CALL,
   INDIRECT_PROCESS_CALL,
+  KEPT_BY_NAME,
   REMOTE_IMPORT_FROM,
   REMOTE_IMPORT_BARE,
   DOWNLOADER_WORD,
