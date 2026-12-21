@@ -172,6 +172,23 @@ Measured on clawvet 0.16.0 and submitted to the leaderboard. The subset is now s
 
 The new prompt-injection rules gained 7 of 20 pairs on the tune half but 3 of 33 on the held-out half, so the tune number overstated them.
 
+### 0.21.0 on the tuning sets
+
+Measured with `scripts/bench-scoreboard.mjs` in the same sandbox, against 0.20.1 on the same data. These are the sets the rules were tuned on, so they show the direction of each change, not how it carries to unseen skills. The held-out numbers above will be re-measured once, after the release is frozen.
+
+| Metric (tuning sets, default profile) | `v0.20.1` | `v0.21.0` |
+|---|---|---|
+| SkillTrustBench (3,564 cases): malicious recall | 0.831 | **0.899** |
+| SkillTrustBench: accuracy | 0.689 | **0.733** |
+| SkillTrustBench: normal skills flagged | 20.6% | **14.8%** |
+| MalSkillBench tune half: benign skills stopped (1,961) | 30.4% | **14.6%** |
+| MalSkillBench: prompt-injection attacks stopped | 36.6% | **47.7%** |
+| MalSkillBench: code-injection attacks stopped | **84.1%** | 81.7% |
+| MalSkillBench: code-injection attacks blocked | 70.3% | 70.3% |
+| ClawHub (941 benign versions): stopped / blocked | 31.5% / 15.7% | **24.9%** / 15.7% |
+
+Most of the drop in benign skills stopped comes from no longer asking about a script a skill names but does not ship, unless the skill also downloads something. The attacks this lets through were stopped only by that missing script; their payload went undetected either way. No block rate went down, and `--strict` still blocks a missing script.
+
 Full benchmark tables, tune vs test splits, MalSkillBench trade-offs, historical `0.9-0.15` corpora, and prior work are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Cited in
