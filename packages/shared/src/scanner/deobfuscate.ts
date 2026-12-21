@@ -33,6 +33,12 @@ export interface FoldedSource {
   source: SourceFile;
   /** Original 1-based line numbers whose text changed during folding. */
   changedLines: Set<number>;
+  /**
+   * Lines where only high and critical hits count. A shell copy with continued
+   * lines joined (facts/normalize.ts) puts a whole command on one line, where
+   * line-bound context patterns meet for the first time; that is not hiding.
+   */
+  severeOnly?: Set<number>;
 }
 
 export interface DeobfuscationResult {
@@ -571,6 +577,7 @@ export function analyzeDeobfuscatedStatic(
     for (const hit of hits) {
       const absLine = item.source.startLine + (hit.lineNumber ?? 1) - 1;
       if (!item.changedLines.has(absLine)) continue;
+      if (item.severeOnly?.has(absLine) && hit.severity !== "high" && hit.severity !== "critical") continue;
       addUnique(hit, absLine, "found after folding obfuscated literals");
     }
   }

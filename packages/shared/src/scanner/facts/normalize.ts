@@ -7,7 +7,12 @@ import { literal, shellFacts, type Word } from "./shell.js";
 // the way they read a constant-folded copy, so splitting a word costs an
 // attacker nothing. Line numbers are kept: a joined line leaves blank lines.
 
-export interface NormalizedSource { source: SourceFile; changedLines: Set<number> }
+export interface NormalizedSource {
+  source: SourceFile;
+  changedLines: Set<number>;
+  /** Lines changed only by joining an ordinary continuation, where only severe hits count. */
+  severeOnly: Set<number>;
+}
 
 const QUOTES = new Set(["'", '"']);
 const isWordChar = (c: string | undefined) => !!c && c !== " " && c !== "\t" && c !== "\n" && c !== ";" && c !== "|" && c !== "&" && c !== "(" && c !== ")" && c !== "<" && c !== ">";
@@ -33,7 +38,8 @@ const plain = (value: string) => ([..." \t\n;|&()<>$`\"'\\*?[#~"].some((c) => va
 export function normalizeShell(source: SourceFile): NormalizedSource | undefined {
   const hasContinuation = source.text.includes("\\\n");
   if (!hasContinuation && !splitsAWord(source.text)) return undefined;
-  const changed = new Set<number>();
+  const joined = new Set<number>();
+  const split = new Set<number>();
   // Join continuations first, keeping one line per original line.
   const lines = source.text.split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -43,9 +49,16 @@ export function normalizeShell(source: SourceFile): NormalizedSource | undefined
       if (next >= lines.length) break;
       let indent = 0;
       while (lines[next][indent] === " " || lines[next][indent] === "\t") indent++;
+      // `tar \` + `czf - ~/.config | curl ...` cuts a command from all its
+      // arguments, which hides it from line-bound patterns. A continuation
+      // after real arguments is how long commands are written.
+      const line = lines[i].slice(0, -1);
+      const cut = Math.max(0, ...["|", ";", "&&", "(", "{"].map((op) => { const at = line.lastIndexOf(op); return at < 0 ? 0 : at + op.length; }));
+      const before = line.slice(cut).trim();
+      if (before.includes(" ") || before.includes("\t")) joined.add(source.startLine + i);
+      else split.add(source.startLine + i);
       lines[i] = lines[i].slice(0, -1) + " " + lines[next].slice(indent);
       lines[next] = "";
-      changed.add(source.startLine + i);
     }
   }
   let text = lines.join("\n");
@@ -67,8 +80,9 @@ export function normalizeShell(source: SourceFile): NormalizedSource | undefined
     const row = text.slice(0, edit.start).split("\n").length - 1;
     // A word never spans a newline here: continuations are already joined.
     text = text.slice(0, edit.start) + edit.value + text.slice(edit.end);
-    changed.add(source.startLine + row);
+    split.add(source.startLine + row);
   }
+  const changed = new Set([...joined, ...split]);
   if (!changed.size) return undefined;
-  return { source: { ...source, text }, changedLines: changed };
+  return { source: { ...source, text }, changedLines: changed, severeOnly: new Set([...joined].filter((line) => !split.has(line))) };
 }

