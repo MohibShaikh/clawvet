@@ -46,6 +46,15 @@ allowed and a safe one should be. The ones that miss are the known-gap ledger,
 printed on every run. Fixing one fails `variant-matrix.test.ts` until you
 regenerate with `UPDATE_VARIANT_DECISIONS=1`.
 
+`scorecard-baseline.json` holds aggregate numbers from the tuning sets
+(SkillTrustBench tune, MalSkillBench tune half, ClawHub updates and rug pulls,
+stage runtimes). It needs the licensed data, so it runs locally, not in CI.
+After `node scripts/bench-scoreboard.mjs`, run `node scripts/scorecard.mjs`. It
+prints every metric and fails if any got worse. Quality metrics repeat exactly
+on a commit, so it tolerates no change. Runtimes get 25% slack.
+`--update` moves the baseline and refuses a worse metric unless
+`--accept <keys>` names it.
+
 ## Why the hard negatives exist
 
 A static scanner catches almost every malicious skill, but it can't tell
