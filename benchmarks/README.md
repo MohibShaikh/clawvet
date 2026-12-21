@@ -21,6 +21,13 @@ doesn't trip antivirus. Benign and hard-negative fixtures are plain `SKILL.md`.
 
 `labels.csv` is the ground-truth manifest (`id,dir,label`).
 
+`gate-decisions.json` pins the gate's decision (allow, warn or block) on every
+fixture under the default and strict profiles. `apps/api/test/gate-corpus.test.ts`
+runs the full gate on the corpus in CI and fails if any decision moves. A worse
+decision is a regression. A better one is a closed gap, and the test fails until
+you regenerate the file with `UPDATE_GATE_DECISIONS=1`, so the gain is locked in.
+Regenerating refuses while any decision is worse than its pin.
+
 ## Why the hard negatives exist
 
 A static scanner catches almost every malicious skill, but it can't tell
