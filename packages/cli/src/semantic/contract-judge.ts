@@ -167,6 +167,7 @@ function hostAllowed(value: string, allowed: string[]): boolean {
   });
 }
 
+const GENERIC_NAME_WORDS = new Set(["api", "key", "keys", "secret", "secrets", "token", "tokens", "access", "password", "pass", "auth", "id", "client", "private", "public", "credential", "credentials", "env", "url", "app", "user"]);
 // Every word of the value in the entry, in any case and separator:
 // "OPENAI_API_KEY" is covered by "OpenAI API key for chat". A one-word value
 // ("key", "api") needs an entry that is that word alone, or it would be
@@ -180,7 +181,10 @@ function nameAllowed(value: string, allowed: string[]): boolean {
     if (isWildcard(a)) return true;
     const w = words(a);
     if (!v.size || ![...v].every((x) => w.has(x))) return false;
-    return v.size >= 2 || w.size === 1;
+    if (v.size === w.size) return true;
+    // A name made only of generic words (API_KEY, SECRET_KEY, ACCESS_TOKEN)
+    // is in every longer one; it needs an entry naming exactly it.
+    return v.size >= 2 && [...v].some((x) => !GENERIC_NAME_WORDS.has(x));
   });
 }
 

@@ -130,13 +130,14 @@ describe("two-stage contract-based semantic judge", () => {
       { kind: "secret", value: "key", line: 4 },
       { kind: "env", value: "API", declared: false, line: 5 },
       { kind: "secret", value: "~/.ssh/key", line: 6 },
+      { kind: "env", value: "API_KEY", declared: false, line: 11 },
       // Explained:
       { kind: "network", value: "https://api.github.com/repos", risky: true, line: 7 },
       { kind: "network", value: "api.company.com", risky: true, line: 8 },
       { kind: "env", value: "COMPANY_API_KEY", declared: false, line: 9 },
       { kind: "env", value: "OPENAI_API_KEY", declared: false, line: 10 },
     ];
-    expect(diffCapabilitiesAgainstContract(contract, caps).map((u) => u.line)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(diffCapabilitiesAgainstContract(contract, caps).map((u) => u.line)).toEqual([1, 2, 3, 4, 5, 6, 11]);
   });
 
   it("buildFocusedBundle surfaces tail evidence and HTML comments past the 60 KB truncation boundary", () => {
