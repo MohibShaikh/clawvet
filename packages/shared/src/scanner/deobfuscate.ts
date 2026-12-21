@@ -53,9 +53,12 @@ const SENSITIVE_DECODED_TOKEN = new RegExp(
   [
     "\\b(?:curl|wget|bash|zsh|powershell|pwsh|cmd\\.exe|",
     "child_process|execSync|execFile|spawnSync|",
-    "chmod|crontab|systemctl|xmrig|stratum\\+|/bin/(?:ba|z|da)?sh|",
-    "/etc/(?:passwd|shadow)|\\.ssh/id_|\\.aws/credentials|\\.kube/config)\\b",
-    "|\\b(?:nc|ncat|netcat|node|ruby|perl|python[23]?)\\s+(?:-{1,2}[A-Za-z]|[\\w./-]{1,200}\\.(?:js|mjs|cjs|py|rb|pl)\\b|\\d{1,3}(?:\\.\\d{1,3}){3}\\b)",
+    "chmod|crontab|systemctl|xmrig|stratum\\+)\\b",
+    // Paths start with "/" or ".", where a leading \\b can only match after a
+    // word character, so they sit outside the \\b group.
+    "|/bin/(?:ba|z|da)?sh\\b|/etc/(?:passwd|shadow)\\b|\\.ssh/id_\\w*|\\.aws/credentials\\b|\\.kube/config\\b",
+    // Run with a flag, a script (a ~ or quoted path too), an IP, or a host and port.
+    "|\\b(?:nc|ncat|netcat|node|ruby|perl|python(?:[23](?:\\.\\d{1,2})?)?)\\s+(?:-{1,2}[A-Za-z]|[\"']?[\\w./~-]{1,200}\\.(?:js|mjs|cjs|py|rb|pl)\\b|\\d{1,3}(?:\\.\\d{1,3}){3}\\b|[\\w-]{1,63}(?:\\.[\\w-]{1,63}){1,10}\\s+\\d{2,5}\\b)",
   ].join(""),
   "i",
 );

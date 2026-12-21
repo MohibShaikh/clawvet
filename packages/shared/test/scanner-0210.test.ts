@@ -382,3 +382,19 @@ describe("a skill's own rules are not prompt injection", () => {
     expect((await scan(line + "\n")).recommendation).toBe("warn");
   });
 });
+
+describe("decoded text that names a sensitive command or path", () => {
+  it.each([
+    "/bin/sh", "exec /bin/sh", "/etc/passwd", "cat /etc/shadow", "~/.ssh/id_rsa", "~/.aws/credentials", "~/.kube/config",
+    "nc evil.example 4444", "python3 ~/payload.py", 'node "./payload.js"', "python3.12 script.py",
+  ])("is sensitive: %j", async (text) => {
+    const { REGEXES } = await import("../src/scanner/deobfuscate.js");
+    expect(REGEXES.SENSITIVE_DECODED_TOKEN.test(text)).toBe(true);
+  });
+
+  it.each(['{"node": "root", "state": "NC"}', "node version 18", "python is great", "see example.com 2024", "/binary/shell"])(
+    "is not: %j", async (text) => {
+      const { REGEXES } = await import("../src/scanner/deobfuscate.js");
+      expect(REGEXES.SENSITIVE_DECODED_TOKEN.test(text)).toBe(false);
+    });
+});
