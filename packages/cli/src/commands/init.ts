@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
-import { buildGateConfig, type BuiltGateConfig } from "./gate.js";
+import { buildGateConfig, evaluateSkill, type BuiltGateConfig } from "./gate.js";
 import { auditCommand } from "./audit.js";
 import { scanAuditTarget } from "../audit-scanners.js";
 import { sanitizeTerminal } from "../output/terminal.js";
@@ -572,13 +572,27 @@ export function isWatchedAgentFile(filePath: string): boolean {
 /** The directory above a config folder such as .codex or .claude-plugin. */
 const aboveConfigDir = (filePath: string) => dirname(dirname(filePath));
 
+// The skill folder holding a file: the nearest folder up the tree, below a
+// skills folder, that has a SKILL.md. A helper script edited inside a skill is
+// that skill's code, not a rule file of its own.
+function enclosingSkill(filePath: string): string | undefined {
+  for (let dir = dirname(filePath), up = 0; up < 8 && basename(dir) !== "skills" && dirname(dir) !== dir; dir = dirname(dir), up++) {
+    if (existsSync(join(dir, "SKILL.md"))) return dir;
+  }
+  return undefined;
+}
+
 export function classifyWatchedFile(filePath: string, project?: string): AuditTarget {
   const normalized = filePath.replaceAll("\\", "/");
   const base = basename(filePath);
   const at = (t: Omit<AuditTarget, "path">): AuditTarget => ({ ...t, path: filePath, project: project ?? t.root });
+  const ecosystemOf = () => normalized.includes("/.claude/") ? "claude-code" : normalized.includes("/.codex/") ? "codex" : "openclaw";
   if (/^SKILL\.md$/i.test(base)) {
-    const ecosystem = normalized.includes("/.claude/") ? "claude-code" : normalized.includes("/.codex/") ? "codex" : "openclaw";
-    return { ecosystem, kind: "skill-dir", name: basename(dirname(filePath)), path: dirname(filePath) };
+    return { ecosystem: ecosystemOf(), kind: "skill-dir", name: basename(dirname(filePath)), path: dirname(filePath) };
+  }
+  if (normalized.includes("/skills/")) {
+    const skill = enclosingSkill(filePath);
+    if (skill) return { ecosystem: ecosystemOf(), kind: "skill-dir", name: basename(skill), path: skill };
   }
   if (/\/\.codex\/config\.toml$/i.test(normalized)) {
     return at({ ecosystem: "codex", kind: "codex-config", name: base, root: aboveConfigDir(filePath) });
@@ -682,9 +696,22 @@ export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Pr
   if (!files.length) return;
 
   const messages: string[] = [];
+  const skillsSeen = new Set<string>();
   for (const filePath of files) {
     try {
-      const result = await scanAuditTarget(classifyWatchedFile(filePath, cwd));
+      const target = classifyWatchedFile(filePath, cwd);
+      // A skill gets the install gate's own decision, so the hook never warns
+      // about a skill the gate would allow, or stays quiet about one it would stop.
+      if (target.kind === "skill-dir") {
+        if (skillsSeen.has(target.path)) continue;
+        skillsSeen.add(target.path);
+        const { response } = await evaluateSkill(target.path, { skillName: target.name });
+        if (response.decision === "allow") continue;
+        const why = response.reason ? ` ${sanitizeTerminal(response.reason).slice(0, 400)}` : "";
+        messages.push(`ClawVet ${response.decision === "block" ? "would block" : "asks you to review"} the skill at ${sanitizeTerminal(target.path)}.${why} Run 'clawvet scan ${target.path}' to inspect.`);
+        continue;
+      }
+      const result = await scanAuditTarget(target);
       const risky =
         result.status === "failed" ||
         result.riskGrade === "C" ||
