@@ -5,6 +5,7 @@ import { acquireParser, releaseParser } from "./parser.js";
 import { pythonFrontend } from "./frontends/python.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "./frontends/javascript.js";
 import { shellFrontend } from "./frontends/shell.js";
+import { prepareShellFacts } from "../facts/parser.js";
 
 export { DataflowBudget, DataflowDeadline } from "./ir.js";
 export type { DataflowFrontend, DataflowState, IRProgram, IRFunction, IRNode, LanguageSpecs, CallRule, AccessRule, TaintKind, TaintFlag } from "./ir.js";
@@ -48,6 +49,10 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
   let incompleteSource: SourceFile | undefined;
   let skippedSource: SourceFile | undefined;
   const state: DataflowState = { incomplete: false };
+  // The engine reads text written into startup files with a bash parse, and
+  // the engine is synchronous, so that parser is made ready here. Like the
+  // grammars below, its one-time load is outside the budget.
+  if (sources.some((s) => frontendFor(s))) await prepareShellFacts();
   for (const source of sources) {
     const frontend = frontendFor(source);
     if (!frontend) continue;

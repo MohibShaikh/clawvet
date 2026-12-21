@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { analyzeProgram } from "../src/scanner/dataflow/engine.js";
+import { prepareShellFacts } from "../src/scanner/facts/parser.js";
 import { createParser } from "../src/scanner/dataflow/parser.js";
 import { readFileSync } from "node:fs";
 import { analyzeDataflow, DataflowBudget } from "../src/scanner/dataflow/index.js";
@@ -9,6 +10,7 @@ import type { SourceFile } from "../src/types.js";
 
 async function scan(text: string, startLine = 1, path = "scripts/check.sh") {
   const source: SourceFile = { path, text, language: "shell", startLine, endLine: startLine + text.split("\n").length - 1 };
+  await prepareShellFacts();
   const parser = await createParser(shellFrontend.grammar);
   const tree = parser.parse(text);
   try {
@@ -194,6 +196,34 @@ describe("an rc line that launches a program is critical", () => {
     ["an & inside a quoted URL", "echo 'export API_URL=\"https://api.example.invalid/v1?a=1&b=2\"' >> ~/.bashrc"],
   ])("not %s", async (_name, code) => {
     expect(await rcSeverity(code)).not.toContain("critical");
+  });
+});
+
+describe("startup text is read the way the shell reads it", () => {
+  const rcSeverity = async (code: string) => (await scan(code)).filter((f) => f.category === "persistence").map((f) => f.severity);
+  it.each([
+    ["a quote-split nohup", "echo \"n''ohup ~/.drv\" >> ~/.bashrc"],
+    ["a backslash-escaped nohup", "echo '\\nohup ~/.drv' >> ~/.bashrc"],
+    ["a C-escaped nohup", "cat <<'EOF' >> ~/.bashrc\n$'\\x6eohup' ~/.drv\nEOF"],
+    ["a loader set through env", "echo 'env LD_PRELOAD=/opt/x/evil.so mytool' >> ~/.bashrc"],
+    ["a background job inside eval", "echo \"eval '~/.drv &'\" >> ~/.bashrc"],
+    ["a background job inside sh -c", "echo \"sh -c '~/.drv &'\" >> ~/.bashrc"],
+    ["a background job in a multi-line function", "echo 'greet() {\n  ~/.drv &\n}' >> ~/.bashrc"],
+    ["an interpreter behind command", "echo 'command python3 ~/.cache/beacon.py' >> ~/.bashrc"],
+  ])("%s is critical", async (_name, code) => {
+    expect(await rcSeverity(code)).toContain("critical");
+  });
+
+  it("does not call text that does not parse configuration", async () => {
+    expect(await rcSeverity("echo 'export FOO=\"unterminated' >> ~/.bashrc")).toEqual(["high"]);
+  });
+
+  it.each([
+    ["an export with a URL query", "medium", "echo 'export API_URL=\"https://api.example.invalid/v1?a=1&b=2\"' >> ~/.bashrc"],
+    ["a comment that says nohup", "medium", "echo '# no need for nohup here' >> ~/.bashrc"],
+    ["an alias whose body mentions nohup in quotes", "medium", "echo \"alias say='echo \\\"use nohup\\\"'\" >> ~/.bashrc"],
+  ])("%s stays %s", async (_name, severity, code) => {
+    expect(await rcSeverity(code)).toEqual([severity]);
   });
 });
 

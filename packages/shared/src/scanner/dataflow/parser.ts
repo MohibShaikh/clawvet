@@ -82,6 +82,11 @@ export function configureDataflowParser(next: DataflowParserConfig): void {
   timings = { grammars: {} };
 }
 
+/** Bumped by every configureDataflowParser call; a parser made before it belongs to the old configuration. */
+export function configGeneration(): number {
+  return generation;
+}
+
 export async function grammarPath(grammar: string): Promise<string> {
   if (!/^[a-z-]+$/.test(grammar)) throw new Error("Invalid grammar name");
   if (config.resolveGrammar) {

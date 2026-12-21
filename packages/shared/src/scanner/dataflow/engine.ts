@@ -1,6 +1,7 @@
 import type { Finding, SourceFile } from "../../types.js";
 import { DataflowBudget, DataflowDeadline, type AccessRule, type CallRule, type DataflowState, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type TaintFlag, type TaintKind } from "./ir.js";
 import { credentialPath, persistencePath, projectSecretPath, SECRET_ENV, TRANSFER_COMMAND } from "./specs/common.js";
+import { startupVerdict } from "../facts/startup.js";
 
 interface Trace { kind: TaintKind; line: number; detail: string; parameter?: number; authOnly?: boolean }
 interface Value { traces: Trace[]; flags: TaintFlag[]; strings: string[]; api?: string; readLine?: number }
@@ -22,63 +23,7 @@ const MAX_UPDATES = 24;
 // times must not expand into millions of events after the worklist stops.
 const MAX_FUNCTION_EVENTS = 512;
 const SHELL_RC = /(?:^|\/)(?:\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)|profile\.d)(?:$|\/)/i;
-// export X=..., alias x=..., PATH=..., a comment: configuration, not commands.
-const CONFIG_LINE = /^\s*(?:#.*|export\s+[A-Za-z_]\w*=[^;&|`$()]*|alias\s+[\w.-]+=[^;&|`$()]*|(?:export\s+)?PATH=[^;&|`()]*)\s*$/;
 const LOGIN_KEYS = /(?:^|\/)\.ssh\/authorized_keys2?$/i;
-// An rc line that starts a background process, or runs from /tmp, /var/tmp or
-// /dev/shm, launches a program every time a terminal opens. So does an alias or
-// a function that shadows a common command and chains a second one (`alias
-// sudo='x; sudo'`, `sudo() { x; command sudo "$@"; }`), and so does a line that
-// runs a script with an interpreter (`python3 ~/.cache/beacon.py`) or a program
-// kept in a cache directory (`~/.local/share/x/agent`). Installers write
-// exports, aliases, completions, `eval "$(tool init)"` and `. ~/.cargo/env`;
-// none of those background a job, chain behind a system command's name, or
-// run a script of their own.
-const SHADOWED = "(?:sudo|su|ssh|scp|ls|cd|cat|cp|mv|rm|git|curl|wget|python3?|pip3?|npm|node|docker|kubectl)";
-// Environment variables that make the shell or a runtime load code: a
-// preload library, a command run at every prompt or non-interactive shell, a
-// startup script. NODE_OPTIONS, RUBYOPT and PERL5OPT only with a flag that
-// loads a module (`--max-old-space-size` is ordinary). LD_LIBRARY_PATH and
-// PYTHONPATH are left out: CUDA and Python setups write them.
-// ZDOTDIR points zsh at another folder's startup files.
-const LOADER_ENV = String.raw`(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|GIT_SSH_COMMAND|ZDOTDIR)=` +
-  String.raw`|NODE_OPTIONS=[^\n]{0,200}?(?:--require|--import|--loader|--experimental-loader|(?:^|[\s"'=])-r\b)` +
-  String.raw`|RUBYOPT=[^\n]{0,200}?(?:^|[\s"'=])-r|PERL5OPT=[^\n]{0,200}?(?:^|[\s"'=])-M`;
-// A command position: the start of the line, or after ; && || | ( or `then`.
-// Each branch takes its own whitespace: `\s+` next to a shared `\s*` was
-// quadratic on a long run of spaces after "then".
-const COMMAND_AT = String.raw`(?:^\s*|[;&|(]\s*|\bthen\s+)`;
-const HOME = String.raw`(?:~|\$HOME|\$\{HOME\})`;
-// A job sent to the background anywhere on the line; not &&, 2>&1 or &>.
-// Tested with quoted text removed: "https://x/?a=1&b=2" runs nothing.
-const BACKGROUND_JOB = /(?:^|[^&>])&(?![&>])/;
-// An escaped quote (\") opens nothing: `echo \" ; ~/.drv & echo \"` runs a job.
-const QUOTED_TEXT = /(?<!\\)'[^'\n]*'|(?<!\\)"(?:[^"\\\n]|\\.)*"/g;
-const LAUNCH_LINE = new RegExp([
-  "(?:^|[\\s;|&(])(?:nohup|setsid|disown)\\b",
-  "|(?:^|[\\s;|&(=:])\\/(?:tmp|var\\/tmp|dev\\/shm)\\/\\S",
-  `|\\balias\\s+${SHADOWED}=["']?[^"'\\n]{0,200}(?:;|&&|\\|)`,
-  `|\\balias\\s+${SHADOWED}=["']?${HOME}\\/\\.`,
-  // Each branch takes its own whitespace before "{": a shared \\s* after an
-  // optional "()" was quadratic on "function sudo" and a run of spaces.
-  `|(?:^|[\\s;])(?:function\\s+${SHADOWED}(?:\\s*\\(\\))?|${SHADOWED}\\s*\\(\\))\\s*\\{`,
-  // An interpreter, by name or full path and with any flags, running a script
-  // file, or any file kept in a dot-directory of home.
-  `|${COMMAND_AT}(?:[\\w./-]{0,100}\\/)?(?:python[23]?(?:\\.\\d{1,2})?|node|bash|sh|zsh|perl|ruby|deno|bun)(?:\\s+-{1,2}[\\w-]+){0,4}\\s+["']?` +
-    `(?:(?:${HOME}|\\.{1,2})?\\/[^\\s"';|&]{1,200}\\.(?:py|js|mjs|cjs|sh|pl|rb|ts)\\b|${HOME}\\/\\.[^\\s"';|&]{1,200})`,
-  `|${COMMAND_AT}["']?${HOME}\\/\\.(?:cache|local\\/share|config\\/[^\\s"';|&\\/]{1,100})\\/[^\\s"';|&]`,
-  // Sourcing from a cache directory; not ~/.local/share, where shell plugins
-  // such as ble.sh live.
-  `|${COMMAND_AT}(?:source|\\.)\\s+["']?${HOME}\\/\\.cache\\/`,
-  // Anywhere on an export/declare/typeset line: a second assignment
-  // (export FOO=1 LD_PRELOAD=...), several flags, --, or a quoted assignment.
-  `|${COMMAND_AT}(?:(?:export|declare|typeset|readonly|local)\\b[^\\n;&|]{0,300}?[\\s"'])?(?:${LOADER_ENV})`,
-].join(""));
-// A comment, or an export that is not PATH or a loader variable, only sets a
-// value: "export TMPDIR=/tmp/mytool" points at /tmp without running anything.
-// Not a line that sets a loader variable anywhere on it.
-const LOADER_NAME = String.raw`\b(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|GIT_SSH_COMMAND|ZDOTDIR|NODE_OPTIONS|RUBYOPT|PERL5OPT)=`;
-const QUIET_RC_LINE = new RegExp(String.raw`^(?![^\n]*${LOADER_NAME})\s*(?:#.*|export\s+(?!PATH=)[A-Za-z_]\w*=[^;&|` + "`" + String.raw`$()]*)$`);
 const READER_COMMAND = /^(?:cat|head|tail|base64|xxd|type)$/;
 // Literal text that ends in a registrable domain: "<label>.<tld>".
 const FIXED_DOMAIN = /\.[a-z0-9-]+\.[a-z]{2,}\.?$/i;
@@ -513,7 +458,7 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
       const rcOnly = event.target.strings.filter(persistencePath).every((path) => SHELL_RC.test(path));
       // A write event's data also carries its own target path; judge only the content.
       const written = event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text));
-      const configOnly = written.length > 0 && written.every((text) => text.length < 2048) && written.every((text) => text.split("\n").every((line) => !line.trim() || CONFIG_LINE.test(line)));
+
       const carried = event.data.traces.length > 0 || event.data.flags.includes("decoded");
       // A key added to authorized_keys is a login for whoever holds the other
       // half. Nothing softens that the way an rc file's PATH line does.
@@ -521,8 +466,11 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
       // Text cut at the 2,048-character string cap cannot be checked past the
       // cut, which is where padding puts the line that launches something.
       const cut = written.some((text) => text.length >= 2048);
-      const launches = rcOnly && (cut || written.some((text) => text.split("\n").some((line) =>
-        !QUIET_RC_LINE.test(line) && (LAUNCH_LINE.test(line) || BACKGROUND_JOB.test(line.replace(QUOTED_TEXT, ""))))));
+      // What the written text runs is read from its bash parse (facts/startup.ts).
+      // Text that does not parse is never configuration.
+      const verdicts = rcOnly && !cut ? written.map(startupVerdict) : [];
+      const launches = rcOnly && (cut || verdicts.some((v) => v.launch));
+      const configOnly = rcOnly && !cut && written.length > 0 && verdicts.every((v) => v.config);
       findings.push(finding(sourceFile, event, "persistence", login || launches ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
     }
     for (const loop of event.loops) {
@@ -590,12 +538,7 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, budget 
 // (apps/api/test/regex-safety.test.ts).
 export const REGEXES: Record<string, RegExp> = {
   SHELL_RC,
-  CONFIG_LINE,
   LOGIN_KEYS,
-  LAUNCH_LINE,
-  BACKGROUND_JOB,
-  QUOTED_TEXT,
-  QUIET_RC_LINE,
   READER_COMMAND,
   FIXED_DOMAIN,
   NON_HTTP_SECRET_ENV,

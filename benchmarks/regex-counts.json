@@ -3,7 +3,7 @@
   "packages/shared/src/scanner/capabilities.ts": 29,
   "packages/shared/src/scanner/coercion.ts": 9,
   "packages/shared/src/scanner/context-classifier.ts": 8,
-  "packages/shared/src/scanner/dataflow/engine.ts": 17,
+  "packages/shared/src/scanner/dataflow/engine.ts": 12,
   "packages/shared/src/scanner/dataflow/frontends/javascript.ts": 20,
   "packages/shared/src/scanner/dataflow/frontends/python.ts": 2,
   "packages/shared/src/scanner/dataflow/frontends/shell.ts": 54,
