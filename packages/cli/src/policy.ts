@@ -70,6 +70,9 @@ export const RULES = {
   "encoded": { message: "Encoded execution cannot be resolved by static file inspection", strict: "block", default: "block" },
   "eval": { message: "Runtime evaluation cannot establish coverage of generated or downloaded code", strict: "block", default: "block" },
   "process": { message: "Process or loader arguments require runtime resolution outside inspection coverage", strict: "block", default: "block" },
+  // A changelog records past changes; a command quoted in it is not a step the
+  // skill runs. One that would block anywhere else is asked about here.
+  "changelog-command": { message: "A changelog quotes a command that would block elsewhere, such as a download piped to a shell; check it is history, not a step, before approving", strict: "block", default: "ask" },
   // Unresolved, but rarely the attack on its own.
   "dynamic-module": { message: "Dynamic module name cannot be resolved by static inspection", strict: "block", default: "quiet" },
   "dynamic-loading": { message: "Dynamic code or module loading cannot be resolved; use a literal staged reference", strict: "block", default: "quiet" },

@@ -21,7 +21,7 @@ import { RULES, type RuleId } from "./policy.js";
 // a remote manifest), and anything that is an attack shape on its own.
 export const SUPPRESSIBLE_COVERAGE_RULES: readonly RuleId[] = Object.freeze([
   "missing-file", "missing-script", "binary", "file-limit", "unreadable", "not-regular-file",
-  "eval", "process", "dynamic-module", "dynamic-loading", "python-download",
+  "eval", "process", "changelog-command", "dynamic-module", "dynamic-loading", "python-download",
   "dynamic-target", "computed-command", "download-installer", "download-unknown",
   "download-destination", "fetch-and-run-package", "install-from-url", "trusted-installer",
 ]);

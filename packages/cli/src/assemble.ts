@@ -208,6 +208,8 @@ const codeOf = (text: string, markdown: boolean) => !markdown ? text :
   [...parseFences(text).map((block) => block.content), ...[...text.matchAll(INLINE_CODE)].map((m) => m[1])].join("\n");
 
 // Downloads of code or of something unknown; not a JSON or CSV an API returns.
+// Changelog file names (without extension), compared lowercased.
+const CHANGELOG_NAMES = new Set(["changelog", "changes", "history", "news", "releases", "release-notes", "release_notes"]);
 const DOWNLOAD_RULES = new Set<RuleId>(["download-unknown", "download-installer", "download-destination", "python-download", "download-and-run", "download-executed", "download-followed"]);
 
 // "/path/to/script.py" and "/Users/..." are documentation placeholders, not locations.
@@ -564,7 +566,11 @@ export function assembleSkill(
     const isCodeFile = CODE_FILE.test(source.path) || HTML_FILE.test(source.path);
     const isDataFile = DATA_FILE.test(source.path) && !RUNS_ON_INSTALL.test(source.path);
     const runtime = inspectRuntimeCoverage(text, isMarkdown, 0, isCodeFile, isDataFile);
-    for (const problem of runtime.issues) issue(source.path, problem.rule, problem.line);
+    // Commands quoted in a changelog would block anywhere else; there they ask.
+    const changelog = isMarkdown && index > 0 && CHANGELOG_NAMES.has(basename(source.path).toLowerCase().split(".")[0]);
+    for (const problem of runtime.issues) {
+      issue(source.path, changelog && RULES[problem.rule].default === "block" ? "changelog-command" : problem.rule, problem.line);
+    }
     unresolved ||= runtime.issues.some((problem) => UNRESOLVED.has(problem.rule));
     for (const download of runtime.downloads) downloads.push({ path: source.path, ...download, target: ownCopy(download.target, true) });
     if (!isDataFile) {
