@@ -449,7 +449,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
             target = short[2] || args[a + 1]?.value;
           }
         }
-        if (tokens[end]?.value === ">") target = tokens[end + 1]?.value;
+        // The tokenizer splits ">>" into two ">": append to the file after both.
+        if (tokens[end]?.value === ">") target = tokens[end + 1]?.value === ">" ? tokens[end + 2]?.value : tokens[end + 1]?.value;
         // curl -O and wget's default output use the URL's last path segment.
         if (!target && (command === "wget" || args.some((a) => /^-[A-Za-z]*O[A-Za-z]*$/.test(a.value)))) {
           const url = args.find((a) => REMOTE.test(a.value));

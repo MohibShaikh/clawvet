@@ -189,6 +189,16 @@ const STARTUP_LINE_WRITER = /\b(?:tee|cp|mv|ln)\b|\bdd\b[^\n]{0,200}?\bof=|\bsed
 const writesStartupLine = (text: string) => STARTUP_LINE_NAME.test(text) &&
   text.split("\n").some((line) => STARTUP_LINE_NAME.test(line) && STARTUP_LINE_WRITER.test(line));
 
+// Fetching without a download target: a clone, a cloud copy, a release
+// download, or a download piped straight into an unpacker.
+const FETCH_COMMAND = /\b(?:git\s+clone|gh\s+(?:repo\s+clone|release\s+download)|aws\s+s3\s+(?:cp|sync)|gsutil\s+(?:-m\s+)?cp|aria2c|svn\s+(?:checkout|co)|hg\s+clone)\b/;
+const FETCH_PIPE_UNPACK = /\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n|]{0,500}\|\s*(?:sudo\s+)?(?:tar|bsdtar|unzip|gunzip|zcat|7z|xz|bunzip2|cpio)\b/;
+// A network read in code, and unpacking an archive, anywhere in the skill.
+// A shell download counts whatever it is named: "-o data.txt" can be unpacked.
+const NETWORK_READ_CODE = /\b(?:requests|httpx|urllib3?|aiohttp)\.\w+\s*\(|\burlopen\s*\(|\burlretrieve\s*\(|\bfetch\s*\(|\baxios\b|\bhttps?\.get\s*\(|\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n]{0,500}?(?:https?|ftp):\/\//;
+// tar's extract flag sits among others: "tar xzf", "tar -xvf", "tar --extract".
+const UNPACK = /\b(?:(?:bsd)?tar\s+(?:-{0,2}[A-Za-z]*x[A-Za-z]*|--extract)|unzip|gunzip|7z\s+x|extractall|unpack_archive|ZipFile|tarfile\.open)\b/;
+
 // Downloads of code or of something unknown; not a JSON or CSV an API returns.
 const DOWNLOAD_RULES = new Set<RuleId>(["download-unknown", "download-installer", "download-destination", "python-download", "download-and-run", "download-executed", "download-followed"]);
 
@@ -535,6 +545,10 @@ export function assembleSkill(
   // Scripts named inside the skill that it does not ship. Filed after every
   // file is read, when it is known whether the skill downloads anything.
   const missingScripts: { ref: string; path: string }[] = [];
+  // Bare names read as a shipped file; asked about after all if the skill fetches anything.
+  const byNameOnly: { ref: string; path: string }[] = [];
+  // Ways of fetching code that leave no download target to link a run to.
+  let fetchCommand = false, networkRead = false, unpacks = false;
   let writesStartup = false;
   for (let index = 0; index < queue.length; index++) {
     const source = queue[index];
@@ -547,6 +561,9 @@ export function assembleSkill(
     for (const problem of runtime.issues) issue(source.path, problem.rule, problem.line);
     unresolved ||= runtime.issues.some((problem) => UNRESOLVED.has(problem.rule));
     for (const download of runtime.downloads) downloads.push({ path: source.path, ...download, target: ownCopy(download.target, true) });
+    fetchCommand ||= FETCH_COMMAND.test(text) || FETCH_PIPE_UNPACK.test(text);
+    networkRead ||= runtime.downloads.length > 0 || NETWORK_READ_CODE.test(text);
+    unpacks ||= UNPACK.test(text);
     executedFiles.push(...runtime.executedFiles.map((target) => ({ path: source.path, target: ownCopy(target, true) })));
     instructionFiles.push(...runtime.instructionFiles.map(target => ({ path: source.path, target: ownCopy(target, true) })));
     const selected = new Set<string>();
@@ -629,10 +646,13 @@ export function assembleSkill(
         else {
           // Named by its file name alone ("run helper.py", "./helper.py") and
           // shipped once under another folder (scripts/helper.py): that file.
-          const shipped = byName.get(basename(ref.replace(/^\.\//, "")));
+          // Only a bare name: scripts/missing/evil.py is not examples/evil.py.
+          const bare = ref.replace(/^\.\//, "");
+          const shipped = bare.includes("/") ? undefined : byName.get(bare);
           if (shipped?.length === 1) {
             executedPaths.add(shipped[0]);
             selected.add(shipped[0]);
+            byNameOnly.push({ ref, path: source.path });
           } else missingScripts.push({ ref, path: source.path });
         }
       }
@@ -682,8 +702,12 @@ export function assembleSkill(
   // fetches something first: an archive it unpacks, a file it saves under
   // another name, a directory it cd's into. Those links are not followed, so
   // after any download that is not plain data, a missing script still asks.
-  const fetches = [...result.coverage.issues, ...result.coverage.warnings].some((gap) => DOWNLOAD_RULES.has(gap.rule));
+  const fetches = fetchCommand || (networkRead && unpacks) ||
+    [...result.coverage.issues, ...result.coverage.warnings].some((gap) => DOWNLOAD_RULES.has(gap.rule));
   for (const { ref, path } of missingScripts) issue(ref, fetches ? "downloaded-missing-script" : "missing-script", undefined, path);
+  // After a fetch, "./install.sh" may be the fetched file, not a shipped
+  // docs/install.sh of the same name.
+  if (fetches) for (const { ref, path } of byNameOnly) issue(ref, "downloaded-missing-script", undefined, path);
   for (const file of result.coverage.files) if (executedPaths.has(file.path)) file.executed = true;
   for (const download of downloads) {
     if (executedFiles.some((executed) => same(executed, download))) {
@@ -724,6 +748,10 @@ export const REGEXES: Record<string, RegExp> = {
   STARTUP_WRITE,
   STARTUP_LINE_NAME,
   STARTUP_LINE_WRITER,
+  FETCH_COMMAND,
+  FETCH_PIPE_UNPACK,
+  NETWORK_READ_CODE,
+  UNPACK,
   PLACEHOLDER_PATH,
   MARKDOWN_FILE,
   HTML_FILE,
