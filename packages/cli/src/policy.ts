@@ -13,6 +13,7 @@
 // were blocked, and a third of the skills they alone stopped were malicious, too
 // many to let through quietly. Each message says what to check.
 
+import { DATAFLOW_IMPRECISE_TITLE, DATAFLOW_TRUNCATED_TITLE, type Finding } from "@clawvet/shared";
 import type { AssemblyIssue, AssemblyResult } from "./assemble.js";
 
 export type Profile = "default" | "strict";
@@ -38,10 +39,20 @@ export const RULES = {
   "depth-limit": { message: "Directory depth limit exceeded", strict: "block", default: "block" },
   "manifest-limit": { message: "Manifest exceeds inspection limit or contains binary content", strict: "block", default: "block" },
   "nesting-limit": { message: "Nested inline execution exceeds the static inspection depth limit", strict: "block", default: "block" },
+  "dataflow-truncated": { message: "Dataflow analysis did not finish all code (time or nesting limit reached); review the remaining code before installing", strict: "block", default: "ask" },
+  "dataflow-imprecise": { message: "Code too large for the dataflow precision limits was analysed with some flows merged; review it if it handles secrets", strict: "ask", default: "quiet" },
   "missing-skill": { message: "Cannot read skill directory", strict: "block", default: "block" },
   // No longer emitted (since 0.19.0 --remote scans the whole bundle); kept so old baselines and reports still parse.
   "remote-manifest": { message: "Remote scan fetched only the manifest; stage the full skill locally before approving installation", strict: "block", default: "block" },
   "missing-file": { message: "Referenced script is not in the skill; find out where it comes from before approving", strict: "block", default: "ask" },
+  // A script named inside the skill's own folder that it does not ship, and
+  // nothing in it downloads anything that is not plain data. Nothing in the
+  // bundle can run it. scan, audit and badges still report it to the author.
+  "missing-script": { message: "Referenced script is not in the skill and nothing in it downloads one, so the skill cannot run it as installed", strict: "block", default: "quiet" },
+  // The same after a download: the skill may fetch what it then runs under a
+  // name or folder the download check does not link (cd /tmp && ./x, an
+  // archive unpacked to ./install.sh).
+  "downloaded-missing-script": { message: "Runs a script it does not ship after downloading something; the download may be what runs", strict: "block", default: "ask" },
   // Code outside the skill, or a bundled file swapped at run time.
   "symlink-escape": { message: "Reference escapes the skill root or traverses a symlink", strict: "block", default: "block" },
   "escape": { message: "Path leads outside the skill or cannot be resolved; check what it points to before approving", strict: "block", default: "ask" },
@@ -50,6 +61,8 @@ export const RULES = {
   "download-followed": { message: "Downloaded file is used as instructions; the staged copy cannot establish coverage of its runtime replacement", strict: "block", default: "block" },
   // Code fetched and run, or hidden from inspection.
   "download-and-run": { message: "Instructions to download and execute code require a staged local dependency", strict: "block", default: "block" },
+  "untrusted-package-source": { message: "Installs packages from a bare IP address, which no registry vouches for; use a named registry over https", strict: "block", default: "block" },
+  "plain-http-package-source": { message: "Installs packages over plain http, where anyone on the network path can swap them; prefer the registry's https URL", strict: "block", default: "ask" },
   "pipe-to-shell": { message: "Download-to-execution pipeline is outside local inspection coverage", strict: "block", default: "block" },
   "remote-target": { message: "Remote execution target is outside local inspection coverage", strict: "block", default: "block" },
   "remote-module": { message: "Remote module or code loading is outside local inspection coverage", strict: "block", default: "block" },
@@ -57,6 +70,9 @@ export const RULES = {
   "encoded": { message: "Encoded execution cannot be resolved by static file inspection", strict: "block", default: "block" },
   "eval": { message: "Runtime evaluation cannot establish coverage of generated or downloaded code", strict: "block", default: "block" },
   "process": { message: "Process or loader arguments require runtime resolution outside inspection coverage", strict: "block", default: "block" },
+  // A changelog records past changes; a command quoted in it is not a step the
+  // skill runs. One that would block anywhere else is asked about here.
+  "changelog-command": { message: "A changelog quotes a command that would block elsewhere, such as a download piped to a shell; check it is history, not a step, before approving", strict: "block", default: "ask" },
   // Unresolved, but rarely the attack on its own.
   "dynamic-module": { message: "Dynamic module name cannot be resolved by static inspection", strict: "block", default: "quiet" },
   "dynamic-loading": { message: "Dynamic code or module loading cannot be resolved; use a literal staged reference", strict: "block", default: "quiet" },
@@ -103,4 +119,35 @@ export function applyProfile(coverage: AssemblyResult["coverage"], profile: Prof
     block: all.filter((i) => action(i.rule, profile) === "block"),
     ask: all.filter((i) => action(i.rule, profile) === "ask"),
   };
+}
+
+// A dataflow coverage finding from the scan, as a gate rule. Skipped code (depth
+// guard, time budget) can hide a payload on purpose, so it asks by default. A
+// precision cap only means a large file was analysed with merged flows: on the
+// SkillTrustBench tuning set it stopped 95 benign skills for 19 malicious ones.
+export function withDataflowGap(findings: Finding[], assembly: AssemblyResult): AssemblyResult {
+  // Truncated first: a decoded copy can be cut short while the main pass was only imprecise.
+  const dataflow = findings.filter((x) => x.analysisPass === "dataflow");
+  const f = dataflow.find((x) => x.title === DATAFLOW_TRUNCATED_TITLE) ?? dataflow.find((x) => x.title === DATAFLOW_IMPRECISE_TITLE);
+  if (!f) return assembly;
+  const rule: RuleId = f.title === DATAFLOW_TRUNCATED_TITLE ? "dataflow-truncated" : "dataflow-imprecise";
+  const { issues, warnings } = assembly.coverage;
+  if ([...issues, ...warnings].some((w) => w.rule === rule)) return assembly;
+  const gap = { path: f.evidence ?? "(bundle)", rule, reason: f.description, ...(f.lineNumber ? { line: f.lineNumber } : {}) };
+  // Filed as assembleSkill files a rule: one strict blocks on is an issue and
+  // leaves the inspection incomplete; one strict only asks about is a warning.
+  if (RULES[rule].strict === "ask") return { ...assembly, coverage: { ...assembly.coverage, warnings: [...warnings, gap] } };
+  return { ...assembly, coverage: { ...assembly.coverage, complete: false, issues: [...issues, gap] } };
+}
+
+/**
+ * Every missing in-skill script as missing-file. Only the install gate lets a
+ * clean skill through with one; scan, audit, badges and review report it to
+ * the author, who can ship the file or drop the reference.
+ */
+export function missingScriptsAsFiles(assembly: AssemblyResult): AssemblyResult {
+  const { issues, warnings } = assembly.coverage;
+  if (![...issues, ...warnings].some((i) => i.rule === "missing-script")) return assembly;
+  const asFile = (i: AssemblyIssue): AssemblyIssue => i.rule === "missing-script" ? { ...i, rule: "missing-file", reason: RULES["missing-file"].message } : i;
+  return { ...assembly, coverage: { ...assembly.coverage, issues: issues.map(asFile), warnings: warnings.map(asFile) } };
 }

@@ -22,7 +22,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "grammars"
   ],
   "scripts": {
     "build": "tsc",

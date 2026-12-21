@@ -60,10 +60,14 @@ export function isCode(language: SourceLanguage): boolean {
 }
 
 // A file the bundle runs is code even with a prose name; shell is the usual runner.
-function fileLanguage(file: BundledFile, text: string): SourceLanguage {
+export function fileLanguage(file: BundledFile, text: string): SourceLanguage {
+  if (file.language) return file.language;
   const language = languageOf(file.path, text);
   return file.executed && !isCode(language) ? "shell" : language;
 }
+
+// parseFences keeps the info string as written; a block without one is "unknown".
+const unlabeled = (block: { language: string; info?: string }) => (block.info !== undefined ? block.info === "" : block.language === "unknown");
 
 export function collectSources(skill: ParsedSkill, files: BundledFile[] = [], precomputedLines?: string[]): SourceFile[] {
   const lines = precomputedLines ?? (files.length ? skill.rawContent.split("\n") : []);
@@ -79,7 +83,7 @@ export function collectSources(skill: ParsedSkill, files: BundledFile[] = [], pr
     if (owner && isCode(owner.language)) continue;
     const language = FENCES[block.language.toLowerCase()] ?? "other";
     // The fence's first content line follows the opening ``` line.
-    sources.push({ path: owner?.path ?? "SKILL.md", language, text: block.content, startLine: block.lineStart + 1, endLine: block.lineEnd - 1, fence: true });
+    sources.push({ path: owner?.path ?? "SKILL.md", language, text: block.content, startLine: block.lineStart + 1, endLine: block.lineEnd - 1, fence: true, ...(unlabeled(block) ? { unlabeled: true } : {}) });
   }
   return sources;
 }

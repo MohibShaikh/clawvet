@@ -20,8 +20,8 @@ import { RULES, type RuleId } from "./policy.js";
 // outside documents, encoded payloads, decoys, symlinks, the bundle-wide limits,
 // a remote manifest), and anything that is an attack shape on its own.
 export const SUPPRESSIBLE_COVERAGE_RULES: readonly RuleId[] = Object.freeze([
-  "missing-file", "binary", "file-limit", "unreadable", "not-regular-file",
-  "eval", "process", "dynamic-module", "dynamic-loading", "python-download",
+  "missing-file", "missing-script", "binary", "file-limit", "unreadable", "not-regular-file",
+  "eval", "process", "changelog-command", "dynamic-module", "dynamic-loading", "python-download",
   "dynamic-target", "computed-command", "download-installer", "download-unknown",
   "download-destination", "fetch-and-run-package", "install-from-url", "trusted-installer",
 ]);
@@ -107,8 +107,12 @@ function candidates(scan: ScanResult, assembly: AssemblyResult) {
     // Pinned to the file the gap comes from: the referencing file for a missing
     // or escaping target, the file itself for an unreadable or oversized one.
     const path = i.source ?? i.path;
-    return { kind: "coverage" as const, rule: i.rule, path,
-      fingerprint: fingerprint("coverage", i.rule, path, i.path), allowed: acceptable.has(i.rule) };
+    // A missing script inside the skill was missing-file until 0.30.0, and
+    // scan still reports it so: baselines keep that name, so one written by
+    // 0.20.1 still matches and --write-baseline agrees with the report.
+    const rule = i.rule === "missing-script" ? "missing-file" : i.rule;
+    return { kind: "coverage" as const, rule, path,
+      fingerprint: fingerprint("coverage", rule, path, i.path), allowed: acceptable.has(rule) };
   };
   return { findings, issues: assembly.coverage.issues.map(issue), warnings: assembly.coverage.warnings.map(issue) };
 }

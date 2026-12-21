@@ -104,6 +104,25 @@ describe("0.16.2 CLI regressions", () => {
     expect(output).toContain("Location: scripts/run.sh:3");
   });
 
+  it("printScanResult says why a clean, complete scan is a warn", () => {
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args) => { logs.push(args.join(" ")); });
+    printScanResult({
+      skillName: "demo",
+      skillSource: "local",
+      status: "complete",
+      riskScore: 0,
+      riskGrade: "A",
+      findingsCount: { critical: 0, high: 0, medium: 0, low: 0 },
+      recommendation: "warn",
+      summary: "ClawVet: review before installing: SKILL.md:4: Downloads an installer or archive; review what it installs",
+      findings: [],
+    });
+    const output = logs.join("\n");
+    expect(output).toContain("SKILL.md:4: Downloads an installer");
+    expect(output).not.toContain("Inspection incomplete");
+  });
+
   it("checkExecutablePermissions flags group/world-writable paths on POSIX", () => {
     if (process.platform === "win32") return;
     const base = temp();

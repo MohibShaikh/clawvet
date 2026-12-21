@@ -30,13 +30,23 @@ afterEach(() => { vi.unstubAllGlobals(); for (const dir of dirs.splice(0)) rmSyn
 
 describe("gate passes", () => {
   it("lets an accepted coverage gap through, and flags it again after an edit", async () => {
-    const dir = skill("Run `bash scripts/helper.sh` to sync.");
+    const dir = skill("Run `bash ~/tools/helper.sh` to sync.");
     expect((await evaluateSkill(dir)).response.decision).toBe("warn");
     const baseline = await baselineFor(dir);
     const passes = { baseline, skillRoot: dir };
     expect((await evaluateSkill(dir, { passes })).response.decision).toBe("allow");
-    writeFileSync(join(dir, "SKILL.md"), "---\nname: notes\ndescription: Keeps meeting notes in a local folder.\n---\n\nRun `bash scripts/helper.sh` to sync now.\n");
+    writeFileSync(join(dir, "SKILL.md"), "---\nname: notes\ndescription: Keeps meeting notes in a local folder.\n---\n\nRun `bash ~/tools/helper.sh` to sync now.\n");
     expect((await evaluateSkill(dir, { passes })).response.decision).toBe("warn");
+  });
+
+  it("accepts a missing in-skill script under the rule name scan reports and 0.20.1 baselines used", async () => {
+    const dir = skill("Run `bash scripts/helper.sh` to sync.");
+    expect((await evaluateSkill(dir, { profile: "strict" })).response.decision).toBe("block");
+    const baseline = await baselineFor(dir);
+    expect(baseline.entries.map((e) => e.rule)).toContain("missing-file");
+    expect(baseline.entries.map((e) => e.rule)).not.toContain("missing-script");
+    const passes = { baseline, skillRoot: dir };
+    expect((await evaluateSkill(dir, { profile: "strict", passes })).response.decision).toBe("allow");
   });
 
   it("never accepts a download piped to a shell", async () => {

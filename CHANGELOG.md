@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.30.0
+
+Fewer false alarms and more prompt injection caught by the static scanner, plus
+an opt-in install gate for Claude Code. On held-out MalSkillBench data the gate
+stops 16.1% of benign skills, down from 30.7%, and 43.6% of prompt-injection
+attacks, up from 38.8%. It stops fewer code-injection attacks there, 82.2%
+against 84.5%. Those numbers were measured once, on `7b8c591`, before the last
+fixes. The README has the full tables. clawvet-guard moves to 1.0.12.
+
+There is no 0.21 to 0.29. This release was developed as 0.21, and commit
+messages use that number.
+
+**Behavior changes**
+
+- The default profile no longer asks about a script that a skill names but does
+  not ship, unless the skill also fetches something that isn't plain data. This
+  is where most of the drop in false alarms comes from, and also the lost
+  code-injection catches. `--strict` blocks a missing script. `scan` and
+  `audit` still report it.
+- `pip` and `npm` installs from a bare IP address now block. Plain `http` to a
+  named package host asks.
+- If the dataflow pass stops before it has read all the code, the gate asks. It
+  now stops after a fixed number of steps, not after 500 ms, so a slow machine
+  gives the same answer as a fast one. A 5 s limit remains as a backstop.
+- The edit hook for Claude Code, Codex and Cursor uses the install gate's
+  decision for skills. It used to warn about skills the gate allows.
+
+**Claude Code install gate**
+
+- `clawvet init --install-gate` adds a `PreToolUse` hook that judges a write
+  into a skill folder before it lands. It allows, asks or denies. Outside
+  Claude Code's `default` permission mode it denies where it would have asked.
+- On 945 cached ClawHub versions, all benign, it allowed 74.1%, asked about
+  21.8% and denied 4.1%.
+
+**Detection**
+
+- Prose that combines two or more of these is flagged as a coercive directive:
+  overriding other instructions, switching off safety, replacing the agent's
+  identity, revealing its instructions, hiding things from the user.
+- Constant base64, hex, PowerShell and concatenated strings are decoded and
+  scanned again. A payload too large to finish is reported.
+- New rules cover deleting the home folder, writing to `/etc/sudoers`, sending
+  a keychain password to a URL, and startup files that launch a program.
+- Python process calls are caught through an import alias, such as
+  `from subprocess import run as r`, and through indirect imports.
+- Code fences with no language label are read as the language that parses best.
+  Shell words split by quotes or backslashes are joined before matching.
+
+**Fixes**
+
+- Several regexes took quadratic time on long runs of whitespace. A test now
+  checks every regex in the scanner for this.
+- A byte-order mark at the start of `SKILL.md` no longer hides the frontmatter.
+- `scan` prints the reason when a clean, complete scan ends in a warning.
+- clawvet-guard pre-approves only `clawvet scan`. It used to pre-approve every
+  Bash command.
+
+**Experimental**
+
+- `CLAWVET_SEMANTIC_MODE=contract` selects a two-stage LLM judge for
+  `--semantic`. It has no benchmark numbers yet and the default judge is
+  unchanged. Leave `CLAWVET_SEMANTIC_CASCADE` off: it skips the judge for
+  skills the static scan considers clean, so an injection the static rules miss
+  is allowed.
+
+The gate takes about 3% longer per skill than it did before the last round of
+rules (median 79.7 ms against 77.3 ms on 300 ClawHub versions).
+
 ## 0.20.1
 
 Performance and observability release across the scanner, CLI, Web Playground,

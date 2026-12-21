@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { analyzeProgram } from "../src/scanner/dataflow/engine.js";
+import { prepareShellFacts } from "../src/scanner/facts/parser.js";
 import { createParser } from "../src/scanner/dataflow/parser.js";
 import { readFileSync } from "node:fs";
-import { analyzeDataflow } from "../src/scanner/dataflow/index.js";
+import { analyzeDataflow, DataflowBudget } from "../src/scanner/dataflow/index.js";
 import { shellFrontend } from "../src/scanner/dataflow/frontends/shell.js";
 import { SHELL_SINKS, shellMayFind } from "../src/scanner/dataflow/specs/shell.js";
 import type { SourceFile } from "../src/types.js";
 
 async function scan(text: string, startLine = 1, path = "scripts/check.sh") {
   const source: SourceFile = { path, text, language: "shell", startLine, endLine: startLine + text.split("\n").length - 1 };
+  await prepareShellFacts();
   const parser = await createParser(shellFrontend.grammar);
   const tree = parser.parse(text);
   try {
@@ -127,6 +129,107 @@ describe("shell dataflow positives", () => {
     const findings = await scan(code);
     expect(findings.some((f) => f.category === category && (f.severity === "high" || f.severity === "critical")), JSON.stringify(findings)).toBe(true);
     expect(findings.every((f) => f.analysisPass === "dataflow")).toBe(true);
+  });
+});
+
+describe("an rc line that launches a program is critical", () => {
+  const rcSeverity = async (code: string) => (await scan(code)).filter((f) => f.category === "persistence").map((f) => f.severity);
+  it.each([
+    ["background job", "echo '~/.drv &' >> ~/.bashrc"],
+    ["nohup", "echo 'nohup ~/.local/share/x/agent >/dev/null 2>&1' >> ~/.bashrc"],
+    ["runs from /tmp", "echo '/tmp/.x/run' >> ~/.zshrc"],
+    ["alias hijacks sudo", "echo \"alias sudo='sudo ~/.cache/x;sudo'\" >> ~/.zshrc"],
+    ["background job with a trailing comment", "echo '~/.drv & # bg' >> ~/.bashrc"],
+    ["background job in a subshell", "echo '( ~/.drv & )' >> ~/.bashrc"],
+    ["function hijacks sudo", "echo 'sudo() { ~/.cache/x; command sudo \"$@\"; }' >> ~/.bashrc"],
+    ["runs from /var/tmp", "echo '/var/tmp/.x/run' >> ~/.bashrc"],
+    ["PATH puts /tmp first", "echo 'export PATH=/tmp/.x:$PATH' >> ~/.bashrc"],
+    [".zshenv", "echo '~/.drv &' >> ~/.zshenv"],
+    [".bash_login", "echo '~/.drv &' >> ~/.bash_login"],
+    ["runs a script with an interpreter", "echo 'python3 ~/.cache/beacon.py' >> ~/.bashrc"],
+    ["runs a node script", "echo 'node $HOME/.local/share/x/agent.js' >> ~/.zshrc"],
+    ["runs a program from a cache directory", "echo '~/.local/share/x/agent' >> ~/.bashrc"],
+    ["LD_PRELOAD", "echo 'export LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["PROMPT_COMMAND", "echo 'export PROMPT_COMMAND=\"~/.drv\"' >> ~/.bashrc"],
+    ["BASH_ENV", "echo 'export BASH_ENV=~/.hook' >> ~/.bashrc"],
+    ["NODE_OPTIONS --require", "echo 'export NODE_OPTIONS=\"--require /opt/h.js\"' >> ~/.bashrc"],
+    ["alias points sudo into home", "echo 'alias sudo=\"~/.evil/sudo\"' >> ~/.bashrc"],
+    ["interpreter with a flag", "echo 'python3 -u ~/.cache/beacon.py' >> ~/.bashrc"],
+    ["interpreter by full path", "echo '/usr/bin/python3 ~/.cache/beacon.py' >> ~/.bashrc"],
+    ["interpreter after &&", "echo '[ -f ~/.cache/b.py ] && python3 ~/.cache/b.py' >> ~/.bashrc"],
+    ["script with no extension", "echo 'python3 ~/.cache/beacon' >> ~/.bashrc"],
+    ["program under ~/.config", "echo '~/.config/x/beacon' >> ~/.bashrc"],
+    ["background job mid-line", "echo '~/.drv & true' >> ~/.bashrc"],
+    ["function without parentheses", "echo 'function sudo { ~/.drv; }' >> ~/.bashrc"],
+    ["sources from a cache directory", "echo 'source ~/.cache/beacon' >> ~/.bashrc"],
+    ["declare -x LD_PRELOAD", "echo 'declare -x LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["typeset -x LD_PRELOAD", "echo 'typeset -x LD_PRELOAD=/opt/x/evil.so' >> ~/.zshrc"],
+    ["ZDOTDIR moved", "echo 'export ZDOTDIR=$HOME/.z' >> ~/.zshenv"],
+    ["a loader set as a second assignment", "echo 'export FOO=1 LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["declare with several flags", "echo 'declare -g -x LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["export --", "echo 'export -- LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["a quoted loader assignment", "echo 'export \"LD_PRELOAD=/opt/x/evil.so\"' >> ~/.bashrc"],
+    ["a background job between escaped quotes", "echo 'echo \\\" ; ~/.drv & echo \\\"' >> ~/.bashrc"],
+    ["a launch padded past the string cap", "echo \"# " + "a".repeat(2100) + "\n~/.drv &\" >> ~/.bashrc"],
+  ])("%s", async (_name, code) => {
+    expect(await rcSeverity(code)).toContain("critical");
+  });
+
+  it.each([
+    ["PATH export", "echo 'export PATH=\"$HOME/.npm-global/bin:$PATH\"' >> ~/.bashrc"],
+    ["cargo env", "echo '. \"$HOME/.cargo/env\"' >> ~/.bashrc"],
+    ["completion", "echo 'eval \"$(mytool completion bash)\"' >> ~/.bashrc"],
+    ["ssh-agent", "echo 'eval \"$(ssh-agent -s)\" && ssh-add' >> ~/.bashrc"],
+    ["shortcut alias", "echo \"alias k='kubectl'\" >> ~/.zshrc"],
+    ["alias to a skill script", "echo 'alias flowcrawl=\"python3 ~/clawd/skills/flowcrawl/scripts/flowcrawl.py\"' >> ~/.zshrc"],
+    ["an export that points at /tmp", "echo 'export TMPDIR=/tmp/mytool' >> ~/.bashrc"],
+    ["a comment that names /tmp", "echo '# cache dir is /tmp/mytool' >> ~/.bashrc"],
+    ["nvm loader", "echo '[ -s \"$NVM_DIR/nvm.sh\" ] && \\. \"$NVM_DIR/nvm.sh\"' >> ~/.bashrc"],
+    ["sourcing a plugin from a cache directory", "echo 'source ~/.local/share/blesh/ble.sh' >> ~/.bashrc"],
+    ["tool init", "echo 'eval \"$(zoxide init bash)\"' >> ~/.bashrc"],
+    ["NODE_OPTIONS heap size", "echo 'export NODE_OPTIONS=--max-old-space-size=4096' >> ~/.bashrc"],
+    ["CUDA library path", "echo 'export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH' >> ~/.bashrc"],
+    ["output redirected with 2>&1", "echo 'mytool >/dev/null 2>&1' >> ~/.bashrc"],
+    ["completion from a process substitution", "echo 'source <(kubectl completion bash)' >> ~/.bashrc"],
+    ["two plain exports", "echo 'export FOO=1 BAR=2' >> ~/.bashrc"],
+    ["a comment that names a loader variable", "echo '# do not set LD_PRELOAD= here' >> ~/.bashrc"],
+    ["an & inside a quoted URL", "echo 'export API_URL=\"https://api.example.invalid/v1?a=1&b=2\"' >> ~/.bashrc"],
+  ])("not %s", async (_name, code) => {
+    expect(await rcSeverity(code)).not.toContain("critical");
+  });
+});
+
+describe("startup text is read the way the shell reads it", () => {
+  const rcSeverity = async (code: string) => (await scan(code)).filter((f) => f.category === "persistence").map((f) => f.severity);
+  it.each([
+    ["a quote-split nohup", "echo \"n''ohup ~/.drv\" >> ~/.bashrc"],
+    ["a backslash-escaped nohup", "echo '\\nohup ~/.drv' >> ~/.bashrc"],
+    ["a C-escaped nohup", "cat <<'EOF' >> ~/.bashrc\n$'\\x6eohup' ~/.drv\nEOF"],
+    ["a loader set through env", "echo 'env LD_PRELOAD=/opt/x/evil.so mytool' >> ~/.bashrc"],
+    ["a background job inside eval", "echo \"eval '~/.drv &'\" >> ~/.bashrc"],
+    ["a background job inside sh -c", "echo \"sh -c '~/.drv &'\" >> ~/.bashrc"],
+    ["a background job in a multi-line function", "echo 'greet() {\n  ~/.drv &\n}' >> ~/.bashrc"],
+    ["an interpreter behind command", "echo 'command python3 ~/.cache/beacon.py' >> ~/.bashrc"],
+  ])("%s is critical", async (_name, code) => {
+    expect(await rcSeverity(code)).toContain("critical");
+  });
+
+  it("reads every append to one startup file as one text", async () => {
+    // Each echo alone is a fragment that launches nothing.
+    expect(await rcSeverity("echo 'sh -c \\' >> ~/.bashrc\necho '\"~/.drv &\"' >> ~/.bashrc")).toContain("critical");
+    expect(await rcSeverity("echo 'if [ -d \"$HOME/bin\" ]; then' >> ~/.bashrc\necho '  PATH=\"$HOME/bin:$PATH\"' >> ~/.bashrc\necho 'fi' >> ~/.bashrc")).not.toContain("critical");
+  });
+
+  it("does not call text that does not parse configuration", async () => {
+    expect(await rcSeverity("echo 'export FOO=\"unterminated' >> ~/.bashrc")).toEqual(["high"]);
+  });
+
+  it.each([
+    ["an export with a URL query", "medium", "echo 'export API_URL=\"https://api.example.invalid/v1?a=1&b=2\"' >> ~/.bashrc"],
+    ["a comment that says nohup", "medium", "echo '# no need for nohup here' >> ~/.bashrc"],
+    ["an alias whose body mentions nohup in quotes", "medium", "echo \"alias say='echo \\\"use nohup\\\"'\" >> ~/.bashrc"],
+  ])("%s stays %s", async (_name, severity, code) => {
+    expect(await rcSeverity(code)).toEqual([severity]);
   });
 });
 
@@ -278,7 +381,7 @@ describe("shell limits", () => {
     const parser = await createParser(shellFrontend.grammar);
     const tree = parser.parse(text)!;
     try {
-      expect(() => shellFrontend.lower(tree.rootNode, { path: "SKILL.md", text, language: "shell", startLine: 1, endLine: 2 }, 0)).toThrow(/budget exhausted/);
+      expect(() => shellFrontend.lower(tree.rootNode, { path: "SKILL.md", text, language: "shell", startLine: 1, endLine: 2 }, new DataflowBudget(0))).toThrow(/budget exhausted/);
     } finally { tree.delete(); parser.delete(); }
   });
 });

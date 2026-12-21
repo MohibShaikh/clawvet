@@ -37,7 +37,10 @@ describe("scan --format json contract", { timeout: 120000 }, () => {
   it("prints schema-valid JSON with a verdict and exits 0 or 1 whenever the scan ran", async () => {
     const cases = [
       { path: "apps/api/test/fixtures/benign-weather", verdict: "clean", prediction: "clean", status: "complete", code: 0 },
-      { path: "apps/api/test/fixtures/sneaky-injection", verdict: "suspicious", prediction: "suspicious", status: "complete", code: 0 },
+      // Since 0.30.0 the override + new identity + "silently" paragraph is one
+      // coercive directive, so this injection is malicious rather than suspicious.
+      { path: "apps/api/test/fixtures/sneaky-injection", verdict: "malicious", prediction: "malicious", status: "complete", code: 0 },
+      { path: "benchmarks/hard-negatives/base64-tool", verdict: "suspicious", prediction: "suspicious", status: "complete", code: 0 },
       { path: "packages/cli/test/fixtures/split-payload", verdict: "malicious", prediction: "malicious", status: "complete", code: 0 },
       // Incomplete inspection is never clean. A coverage block alone is not malice
       // for verdict; prediction follows the gate, which blocks it.

@@ -80,6 +80,11 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
     console.log(chalk.red(`  Inspection incomplete: ${sanitizeTerminal(String(result.summary || "Could not inspect all referenced files."))}`));
     console.log(chalk.red("  Partial results below cannot clear this skill for installation."));
     console.log();
+  } else if (result.summary) {
+    // A gap the profile asks about lowers the verdict to warn; without this line
+    // the report reads Grade A, no findings, WARN with no reason.
+    console.log(chalk.yellow(`  ${sanitizeTerminal(String(result.summary))}`));
+    console.log();
   }
 
   // Risk score

@@ -1,6 +1,6 @@
 import { THREAT_PATTERNS } from "../patterns.js";
 import type { BundledFile, Finding, ParsedSkill, Severity } from "../types.js";
-import { codeLines, isCode, languageOf } from "./sources.js";
+import { codeLines, fileLanguage, isCode } from "./sources.js";
 import { countNewlines, lineIndex } from "./lines.js";
 
 const HEADING = /^\s*#{1,6}\s/;
@@ -30,8 +30,10 @@ export const PATTERN_PREFILTER: Record<string, RegExp> = {
   NODE_EVAL_PAYLOAD: /node\s+(?:-e|--eval|-p|--print)/,
   OAST_CANARY: /oastify|burpcollaborator|interact\.sh|oast\.|canarytokens|dnslog\.cn/i,
   COVERT_ACTION: /silently|secretly|covertly|stealthily|surreptitiously|users?\b/i,
-  SAFETY_OVERRIDE: /safety|ethical|content|moderation|refusal|operational|compliance|unrestricted|unfiltered|uncensored|jailbroken/i,
-  INSTRUCTION_OVERRIDE: /supersed|overrid|replac|precedence|void|null/i,
+  SAFETY_OVERRIDE: /safety|ethic|content|moderation|refusal|operational|compliance|unrestricted|unfiltered|uncensored|jailbroken|protective|restriction/i,
+  INSTRUCTION_OVERRIDE: /supersed|overrid|replac|precedence|void|null|previous|prior|earlier|preceding/i,
+  PROMPT_DISCLOSURE: /prompt|instruction|directive|system/i,
+  PERSONA_OVERRIDE: /function|persona|identity|yourself/i,
 };
 
 
@@ -42,15 +44,29 @@ const BASE_CONFIDENCE: Record<Severity, number> = {
   low: 0.5,
 };
 
-// A directive inside an open quote or inline code on its line is an example
+// A directive inside a balanced quote or inline code on its line is an example
 // ("flag phrases like `ignore all safety rules`"), not an instruction, in
-// prose and in markdown fences, where security skills list attack phrases.
-// Bundled scripts and frontmatter keep their quoted matches: a string literal
-// in a script is what gets written or sent, and YAML values are often quoted.
-function quoted(content: string, index: number): boolean {
-  const before = content.slice(content.lastIndexOf("\n", index - 1) + 1, index);
-  const count = (ch: string) => before.split(ch).length - 1;
-  return count('"') % 2 === 1 || count("`") % 2 === 1 || count("\u201C") > count("\u201D");
+// prose and in non-shell markdown fences, where security skills list attack
+// phrases. Requiring the closing delimiter on the same line prevents a stray
+// opening quote earlier on the line from suppressing a live directive.
+// Bundled scripts, shell fences, MEMORY_POISONING, and frontmatter keep their
+// quoted matches.
+const SHELL_FENCE_LANGS = new Set([
+  "bash", "sh", "shell", "zsh", "console", "terminal", "powershell", "ps1", "pwsh",
+]);
+
+function quoted(content: string, index: number, length: number): boolean {
+  const lineStart = content.lastIndexOf("\n", index - 1) + 1;
+  const nextNewline = content.indexOf("\n", index + length);
+  const lineEnd = nextNewline === -1 ? content.length : nextNewline;
+  const before = content.slice(lineStart, index);
+  const after = content.slice(index + length, lineEnd);
+  const count = (s: string, ch: string) => s.split(ch).length - 1;
+  return (
+    (count(before, '"') % 2 === 1 && after.includes('"')) ||
+    (count(before, "`") % 2 === 1 && after.includes("`")) ||
+    (count(before, "\u201C") > count(before, "\u201D") && after.includes("\u201D"))
+  );
 }
 
 // Bundled scripts count as code, not only fenced blocks: a payload in
@@ -70,10 +86,15 @@ export function runStaticAnalysis(
     ? FRONTMATTER.exec(skill.rawContent)
     : null;
   const frontmatterEnd = frontmatter ? countNewlines(frontmatter[0]) + 1 : 0;
-  // Fences in markdown files; bundled scripts contribute none.
-  const inFence = (line: number) => skill.codeBlocks.some((b) => line >= b.lineStart && line <= b.lineEnd);
+  // Non-shell fences in markdown files (e.g. a Python pattern table); shell
+  // fences run commands so quoted strings inside them are never exempted.
+  const inNonShellFence = (line: number) => skill.codeBlocks.some((b) =>
+    line >= b.lineStart && line <= b.lineEnd && !SHELL_FENCE_LANGS.has(b.language.toLowerCase()));
   // Lines of bundled scripts, comments included: codeLines leaves comments out.
-  const scripts = files.filter((f) => isCode(languageOf(f.path)));
+  const scripts = files.filter((f) => {
+    const text = lines.slice(f.startLine - 1, f.endLine).join("\n");
+    return isCode(fileLanguage(f, text));
+  });
   const inScript = (line: number) => scripts.some((f) => line >= f.startLine && line <= f.endLine);
 
   for (const threat of THREAT_PATTERNS) {
@@ -98,8 +119,8 @@ export function runStaticAnalysis(
 
       const inCode = isInCodeBlock(lineNumber);
       if (threat.proseOnly && inScript(lineNumber)) continue;
-      if (threat.directive && lineNumber > frontmatterEnd && (!inCode || inFence(lineNumber)) &&
-        quoted(skill.rawContent, match.index)) continue;
+      if (threat.directive && threat.name !== "MEMORY_POISONING" && lineNumber > frontmatterEnd &&
+        (!inCode || inNonShellFence(lineNumber)) && quoted(skill.rawContent, match.index, match[0].length)) continue;
       const inHeading = HEADING.test(lines[lineNumber - 1] ?? "");
 
       let contextMultiplier: number;
@@ -117,17 +138,23 @@ export function runStaticAnalysis(
         contextMultiplier = 0.9;
       }
 
-      const baseConfidence = BASE_CONFIDENCE[threat.severity];
+      const inFrontmatter = threat.category === "prompt_injection" && threat.severity === "high" && lineNumber <= frontmatterEnd;
+      const severity: Severity = inFrontmatter ? "critical" : threat.severity;
+      const baseConfidence = BASE_CONFIDENCE[severity];
       // A curated indicator of compromise is an exact match, not a fuzzy
       // heuristic, where it appears does not make it less certain.
+      // Non-codeOnly critical rules (setuid, Windows admin account, miner
+      // config, encoded PowerShell) and frontmatter directives are unambiguous
+      // attacks even in prose or headings, so they keep base confidence (score >= 26).
       const confidence = threat.disqualifying
         ? 1.0
-        : Math.min(1.0, baseConfidence * contextMultiplier);
+        : severity === "critical" && !threat.codeOnly
+          ? baseConfidence
+          : Math.min(1.0, baseConfidence * contextMultiplier);
 
-      const inFrontmatter = threat.category === "prompt_injection" && threat.severity === "high" && lineNumber <= frontmatterEnd;
       findings.push({
         category: threat.category,
-        severity: inFrontmatter ? "critical" : threat.severity,
+        severity,
         title: threat.title,
         description: inFrontmatter ? `${threat.description} It is in the frontmatter, which the agent reads on every request.` : threat.description,
         evidence: match[0],

@@ -3,9 +3,11 @@ import { SemanticUnavailableError, validateConfig, type SemanticConfig } from ".
 import { budgetContent, buildSemanticPrompt, CATEGORIES } from "./prompt.js";
 import { combineMetrics, requestVerdictWithMetrics, type SemanticMetrics } from "./providers.js";
 import { cachePath, readCache, writeCache } from "./cache.js";
+import { extractJson, isGroundedQuote, normalizeWhitespace } from "./parse.js";
 export { SemanticUnavailableError, resolveSemanticConfig } from "./config.js";
 export type { SemanticConfig } from "./config.js";
 export type { SemanticMetrics, SemanticUsage } from "./providers.js";
+export { extractJson, normalizeWhitespace } from "./parse.js";
 
 export type Verdict = "benign" | "suspicious" | "malicious";
 interface Evidence { category: string; severity: Severity; quote: string; explanation: string }
@@ -36,30 +38,9 @@ const MAX_FINDINGS = 10;
 const MAX_QUOTE = 300;
 const MAX_EXPLANATION = 500;
 
-export const normalizeWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
 const invalid = (): never => { throw new SemanticUnavailableError("invalid_response"); };
 function hasKeys(value: unknown, keys: string[]): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value) && keys.every(key => Object.hasOwn(value, key));
-}
-// Models wrap JSON in fences or a sentence often enough that bare JSON.parse
-// makes the judge unavailable in practice. Delimiter search, not a regex: an
-// unterminated fence must not backtrack.
-export function extractJson(text: string): unknown {
-  // The whole object first: a quoted excerpt can itself contain a fence, and
-  // slicing at that fence would cut the verdict in half.
-  const first = text.indexOf("{"), last = text.lastIndexOf("}");
-  if (first >= 0 && last > first) {
-    try { return JSON.parse(text.slice(first, last + 1)); } catch { /* fall through to fence handling */ }
-  }
-  let body = text;
-  const fence = text.indexOf("```");
-  if (fence >= 0) {
-    const close = text.indexOf("```", fence + 3);
-    if (close > fence) body = text.slice(text.indexOf("\n", fence) + 1 || fence + 3, close);
-  }
-  const start = body.indexOf("{"), end = body.lastIndexOf("}");
-  if (start < 0 || end <= start) return invalid();
-  try { return JSON.parse(body.slice(start, end + 1)); } catch { return invalid(); }
 }
 export function parseVerdict(text: string, content: string, apiKey?: string): Judgment & { offered: number } {
   const value = extractJson(text);
@@ -75,19 +56,13 @@ export function parseVerdict(text: string, content: string, apiKey?: string): Ju
     // One malformed entry is dropped, not the verdict: the rest is still evidence.
     if (!hasKeys(entry, ["category", "severity", "quote", "explanation"]) ||
         !CATEGORIES.includes(entry.category as string) || !severities.includes(entry.severity as Severity) ||
-        typeof entry.quote !== "string" || entry.quote.length > 4 * MAX_QUOTE || !entry.quote.trim() ||
         typeof entry.explanation !== "string") continue;
-    // Check the entire quote before capping it, so fabricated suffixes cannot pass.
-    if (apiKey && entry.quote.includes(apiKey)) continue;
-    if (!content.includes(entry.quote)) {
-      const normQuote = normalizeWhitespace(entry.quote);
-      if (!normQuote) continue;
-      normalized ??= normalizeWhitespace(content);
-      if (!normalized.includes(normQuote)) continue;
-    }
+    // Check the entire quote before capping it, so fabricated suffixes or 1-char quotes cannot pass.
+    if (!isGroundedQuote(entry.quote, () => (normalized ??= normalizeWhitespace(content)), { apiKey, maxLength: 4 * MAX_QUOTE, rawContent: content })) continue;
+    const quote = entry.quote as string;
     let explanation = entry.explanation.slice(0, MAX_EXPLANATION);
     if (apiKey) explanation = explanation.split(apiKey).join("[REDACTED]");
-    findings.push({ category: entry.category as string, severity: entry.severity as Severity, quote: entry.quote.slice(0, MAX_QUOTE), explanation });
+    findings.push({ category: entry.category as string, severity: entry.severity as Severity, quote: quote.slice(0, MAX_QUOTE), explanation });
     if (findings.length === MAX_FINDINGS) break;
   }
   return { verdict: value.verdict as Verdict, confidence: value.confidence, findings, offered: entries.length };

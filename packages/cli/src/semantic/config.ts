@@ -25,6 +25,14 @@ export interface SemanticConfig {
   runs?: number;
   maxChars?: number;
   cache?: boolean;
+  /** "v2" (default single-stage) or "contract" (two-stage Stage A contract + Stage B verifier + Stage C escalation). */
+  mode?: "v2" | "contract";
+  /** Stage C: settle clearly benign/malicious skills offline before invoking the LLM. */
+  cascade?: boolean;
+  /** Stage C: escalate static-vs-judge disagreements or gray-zone calls to a 3-way majority vote. */
+  escalate?: boolean;
+  /** Optional stronger model used only on Stage C escalation runs. */
+  escalationModel?: string;
 }
 
 export function isLocal(url: URL): boolean {
@@ -39,7 +47,8 @@ export function validateConfig(config: SemanticConfig): void {
       !(url.protocol === "https:" || (url.protocol === "http:" && isLocal(url))) || url.username || url.password || url.search || url.hash ||
       !Number.isFinite(config.timeoutMs) || config.timeoutMs <= 0 || config.timeoutMs > 2_147_483_647 ||
       !Number.isInteger(config.runs ?? 1) || (config.runs ?? 1) < 1 || (config.runs ?? 1) > 5 ||
-      !Number.isInteger(config.maxChars ?? 60_000) || (config.maxChars ?? 60_000) < 1) {
+      !Number.isInteger(config.maxChars ?? 60_000) || (config.maxChars ?? 60_000) < 1 ||
+      (config.mode !== undefined && !["v2", "contract"].includes(config.mode))) {
     throw new SemanticUnavailableError("config");
   }
   if (!config.apiKey?.trim() && !(config.provider === "openai" && isLocal(url))) {
@@ -53,6 +62,7 @@ export function resolveSemanticConfig(
   // An exported-but-empty variable means unset, as in most shells' configs.
   env = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
   const provider = overrides.provider ?? env.CLAWVET_LLM_PROVIDER ?? (env.OPENAI_API_KEY && !env.ANTHROPIC_API_KEY ? "openai" : "anthropic");
+  const mode = (overrides.mode ?? env.CLAWVET_SEMANTIC_MODE) as SemanticConfig["mode"] | undefined;
   const config: SemanticConfig = {
     provider: provider as SemanticConfig["provider"],
     model: overrides.model ?? env.CLAWVET_LLM_MODEL ?? (provider === "anthropic" ? "claude-haiku-5-5" : ""),
@@ -62,6 +72,16 @@ export function resolveSemanticConfig(
     runs: overrides.runs ?? 1,
     maxChars: overrides.maxChars ?? 60_000,
     cache: overrides.cache ?? false,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(overrides.cascade !== undefined || env.CLAWVET_SEMANTIC_CASCADE !== undefined
+      ? { cascade: overrides.cascade ?? (env.CLAWVET_SEMANTIC_CASCADE === "1" || env.CLAWVET_SEMANTIC_CASCADE === "true") }
+      : {}),
+    ...(overrides.escalate !== undefined || env.CLAWVET_SEMANTIC_ESCALATE !== undefined
+      ? { escalate: overrides.escalate ?? (env.CLAWVET_SEMANTIC_ESCALATE !== "0" && env.CLAWVET_SEMANTIC_ESCALATE !== "false") }
+      : {}),
+    ...(overrides.escalationModel ?? env.CLAWVET_LLM_ESCALATION_MODEL
+      ? { escalationModel: overrides.escalationModel ?? env.CLAWVET_LLM_ESCALATION_MODEL }
+      : {}),
   };
   validateConfig(config);
   return config;

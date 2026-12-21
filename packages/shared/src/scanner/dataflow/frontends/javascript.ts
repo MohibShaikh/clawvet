@@ -2,7 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { SourceFile } from "../../../types.js";
 import type { Argument, DataflowFrontend, DataflowState, IRFunction, IRNode, IRProgram, ValueId } from "../ir.js";
 import { persistencePath, sinkHint } from "../specs/common.js";
-import { DataflowDeadline, NO_LOOPS } from "../ir.js";
+import { DataflowBudget, DataflowDeadline, NO_LOOPS } from "../ir.js";
 import { javascriptApis as apis, javascriptSpecs } from "../specs/javascript.js";
 
 const field = (node: Node, name: string) => node.childForFieldName(name);
@@ -16,7 +16,7 @@ const keyName = (node: Node) => node.type === "string" ? unquote(node.text) : no
 const moduleName = (name: string) => name.replace(/^node:/, "").replaceAll("/promises", ".promises");
 
 class Lowerer {
-  constructor(private readonly deadline = Infinity, private readonly state: DataflowState = { incomplete: false }) {}
+  constructor(private readonly budget = new DataflowBudget(Infinity), private readonly state: DataflowState = { incomplete: false }) {}
   readonly module: IRFunction = { name: "<module>", parameters: [], nodes: [], returns: [] };
   readonly functions: IRFunction[] = [];
   private fn = this.module;
@@ -35,7 +35,7 @@ class Lowerer {
 
   private add(node: Node, op: IRNode["op"], inputs: ValueId[] = [], extra: Partial<IRNode> = {}): ValueId {
     const id = this.fn.nodes.length;
-    if ((id & 127) === 0 && performance.now() >= this.deadline) throw new DataflowDeadline();
+    if (this.budget.spend()) throw new DataflowDeadline();
     this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: this.loops.length ? [...this.loops] : NO_LOOPS, ...extra });
     if (op === "symbol" && extra.name) this.api.set(id, extra.name);
     if (op === "merge") {
@@ -175,7 +175,7 @@ class Lowerer {
     this.loops.pop();
   }
   statement(node: Node): void {
-    if (this.depth >= 128) { this.state.incomplete = true; return; }
+    if (this.depth >= 128) { this.state.incomplete = this.state.skipped = true; return; }
     this.depth++;
     try { this.statementInner(node); } finally { this.depth--; }
   }
@@ -333,7 +333,7 @@ class Lowerer {
     return result;
   }
   private expr(node: Node): ValueId {
-    if (this.depth >= 128) { this.state.incomplete = true; return this.add(node, "merge"); }
+    if (this.depth >= 128) { this.state.incomplete = this.state.skipped = true; return this.add(node, "merge"); }
     this.depth++;
     try { return this.exprInner(node); } finally { this.depth--; }
   }
@@ -400,14 +400,14 @@ class Lowerer {
 
 // Slice away bookkeeping that cannot reach an effect or a used helper return.
 // This also avoids solving unrelated UI and formatting helpers in bundled scripts.
-function compact(program: IRProgram, api: Map<IRFunction, Map<ValueId, string>>, deadline: number): IRProgram {
+function compact(program: IRProgram, api: Map<IRFunction, Map<ValueId, string>>, budget: DataflowBudget): IRProgram {
   const functions = [program.module, ...program.functions];
   const byName = new Map<string, IRFunction[]>();
   for (const fn of program.functions) byName.set(fn.name, [...(byName.get(fn.name) ?? []), fn]);
   const roots = new Map<IRFunction, ValueId[]>(), effectful = new Set<string>();
   const calls = new Map<IRFunction, { node: IRNode; name: string }[]>();
   for (const fn of functions) {
-    if (performance.now() >= deadline) throw new DataflowDeadline();
+    if (budget.spent) throw new DataflowDeadline();
     const entries = fn.nodes.filter((node) => node.op === "call").map((node) => ({ node, name: api.get(fn)?.get(node.inputs[0]) ?? "" }));
     calls.set(fn, entries); roots.set(fn, []);
     for (const { node, name } of entries) {
@@ -427,7 +427,7 @@ function compact(program: IRProgram, api: Map<IRFunction, Map<ValueId, string>>,
   const work: [IRFunction, ValueId][] = [];
   for (const [fn, ids] of roots) for (const id of ids) work.push([fn, id]);
   for (let head = 0; head < work.length; head++) {
-    if ((head & 127) === 0 && performance.now() >= deadline) throw new DataflowDeadline();
+    if (budget.spend()) throw new DataflowDeadline();
     const [fn, id] = work[head], seen = kept.get(fn)!;
     if (seen.has(id)) continue;
     seen.add(id); const node = fn.nodes[id];
@@ -450,9 +450,9 @@ function compact(program: IRProgram, api: Map<IRFunction, Map<ValueId, string>>,
   return program;
 }
 
-function lower(root: Node, source: SourceFile, deadline = Infinity, state?: DataflowState): IRProgram {
-  const lowerer = new Lowerer(deadline, state); lowerer.statement(root);
-  return compact({ source, module: lowerer.module, functions: lowerer.functions, globals: lowerer.globals }, lowerer.apis, deadline);
+function lower(root: Node, source: SourceFile, budget = new DataflowBudget(Infinity), state?: DataflowState): IRProgram {
+  const lowerer = new Lowerer(budget, state); lowerer.statement(root);
+  return compact({ source, module: lowerer.module, functions: lowerer.functions, globals: lowerer.globals }, lowerer.apis, budget);
 }
 // A string escape can spell a module name the hint cannot see: 'f\\x73' is 'fs'
 // to require() and to unquote() above. Any backslash keeps the source.

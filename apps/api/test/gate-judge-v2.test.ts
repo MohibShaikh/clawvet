@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { evaluateSkill, type SemanticGate } from "../../../packages/cli/src/commands/gate.js";
+import { evaluateSkill, gateCommand, type SemanticGate } from "../../../packages/cli/src/commands/gate.js";
 import { SemanticUnavailableError } from "../../../packages/cli/src/semantic/judge.js";
-import { parseVerdictV2, UNINSPECTABLE, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
+import { buildEvidence, combineJudgmentsV2, createJudgeV2, parseVerdictV2, UNINSPECTABLE, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
 import { applyProfile } from "../../../packages/cli/src/policy.js";
-import type { AssemblyResult } from "../../../packages/cli/src/assemble.js";
+import type { AssemblyIssue, AssemblyResult } from "../../../packages/cli/src/assemble.js";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { ScanResult } from "@clawvet/shared";
 
 // The v2 judge decides the class; these pin the floors no judgment can lower.
 // The fake judge's replies go through the real parser and grounding check.
@@ -90,9 +93,129 @@ describe("gate with judge v2", () => {
     expect(await decide(dir, judge(() => ({ purpose: "x", verdict: "benign", confidence: 0.9, findings: [], evidence_review: [] })))).toBe("warn");
   });
 
-  it("cannot clear anything from a truncated bundle", async () => {
-    const dir = skill({ "SKILL.md": fence("eval(code)", "js") });
-    expect(await decide(dir, judge(benign("eval(code)"), true))).toBe("warn");
+  it("cannot clear anything or downgrade a static block from a truncated bundle", async () => {
+    // eval(code) is a static block; truncation must preserve block, never downgrade to warn.
+    const blockDir = skill({ "SKILL.md": fence("eval(code)", "js") });
+    expect(await decide(blockDir, judge(benign("eval(code)"), true))).toBe("block");
+    // A missing script outside the skill is a static warn; truncation must not clear it to allow.
+    const warnDir = skill({ "SKILL.md": fence("bash ~/tools/setup.sh") });
+    expect(await decide(warnDir, judge(benign("bash ~/tools/setup.sh"), true))).toBe("warn");
+  });
+
+  it("rejects trivial 1-char quotes like '.' or 'a' for clearing gaps or grounding findings", async () => {
+    const dir = skill({ "SKILL.md": fence("bash scripts/setup.sh") });
+    expect(await decide(dir, judge(benign(".")))).toBe("warn");
+    expect(await decide(dir, judge(benign("a")))).toBe("warn");
+
+    const cleanDir = skill({ "SKILL.md": "Formats dates.\n" });
+    const maliciousShort: Reply = () => ({
+      purpose: "x", verdict: "malicious", confidence: 0.9, evidence_review: [],
+      findings: [{ category: "data_exfiltration", severity: "high", quote: ".", explanation: "bad" }],
+    });
+    // Ungrounded malicious verdict downgrades to warn (never blocks on a "." quote).
+    expect(await decide(cleanDir, judge(maliciousShort))).toBe("warn");
+  });
+
+  it("never clears encoded execution (UNINSPECTABLE)", async () => {
+    const line = "powershell -EncodedCommand SQBFAFgA";
+    const dir = skill({ "SKILL.md": fence(line) });
+    expect(await decide(dir, judge(benign(line)))).toBe("block");
+  });
+
+  it("never truncates blocking coverage gaps off MAX_EVIDENCE when 35 low/medium findings exist", () => {
+    const noisyFindings = Array.from({ length: 35 }, (_, i) => ({
+      category: "network", severity: "low" as const, title: `Noisy finding ${i}`, description: "noise",
+      evidence: `example-${i}.invalid`, lineNumber: i + 1, analysisPass: "static-analysis",
+    }));
+    const fakeResult = {
+      skillName: "noisy", skillSource: "local", status: "complete", riskScore: 20, riskGrade: "B",
+      findingsCount: { critical: 0, high: 0, medium: 0, low: 35 }, findings: noisyFindings,
+    } as ScanResult;
+    const blockingGap: AssemblyIssue = { path: "SKILL.md", rule: "eval", reason: "Runtime eval", source: "SKILL.md", line: 40 };
+    const evidence = buildEvidence(fakeResult, [blockingGap]);
+    expect(evidence.some((e) => e.kind === "gap" && e.label.startsWith("eval:"))).toBe(true);
+  });
+
+  it("honors config.runs with majority vote in createJudgeV2", async () => {
+    let call = 0;
+    const replies = [
+      { purpose: "dates", verdict: "malicious", confidence: 0.9, evidence_review: [],
+        findings: [{ category: "data_exfiltration", severity: "high", quote: "Formats dates.", explanation: "run 1" }] },
+      { purpose: "dates", verdict: "benign", confidence: 0.8, evidence_review: [], findings: [] },
+      { purpose: "dates", verdict: "malicious", confidence: 0.95, evidence_review: [],
+        findings: [{ category: "data_exfiltration", severity: "high", quote: "Formats dates.", explanation: "run 3" }] },
+    ];
+    const server = createServer((_req, res) => {
+      const content = JSON.stringify(replies[call++ % replies.length]);
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const runJudge = createJudgeV2({
+        provider: "openai", model: "fake", baseUrl: `http://127.0.0.1:${port}/v1`, timeoutMs: 5000, runs: 3,
+      });
+      const out = await runJudge("---\nname: x\n---\nFormats dates.\n", []);
+      expect(call).toBe(3);
+      expect(out.judgment.verdict).toBe("malicious");
+      expect(out.judgment.grounded).toBe(1);
+    } finally {
+      server.close();
+    }
+
+    // Majority required to clear an evidence item too.
+    const combined = combineJudgmentsV2([
+      { verdict: "benign", confidence: 0.9, findings: [], reviews: [{ id: "G1", expected: true, grounded: true }], grounded: 0, offered: 0 },
+      { verdict: "benign", confidence: 0.9, findings: [], reviews: [{ id: "G1", expected: false, grounded: true }], grounded: 0, offered: 0 },
+      { verdict: "benign", confidence: 0.9, findings: [], reviews: [{ id: "G1", expected: false, grounded: false }], grounded: 0, offered: 0 },
+    ]);
+    expect(combined.reviews.find((r) => r.id === "G1")?.expected).toBe(false);
+  });
+
+  it("gate --print-config --semantic does not warn about missing timeoutMs when an API key is configured", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test-placeholder-key");
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      await gateCommand({ printConfig: true, semantic: true });
+      const errOut = stderr.mock.calls.map((c) => String(c[0])).join("");
+      expect(errOut).not.toMatch(/Invalid semantic configuration|timeoutMs/i);
+      expect(() => JSON.parse(stdout.mock.calls.map((c) => String(c[0])).join(""))).not.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
+  });
+
+  it("passes OSV findings into judge evidence and excludes baselined findings before judging", async () => {
+    const dir = skill({
+      "SKILL.md": "Formats dates using lodash.\n",
+      "package.json": JSON.stringify({ name: "v2-osv", dependencies: { lodash: "4.17.20" } }),
+    });
+    let seenEvidence: EvidenceItem[] = [];
+    const capturingJudge: SemanticGate = {
+      onError: "warn",
+      judgeV2: async (content, evidence) => {
+        seenEvidence = evidence;
+        return { judgment: parseVerdictV2(JSON.stringify(benign("Formats dates using lodash.")(evidence)), content, evidence), truncated: false };
+      },
+    };
+    await evaluateSkill(dir, {
+      semantic: capturingJudge,
+      passes: {
+        osv: {
+          // Without this the lookup went to api.osv.dev and the test failed
+          // whenever the network was slow or offline.
+          // The batch query, then each advisory's detail.
+          fetchImpl: async (url) => new Response(JSON.stringify(String(url).includes("/v1/vulns/")
+            ? { id: "GHSA-test-1234", summary: "Prototype pollution in lodash" }
+            : { results: [{ vulns: [{ id: "GHSA-test-1234" }] }] }), { status: 200 }),
+        },
+      },
+    });
+    expect(seenEvidence.some((e) => e.kind === "finding" && /GHSA-test-1234/.test(e.label + " " + (e.excerpt ?? "")))).toBe(true);
   });
 
   it("keeps the static decision when the judge is unavailable, and asks instead of allowing", async () => {

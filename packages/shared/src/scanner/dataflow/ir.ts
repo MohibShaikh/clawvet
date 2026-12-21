@@ -51,6 +51,8 @@ export interface LanguageSpecs { calls: CallRule[]; accesses: AccessRule[] }
  */
 export interface DataflowState {
   incomplete: boolean;
+  /** Code was dropped unanalysed (depth guard, unexpected tree shape), not just analysed with capped precision. */
+  skipped?: boolean;
 }
 
 /** Register a language here through index.ts; the engine has no language cases. */
@@ -62,8 +64,40 @@ export interface DataflowFrontend {
    * It must never be stricter than the frontend: when unsure, return true.
    */
   mayFind?(text: string): boolean;
-  /** Throw DataflowDeadline once `deadline` (performance.now()) passes; lowering is not free. */
-  lower(root: SyntaxNode, source: SourceFile, deadline?: number, state?: DataflowState): IRProgram;
+  /** Throw DataflowDeadline once `budget` is spent; lowering is not free. */
+  lower(root: SyntaxNode, source: SourceFile, budget?: DataflowBudget, state?: DataflowState): IRProgram;
+}
+
+/**
+ * The work one skill's dataflow pass may do. It is counted in steps (IR nodes
+ * lowered and visited, worklist items solved), so a skill stops at the same
+ * point on a fast laptop and a loaded CI runner and gets the same verdict. A
+ * wall-clock limit stays as a backstop for a host that stalls; the parser,
+ * which has no steps, checks only that one.
+ */
+export class DataflowBudget {
+  private left: number;
+  private sinceClock = 0;
+  /** Set when the wall-clock backstop, not the step count, ran out. */
+  wallHit = false;
+  constructor(readonly steps: number, public wallDeadline = Infinity) { this.left = steps; }
+  /** Charge one step. True once the budget is spent. */
+  spend(): boolean {
+    if (--this.left <= 0) return true;
+    // performance.now() is not free: look at the clock every 256 steps.
+    if (++this.sinceClock >= 256) {
+      this.sinceClock = 0;
+      if (this.wallExpired()) { this.left = 0; return true; }
+    }
+    return false;
+  }
+  get spent(): boolean { return this.left <= 0 || this.wallExpired(); }
+  get used(): number { return this.steps - Math.max(0, this.left); }
+  wallExpired(): boolean {
+    if (performance.now() < this.wallDeadline) return false;
+    this.wallHit = true;
+    return true;
+  }
 }
 
 /** Thrown by a frontend or the engine when the per-skill budget runs out mid-file. */

@@ -1,6 +1,6 @@
 import { Parser, type Node } from "web-tree-sitter";
 import type { SourceFile } from "../../../types.js";
-import { DataflowDeadline, NO_LOOPS, type Argument, type DataflowFrontend, type DataflowState, type IRFunction, type IRNode, type IRProgram, type ValueId } from "../ir.js";
+import { DataflowBudget, DataflowDeadline, NO_LOOPS, type Argument, type DataflowFrontend, type DataflowState, type IRFunction, type IRNode, type IRProgram, type ValueId } from "../ir.js";
 import { shellMayFind, shellSpecs, SHELL_OPTIONS, SHELL_SINKS } from "../specs/shell.js";
 import { SECRET_ENV } from "../specs/common.js";
 
@@ -25,7 +25,7 @@ class Lowerer {
   private readonly functionNames: Set<string>;
   private readonly globalNames: Set<string>;
 
-  constructor(root: Node, private readonly deadline = Infinity, private readonly scanState: DataflowState = { incomplete: false }) {
+  constructor(root: Node, private readonly budget = new DataflowBudget(Infinity), private readonly scanState: DataflowState = { incomplete: false }) {
     this.functionNames = new Set(root.descendantsOfType("function_definition").map((n) => field(n, "name")?.text ?? ""));
     // Read only inside a function body, so a script without functions skips the walk.
     this.globalNames = this.functionNames.size
@@ -39,7 +39,7 @@ class Lowerer {
   private add(node: Node, op: IRNode["op"], inputs: ValueId[] = [], extra: Partial<IRNode> = {}): ValueId {
     const id = this.fn.nodes.length;
     // Lowering is not free: a huge script must stop at the budget, as the engine does.
-    if ((id & 127) === 0 && performance.now() >= this.deadline) throw new DataflowDeadline();
+    if (this.budget.spend()) throw new DataflowDeadline();
     this.fn.nodes.push({ id, op, inputs, line: node.startPosition.row + 1, loops: this.loops.length ? [...this.loops] : NO_LOOPS, ...extra });
     return id;
   }
@@ -135,7 +135,7 @@ class Lowerer {
     return nodes.length ? this.merge(owner, nodes.filter((c) => c.type !== "comment").map((c) => this.lower(c))) : this.literal(owner);
   }
   lower(node: Node, input = this.stdin): ValueId {
-    if (this.depth >= 128) { this.scanState.incomplete = true; return this.literal(node); }
+    if (this.depth >= 128) { this.scanState.incomplete = this.scanState.skipped = true; return this.literal(node); }
     this.depth++;
     const saved = this.stdin;
     this.stdin = input;
@@ -542,7 +542,7 @@ export const shellFrontend: DataflowFrontend = {
   grammar: "bash",
   specs: shellSpecs,
   mayFind: shellMayFind,
-  lower(root: Node, source: SourceFile, deadline?: number, state?: DataflowState): IRProgram {
+  lower(root: Node, source: SourceFile, budget?: DataflowBudget, state?: DataflowState): IRProgram {
     // Prompt removal is restricted to uniformly prompted documentation blocks.
     let parser: Parser | undefined, tree;
     try {
@@ -550,10 +550,10 @@ export const shellFrontend: DataflowFrontend = {
         const lines = source.text.split("\n"), nonempty = lines.filter((line) => line.trim());
         const prompt = nonempty.length ? /^(\$ |# )/.exec(nonempty[0])?.[0] : undefined;
         if (prompt && nonempty.every((line) => line.startsWith(prompt))) {
-          if (deadline !== undefined && performance.now() >= deadline) throw new DataflowDeadline();
+          if (budget?.spent) throw new DataflowDeadline();
           parser = new Parser(); parser.setLanguage(root.tree.language);
-          const progressCallback = deadline !== undefined && Number.isFinite(deadline)
-            ? ((() => performance.now() >= deadline) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"])
+          const progressCallback = budget && Number.isFinite(budget.wallDeadline)
+            ? ((() => budget.wallExpired()) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"])
             : undefined;
           tree = parser.parse(
             lines.map((line) => line.startsWith(prompt) ? line.slice(prompt.length) : line).join("\n"),
@@ -564,7 +564,7 @@ export const shellFrontend: DataflowFrontend = {
           root = tree.rootNode;
         }
       }
-      const lowerer = new Lowerer(root, deadline, state);
+      const lowerer = new Lowerer(root, budget, state);
       lowerer.lower(root);
       return { source, module: lowerer.module, functions: lowerer.functions, globals: lowerer.globals };
     } finally { tree?.delete(); parser?.delete(); }

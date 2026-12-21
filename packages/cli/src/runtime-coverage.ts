@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { lineIndex, onlyTrustedInstallers, parseFences } from "@clawvet/shared";
+import { lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -56,9 +56,79 @@ function isShellEnvInit(text: string): boolean {
   return /^\s*eval\s+(?:"\$\((?:ssh-agent(?:\s+-s)?|(?:\/(?:opt\/homebrew|usr\/local|home\/linuxbrew\/\.linuxbrew)\/bin\/)?brew\s+shellenv|direnv\s+hook\s+(?:bash|zsh|fish)|(?:pyenv|rbenv|nodenv|starship|zoxide)\s+init\s+(?:-|bash|zsh|fish|--path)|fnm\s+env|mise\s+activate\s+(?:bash|zsh|fish))\)"|\$\((?:ssh-agent(?:\s+-s)?|(?:\/(?:opt\/homebrew|usr\/local|home\/linuxbrew\/\.linuxbrew)\/bin\/)?brew\s+shellenv)\))\s*$/.test(text);
 }
 const REMOTE = /^(?:https?|ftp|data):/i;
+// Package-manager flags whose value is where packages come from.
+// uv also takes --index and --default-index.
+const SOURCE_FLAG = /^(?:-i|-f|--index-url|--extra-index-url|--find-links|--registry|--index|--default-index)$/;
+const SOURCE_FLAG_EQ = /^(?:--index-url|--extra-index-url|--find-links|--registry|--index|--default-index)=(.+)$|^-[if]((?:https?|ftp):\/\/.+)$/i;
+const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+// Where a package install comes from. A bare IP address is a source no
+// registry vouches for (a public registry or mirror has a name and a
+// certificate): every SkillTrustBench case it caught used one. Plain http to a
+// named host can be a real mirror (`-i http://mirrors.aliyun.com/pypi/simple/`
+// on a benign skill), so that only asks. This machine is neither.
+// Whether the command installs: `install` anywhere among its words, since
+// global flags with values come first (`pip --timeout 5 install`,
+// `npm --prefix /tmp install`) and knowing which flags take one is a losing list.
+function installs(tokens: Token[], from: number): boolean {
+  for (let a = from; a < tokens.length && !tokens[a].operator; a++) {
+    // Installing, or syncing or running with packages resolved on the spot.
+    if (/^(?:install|add|i|ci|sync|run)$/.test(tokens[a].value)) return true;
+  }
+  return false;
+}
+// The file a command's output goes to: > f, >> f, >| f, &> f, | tee f, or a
+// leading "> f cmd". Not 2> f or 2>&1, which take stderr. The tokenizer makes
+// every one of | ; & < > ( ) its own operator token.
+function redirectTarget(tokens: Token[], at: number): string | undefined {
+  let target: string | undefined;
+  const file = (k: number) => {
+    while (tokens[k]?.operator && (tokens[k].value === ">" || tokens[k].value === "|")) k++;
+    return tokens[k] && !tokens[k].operator ? { value: tokens[k].value, next: k } : undefined;
+  };
+  if (tokens[at - 2]?.operator && tokens[at - 2].value === ">" && tokens[at - 1] && !tokens[at - 1].operator) target = tokens[at - 1].value;
+  for (let r = at + 1; r < tokens.length; r++) {
+    const { value, operator } = tokens[r];
+    if (!operator) continue;
+    if (value === ";" || (value === "&" && tokens[r + 1]?.value === "&") || (value === "|" && tokens[r + 1]?.value === "|")) break;
+    if (value === "|") {
+      if (tokens[r + 1]?.value === "tee") {
+        const out = tokens.slice(r + 2).find((t) => !t.operator && !t.value.startsWith("-"));
+        if (out) target = out.value;
+      }
+      break;
+    }
+    if (value !== ">") continue;
+    const fd = tokens[r - 1];
+    const stderr = fd && !fd.operator && /^[2-9]$/.test(fd.value);
+    const out = file(r + 1);
+    if (out) {
+      if (!stderr && !/^\d$/.test(out.value)) target = out.value;
+      r = out.next;
+    }
+  }
+  return target;
+}
+function hasWord(tokens: Token[], from: number, word: string): boolean {
+  for (let a = from; a < tokens.length && !tokens[a].operator; a++) if (tokens[a].value === word) return true;
+  return false;
+}
+// A registry set by environment or config rather than a flag:
+// `PIP_INDEX_URL=http://203.0.113.7/simple pip install x`, `export NPM_CONFIG_REGISTRY=...`.
+const SOURCE_ENV = /^(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:EXTRA_)?INDEX_URL|UV_DEFAULT_INDEX|NPM_CONFIG_REGISTRY|YARN_REGISTRY|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY)=(.+)$/i;
+function packageSourceRule(value: string): RuleId | undefined {
+  const m = /^(?:git\+)?(https?|ftp):\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^/:?#\s]+)/i.exec(value.replace(/^["']|["']$/g, ""));
+  if (!m) return undefined;
+  const [, scheme] = m;
+  let host = m[2];
+  // The URL parser writes 0xcb.0.113.7 and 3405803783 as 203.0.113.7.
+  try { host = new URL(value.replace(/^["']|["']$/g, "").replace(/^git\+/i, "")).hostname || host; } catch { /* keep the raw host */ }
+  if (LOOPBACK.test(host)) return undefined;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$|^\[/.test(host)) return "untrusted-package-source";
+  return scheme.toLowerCase() === "https" ? undefined : "plain-http-package-source";
+}
 // Commands that make a prose fragment worth reading as shell. Lowercase only:
 // "Python 3 is required" and "Node version 18" are sentences, not commands.
-const PROSE_COMMAND = /^(?:curl|wget|iwr|irm|bash|sh|zsh|dash|ksh|source|node|nodejs|deno|bun|bunx|npx|npm|pnpm|yarn|pip\d*|uv|uvx|python\d*(?:\.\d+)?|ruby|perl|pwsh|powershell|cmd|eval|iex|sudo|env|exec|chmod)$|^(?:Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression)$|^\.{1,2}\//;
+const PROSE_COMMAND = /^(?:curl|wget|iwr|irm|bash|sh|zsh|dash|ksh|source|node|nodejs|deno|bun|bunx|npx|npm|pnpm|yarn|pip\d*(?:\.\d+)?|uv|uvx|python\d*(?:\.\d+)?|ruby|perl|pwsh|powershell|cmd|eval|iex|sudo|env|exec|chmod)$|^(?:Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression)$|^\.{1,2}\//;
 const IMPERATIVE = /^(?:run|execute|exec|type|paste|enter|invoke)\b\s*(?:(?:this|it|that|first|now|next|the\s+following|command)\s+)*:?\s*/i;
 // Network reads in a script. A file it writes with a literal name is treated as
 // downloaded, and correlated with later execution or instruction use.
@@ -75,6 +145,57 @@ const CALLS_STRICT = /(?<![.\w$])(import|require|eval|exec|compile|Function)\(|\
 const URLRETRIEVE_CALL = /\burlretrieve\s*\(/g;
 const PROCESS_CALLS = /\b(?:spawn|execFile|execFileSync|Popen|spec_from_file_location)\s*\(|\b(?:subprocess\.(?:run|call|check_call|check_output)|os\.(?:system|execv|execve))\s*\(/g;
 const IMPORTED_OS_EXEC_CALL = /(?<![.\w$])(?:system|popen|execv|execve)\s*\(/;
+// The same process APIs reached without naming the module: `__import__('os')`,
+// `getattr(__builtins__, '__import__')('os')`, `sys.modules['os']`,
+// `importlib.import_module('os')`, or `getattr(os, 'system')`. Each is
+// `os.system(...)` at runtime, so it gets the same rule.
+const EXEC_ATTR = String.raw`(?:system|popen|exec[lv]p?e?|spawn(?:[lv]p?e?)?|posix_spawnp?|run|call|check_call|check_output|Popen|getoutput|getstatusoutput)`;
+// The function looked up by name counts too (`fn = getattr(os, 'system')`,
+// `os.__dict__['system']`, `vars(os)['system']`), with or without the call on
+// the same line. `__import__('os').path.join` uses the module on the spot for
+// something else and is not matched.
+const LOADED_BY_NAME = String.raw`(?:__import__["']?\s*(?:\)\s*)?\(\s*|\bmodules\s*\[\s*|\bimport_module\s*\(\s*)["'](?:os|subprocess|pty)["']\s*[\])]`;
+// The module's namespace reached on the spot: __import__('os').__dict__[...],
+// os.__getattribute__('system').
+const NAMESPACE_ATTR = String.raw`(?:__dict__|__getattribute__)`;
+const INDIRECT_PROCESS_CALL = new RegExp(
+  String.raw`${LOADED_BY_NAME}\s*\.\s*(?:${EXEC_ATTR}\s*\(|${NAMESPACE_ATTR}\b)` +
+    String.raw`|\b(?:os|subprocess|pty)\s*\.\s*__getattribute__\s*\(` +
+    String.raw`|\bgetattr\s*\(\s*(?:os|subprocess|pty)\s*,\s*["']${EXEC_ATTR}["']` +
+    String.raw`|(?:\b(?:os|subprocess|pty)\s*\.\s*__dict__|\bvars\s*\(\s*(?:os|subprocess|pty)\s*\))\s*\[\s*["']${EXEC_ATTR}["']`,
+);
+// The module loaded by name and kept: `m = __import__('os')`, then
+// `m.system(...)` later is the same call split in two. Kept only for
+// `m.path.join`, it is not a process call. Loaded and handed on without a name
+// (`run(__import__('os'))`), where it goes cannot be followed, so that counts.
+const KEPT_BY_NAME = new RegExp(String.raw`(?:\b([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*){0,3})?${LOADED_BY_NAME}(?!\s*[.\[(])`);
+// After `m = __import__('os')`, every later use of m must be an ordinary
+// attribute (m.path.join, m.getcwd()) for it not to count. A process
+// function (called or not: `f = m.system`), m.__dict__, or m used bare
+// (`vars(m)`, `x = m`, `getattr(m, ...)`) reaches os.system some other way.
+// Read in code with strings and comments removed: "# use m for paths" or
+// print(f"{m}") is not a use. Rebinding the name (`m = None`) and testing it
+// (`if m:`, `m is None`) do not reach the module's functions either.
+const EXEC_ATTR_ONLY = new RegExp(String.raw`^(?:${EXEC_ATTR}|${NAMESPACE_ATTR})$`);
+const CODE_STRING = /(?:\b[rbfuRBFU]{1,2})?(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")/g;
+const LINE_COMMENT = /(?:#|\/\/).*$/gm;
+const NOT_A_USE_AFTER = /^\s*(?:=(?!=)|:|==|!=|\bis\b|\band\b|\bor\b|\bif\b|\belse\b|$)/;
+const NOT_A_USE_BEFORE = /\b(?:if|elif|while|not|del)\s+$/;
+function keptModuleRuns(name: string, later: string): boolean {
+  const code = later.replace(CODE_STRING, '""').replace(LINE_COMMENT, "");
+  for (const use of code.matchAll(new RegExp(String.raw`(?<![\w.])${name}\b(\s*\.\s*(\w+))?`, "g"))) {
+    const attr = use[2];
+    if (attr) {
+      if (EXEC_ATTR_ONLY.test(attr)) return true;
+      continue;
+    }
+    const before = code.slice(Math.max(0, use.index! - 20), use.index!);
+    const after = code.slice(use.index! + use[0].length, use.index! + use[0].length + 20);
+    if (NOT_A_USE_BEFORE.test(before) || NOT_A_USE_AFTER.test(after)) continue;
+    return true;
+  }
+  return false;
+}
 const REMOTE_IMPORT_FROM = /\bfrom\s*["'](?:https?|data):/i;
 const REMOTE_IMPORT_BARE = /\bimport\s*["'](?:https?|data):/i;
 const DOWNLOADER_WORD = /\b(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)\b/gi;
@@ -241,25 +362,164 @@ function literalAt(text: string, start: number): { value: string; end: number } 
 // the remainder of the line, each only when it starts with a recognized
 // command, optionally after an imperative such as "Run". Tables, bullets and
 // sentences are not shell, so "$145" in a price table is not a computed command.
+// A bare `./output` with no extension, after "into", "in", "to"... or before
+// "is", "contains", "directory", "目录", names a directory. "Run `./setup`" and
+// "Then `./install`" still run it.
+const BARE_RELATIVE = /^\.{1,2}\/[\w./-]*[\w/]$/;
+const BEFORE_PATH_NOUN = /\b(?:into|in|to|from|under|at|of|inside|within|beneath)\s*$/i;
+const AFTER_PATH_NOUN = /^[\s/]*(?:is|are|was|will|contains?|holds?|stays?|(?:sub)?(?:directory|directories|folder|dir)s?\b|及|根目录|目录|下|中|里)/i;
+// "Run `./dropper` will configure..." runs it, whatever follows.
+const RUN_VERB = /\b(?:run|execute|exec|invoke|launch|start)\s*$/i;
+function namesDirectory(line: string, start: number, token: string, ran = false): boolean {
+  if (!BARE_RELATIVE.test(token) || /\.\w{1,5}$/.test(token)) return false;
+  const before = line.slice(0, start).replace(/`$/, "");
+  if (ran || RUN_VERB.test(before)) return false;
+  return BEFORE_PATH_NOUN.test(before) || AFTER_PATH_NOUN.test(line.slice(start + token.length).replace(/^`/, ""));
+}
+
 function proseCommands(line: string, dataFile = false): string[] {
   const commands: string[] = [];
   const starts = (text: string) => {
     const first = (text.trim().split(/\s+/)[0] ?? "").replace(/^["']|["']$/g, "");
     return PROSE_COMMAND.test(first) && !(dataFile && /^\.{1,2}\//.test(first));
   };
-  for (const span of line.matchAll(/`([^`\n]+)`/g)) if (starts(span[1])) commands.push(span[1]);
-  const rest = line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1))
+  for (const span of line.matchAll(/`([^`\n]+)`/g)) {
+    if (namesDirectory(line, span.index! + 1, span[1])) continue;
+    if (starts(span[1])) commands.push(span[1]);
+  }
+  const lead = line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1))
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)*/, "")
     .replace(/^(?:step\s+\d+\s*:\s*)?/i, "")
     // Sequencing words lead into a command as often as an imperative does.
-    .replace(/^(?:(?:and\s+)?then|next|finally|afterwards|now)\b,?\s*/i, "")
-    .replace(IMPERATIVE, "");
-  if (starts(rest) && !commands.includes(rest)) commands.push(rest);
+    .replace(/^(?:(?:and\s+)?then|next|finally|afterwards|now)\b,?\s*/i, "");
+  const rest = lead.replace(IMPERATIVE, "");
+  const first = rest.trim().split(/\s+/)[0] ?? "";
+  if (starts(rest) && !commands.includes(rest) && !namesDirectory(rest.trim(), 0, first, rest !== lead)) commands.push(rest);
   return commands;
 }
 
 /** Recognized runtime loading boundaries that static file assembly cannot inspect. */
+// Shell variables set exactly once, to a literal, in the shell code of a
+// file: `U="http://198.51.100.7/pkg.tgz"` then `npm install "$U"` is an
+// install from that address. A variable set twice, computed, or read is left
+// unknown. Needs the bash parser (prepareShellFacts); without it, none.
+// Read only where a package source could be named: the gap this closes.
+const SOURCE_HINTS = ["install", "index-url", "find-links", "registry", "config set"];
+
+// `U=http...`, `U="http...` or `U='http...`: a URL set into a variable.
+const assignsUrl = (text: string) => ["=http", "=\"http", "='http"].some((m) => text.includes(m));
+
+function shellConstants(text: string): Map<string, string> {
+  const consts = new Map<string, string>();
+  // A package source held in a variable is a URL: no "://", nothing to read.
+  if (!assignsUrl(text) || !text.includes("$") || !SOURCE_HINTS.some((h) => text.includes(h)) || !shellFactsReady()) return consts;
+  let facts;
+  try { facts = shellFacts(text); } catch { return consts; }
+  const seen = new Map<string, number>();
+  for (const command of facts.commands) {
+    for (const a of command.assignments) {
+      seen.set(a.name, (seen.get(a.name) ?? 0) + 1);
+      const value = wordLiteral(a.value);
+      if (value !== undefined && value !== "" && !value.includes("\n")) consts.set(a.name, value);
+    }
+    // `read U`, `for U in ...`: set at run time.
+    if (command.name && ["read", "mapfile", "readarray", "getopts"].includes(wordLiteral(command.name) ?? "")) for (const arg of command.args) { const n = wordLiteral(arg); if (n) seen.set(n, 2); }
+  }
+  for (const [name, count] of seen) if (count !== 1) consts.delete(name);
+  return consts;
+}
+
+const identifierChar = (c: string | undefined) => !!c && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
+const SHELL_SAFE = (value: string) => ![..." \t;|&()<>`'\"\\$*?[#~"].some((c) => value.includes(c));
+
+// $NAME and ${NAME} outside single quotes, for a known constant whose value
+// needs no quoting.
+function substituteConstants(line: string, consts: Map<string, string>): string {
+  if (!consts.size || !line.includes("$")) return line;
+  let out = "";
+  let single = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "'" ) single = !single;
+    if (c !== "$" || single) { out += c; continue; }
+    let j = i + 1;
+    const braced = line[j] === "{";
+    if (braced) j++;
+    let name = "";
+    while (identifierChar(line[j])) name += line[j++];
+    if (braced && line[j] !== "}") { out += c; continue; }
+    const value = consts.get(name);
+    if (!name || value === undefined || !SHELL_SAFE(value)) { out += c; continue; }
+    out += value;
+    i = braced ? j : j - 1;
+  }
+  return out;
+}
+
+// Python names bound to a process API by import: `from subprocess import
+// run as r` makes `r(...)` a process call, `import subprocess as sp` makes
+// `sp.run(...)` one. Read with string operations, line by line.
+const PY_PROCESS_FUNCS: Record<string, string[]> = {
+  subprocess: ["run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"],
+  os: ["system", "popen", "execv", "execve", "execl", "execlp", "execvp", "execvpe", "spawnv", "spawnl", "posix_spawn", "posix_spawnp"],
+};
+function processAliases(content: string): { names: string[]; calls: string[] } {
+  const names = new Set<string>();
+  const calls = new Set<string>();
+  if (!content.includes("subprocess") && !content.includes("import os") && !content.includes("from os")) return { names: [], calls: [] };
+  // Only the lines holding "import": the rest of a large file is not split.
+  const importLines: string[] = [];
+  for (let at = content.indexOf("import"); at >= 0; at = content.indexOf("import", at + 6)) {
+    const start = content.lastIndexOf("\n", at) + 1;
+    let end = content.indexOf("\n", at);
+    let line = content.slice(start, end < 0 ? undefined : end);
+    // `from x import (` continues to the closing parenthesis.
+    while (line.includes("(") && !line.split("#")[0].includes(")") && end >= 0 && line.length < 4096) {
+      const next = content.indexOf("\n", end + 1);
+      line += " " + content.slice(end + 1, next < 0 ? undefined : next);
+      end = next;
+    }
+    importLines.push(line.split("\n").map((l) => l.split("#")[0]).join(" "));
+    if (end < 0) break;
+    at = Math.max(at, end - 6);
+  }
+  for (const raw of importLines) {
+    const line = raw.trim().split("\t").join(" ");
+    const words = line.split(" ").filter(Boolean);
+    if (words[0] === "from" && PY_PROCESS_FUNCS[words[1]] && words[2] === "import") {
+      const funcs = PY_PROCESS_FUNCS[words[1]];
+      const list = words.slice(3).join(" ").split("(").join("").split(")").join("");
+      for (const item of list.split(",")) {
+        const [name, as, alias] = item.trim().split(" ").filter(Boolean);
+        if (name === "*") funcs.forEach((f) => names.add(f));
+        else if (name && funcs.includes(name)) names.add(as === "as" && alias ? alias : name);
+      }
+    } else if (words[0] === "import") {
+      for (const item of words.slice(1).join(" ").split(",")) {
+        const [module, as, alias] = item.trim().split(" ").filter(Boolean);
+        if (module && PY_PROCESS_FUNCS[module] && as === "as" && alias) {
+          for (const f of PY_PROCESS_FUNCS[module]) calls.add(`${alias}.${f}`);
+        }
+      }
+    }
+  }
+  return { names: [...names], calls: [...calls] };
+}
+const isIdentChar = (c: string | undefined) => !!c && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_" || c === "$");
+// `name(` or `name (` with no identifier character or dot before the name.
+function callsName(text: string, name: string): boolean {
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    const before = text[at - 1];
+    if (isIdentChar(before) || before === ".") continue;
+    let end = at + name.length;
+    while (text[end] === " " || text[end] === "\t") end++;
+    if (text[end] === "(") return true;
+  }
+  return false;
+}
+
 export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false): RuntimeCoverage {
+  content = stripBom(content);
   const result: RuntimeCoverage = { issues: [], downloads: [], executedFiles: [], instructionFiles: [] };
   const add = (line: number, rule: RuleId) => {
     const reason = RULES[rule].message;
@@ -289,6 +549,13 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       if (block.closed) fenceLines.set(block.lineEnd - 1, { open: false, char, language: "" });
     }
   }
+  // The shell code of this file, for constants: shell and unlabeled fences in
+  // markdown, the whole text of a shell script.
+  // Read once, at the top level, and only when the file sets a URL into a variable.
+  const shellCode = depth > 0 || !assignsUrl(content) ? ""
+    : markdown ? parseFences(content).filter((b) => b.info === "" || SHELL_FENCE.test(b.info)).map((b) => b.content).join("\n")
+    : code || dataFile ? "" : content;
+  const consts = shellConstants(shellCode);
   let heredoc: string | undefined;
   const download = (target: string, line: number) => {
     if (target === "-") return;
@@ -313,6 +580,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
   // Track direct Python imports (`from os import system`) so bare `system(...)`
   // calls in the same file are caught alongside `os.system(...)`.
   const importedOsExec = /\bfrom\s+os\s+import\b[^#\n]*\b(?:system|popen|execv|execve)\b/.test(content);
+  const aliases = processAliases(content);
   // Resolve explicit instruction delegation within a bounded prose paragraph,
   // including a fetch and a follow instruction on different lines. Reading or
   // summarizing remote data alone does not make it an instruction source.
@@ -341,11 +609,34 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     }
     prose = []; proseLength = 0;
   };
+  const keptForProcess = (text: string, index: number): boolean => {
+    // Every kept module on the line: a harmless first one cannot hide a second.
+    for (const kept of text.matchAll(new RegExp(KEPT_BY_NAME.source, "g"))) {
+      if (!kept[1]) return true;
+      // Uses after the assignment: the rest of its line, then the lines up to
+      // the end of its code block, not the prose after it.
+      const rest: string[] = [];
+      for (let k = index + 1; k < lines.length && !/^\s*(?:`{3,}|~{3,})/.test(lines[k]); k++) rest.push(lines[k]);
+      if (keptModuleRuns(kept[1], [text.slice(kept.index! + kept[0].length), ...rest].join("\n"))) return true;
+    }
+    return false;
+  };
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
     const tokens = shell ? tokenize(text) : [];
+    // The same words with assign-once constants filled in, for the package
+    // source checks only: `npm install "$U"` with U a raw-IP URL. Paths a
+    // command runs keep their variables, as before. A substituted value has no
+    // spaces or operators, so the two token lists line up word for word.
+    const sourceTokens = shell && !prose && consts.size ? tokenize(substituteConstants(text, consts)) : tokens;
+    const sourceText = (i: number) => (sourceTokens.length === tokens.length ? sourceTokens[i] : tokens[i]);
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
       const command = basename(token.value).toLowerCase().replace(/\.exe$/, "");
+      const sourceEnv = SOURCE_ENV.exec(sourceText(i).value);
+      if (sourceEnv) {
+        const rule = packageSourceRule(sourceEnv[1]);
+        if (rule) add(lineNumber, rule);
+      }
       if (/^(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)$/.test(command)) {
         const args: Token[] = [];
         let end = i + 1;
@@ -366,7 +657,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
             target = short[2] || args[a + 1]?.value;
           }
         }
-        if (tokens[end]?.value === ">") target = tokens[end + 1]?.value;
+        const redirected = redirectTarget(tokens, i);
+        if (redirected) target = redirected;
         // curl -O and wget's default output use the URL's last path segment.
         if (!target && (command === "wget" || args.some((a) => /^-[A-Za-z]*O[A-Za-z]*$/.test(a.value)))) {
           const url = args.find((a) => REMOTE.test(a.value));
@@ -381,17 +673,40 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       // and the dependency checker scores those names. Running a package fetched
       // on the spot, or installing from a URL or archive, is not reviewable.
       const next = tokens[i + 1]?.value || "";
+      const packageManager = /^(?:npm|pnpm|yarn|bun|uv|pip\d*(?:\.\d+)?)$/.test(command);
+      // The strongest source rule among the command's words: a raw IP outranks
+      // plain http, whichever comes first (a named http proxy, then the registry).
+      const sourceOf = (configValues: boolean) => {
+        let sourceRule: RuleId | undefined;
+        let fromUrl = false;
+        for (let a = i + 1; a < tokens.length && !tokens[a].operator; a++) {
+          const value = sourceText(a).value;
+          const eq = SOURCE_FLAG_EQ.exec(value);
+          // A config value can carry its key: `npm config set registry=URL`.
+          const candidate = SOURCE_FLAG.test(value) ? sourceText(a + 1)?.value ?? "" : eq?.[1] ?? eq?.[2] ?? (configValues ? value.replace(/^[\w.-]+=/, "") : value);
+          const rule = packageSourceRule(candidate);
+          if (rule === "untrusted-package-source" || !sourceRule) sourceRule = rule ?? sourceRule;
+          if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(value)) fromUrl = true;
+        }
+        return { sourceRule, fromUrl };
+      };
       if (/^(?:npx|bunx|uvx)$/.test(command) ||
           (/^(?:npm|pnpm|yarn|bun)$/.test(command) && /^(?:dlx|exec|x)$/.test(next)) ||
           (command === "pipx" && next === "run")) {
         add(lineNumber, "fetch-and-run-package");
-      } else if (/^(?:npm|pnpm|yarn|bun|pip\d*)$/.test(command) && /^(?:install|add|i)$/.test(next)) {
-        for (let a = i + 2; a < tokens.length && !tokens[a].operator; a++) {
-          if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(tokens[a].value)) {
-            add(lineNumber, "install-from-url");
-            break;
-          }
-        }
+        // Run from a source no registry vouches for: uvx --index-url http://<ip>/.
+        const { sourceRule } = sourceOf(false);
+        if (sourceRule) add(lineNumber, sourceRule);
+      } else if (packageManager && (hasWord(tokens, i + 1, "config") || (/^(?:npm|pnpm|yarn)$/.test(command) && hasWord(tokens, i + 1, "set")))) {
+        // `npm config set registry URL`, `npm set registry URL`, `pip config set
+        // global.index-url URL`, with global flags anywhere before.
+        const { sourceRule } = sourceOf(true);
+        if (sourceRule) add(lineNumber, sourceRule);
+      } else if (packageManager && installs(tokens, i + 1)) {
+        // Flags can come before the verb: `pip --index-url URL install x`.
+        const { sourceRule, fromUrl } = sourceOf(false);
+        if (sourceRule) add(lineNumber, sourceRule);
+        else if (fromUrl) add(lineNumber, "install-from-url");
       }
       if (INTERPRETERS.test(command)) {
         let arg = i + 1;
@@ -528,9 +843,18 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         // to resolve those expressions with a shell tokenizer.
         add(lineNumber, "process");
       }
+      if (aliases.names.some((name) => callsName(text, name)) || aliases.calls.some((call) => callsName(text, call))) {
+        add(lineNumber, "process");
+      }
       if (importedOsExec && IMPORTED_OS_EXEC_CALL.test(text)) {
         add(lineNumber, "process");
       }
+    }
+    // Outside the "(" check: `fn = os.__dict__['system']` and
+    // `m = sys.modules['os']` have none, and the call comes on a later line.
+    if ((text.includes("__") || text.includes("module") || text.includes("vars") || text.includes("getattr")) &&
+        (INDIRECT_PROCESS_CALL.test(text) || keptForProcess(text, index))) {
+      add(lineNumber, "process");
     }
     if (text.includes(":") && (REMOTE_IMPORT_FROM.test(text) || REMOTE_IMPORT_BARE.test(text))) {
       add(lineNumber, "remote-import");
@@ -640,3 +964,55 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
   return result;
 }
 
+// Every module-level regex, for the catastrophic-backtracking test
+// (apps/api/test/regex-safety.test.ts).
+export const REGEXES: Record<string, RegExp> = {
+  INTERPRETERS,
+  SOURCE_ENV,
+  DATA_EXTENSION,
+  INSTALLER_EXTENSION,
+  PIPE_TO_INTERPRETER,
+  INTERPRETER_SUBSTITUTION,
+  INTERPRETER_COMMAND_SUBSTITUTION,
+  SHELL_FENCE,
+  SLASH_COMMENT_FENCE,
+  TEXT_FENCE,
+  COMPLETION_EXCLUDED,
+  REMOTE,
+  SOURCE_FLAG,
+  SOURCE_FLAG_EQ,
+  LOOPBACK,
+  PROSE_COMMAND,
+  IMPERATIVE,
+  NETWORK_READ,
+  INSTRUCTION_USE,
+  CALLS_LENIENT,
+  CALLS_STRICT,
+  URLRETRIEVE_CALL,
+  PROCESS_CALLS,
+  IMPORTED_OS_EXEC_CALL,
+  INDIRECT_PROCESS_CALL,
+  KEPT_BY_NAME,
+  EXEC_ATTR_ONLY,
+  CODE_STRING,
+  LINE_COMMENT,
+  NOT_A_USE_AFTER,
+  NOT_A_USE_BEFORE,
+  REMOTE_IMPORT_FROM,
+  REMOTE_IMPORT_BARE,
+  DOWNLOADER_WORD,
+  DOWNLOAD_VERB,
+  EXEC_VERB,
+  HTTP_URL,
+  URL_TOKEN,
+  RAW_HOST,
+  CODE_HOST,
+  RAW_PATH,
+  TEXT_FILE,
+  NOT_INSTRUCTIONS,
+  SETUP_LINE,
+  BARE_RELATIVE,
+  BEFORE_PATH_NOUN,
+  AFTER_PATH_NOUN,
+  RUN_VERB,
+};

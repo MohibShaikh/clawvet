@@ -1,6 +1,7 @@
 import type { Finding, SourceFile } from "../../types.js";
-import { DataflowDeadline, type AccessRule, type CallRule, type DataflowState, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type TaintFlag, type TaintKind } from "./ir.js";
+import { DataflowBudget, DataflowDeadline, type AccessRule, type CallRule, type DataflowState, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type TaintFlag, type TaintKind } from "./ir.js";
 import { credentialPath, persistencePath, projectSecretPath, SECRET_ENV, TRANSFER_COMMAND } from "./specs/common.js";
+import { startupVerdict } from "../facts/startup.js";
 
 interface Trace { kind: TaintKind; line: number; detail: string; parameter?: number; authOnly?: boolean }
 interface Value { traces: Trace[]; flags: TaintFlag[]; strings: string[]; api?: string; readLine?: number }
@@ -21,9 +22,7 @@ const MAX_UPDATES = 24;
 // Per function, across all helper expansions: a helper called thousands of
 // times must not expand into millions of events after the worklist stops.
 const MAX_FUNCTION_EVENTS = 512;
-const SHELL_RC = /(?:^|\/)(?:\.(?:bashrc|bash_profile|profile|zshrc|zprofile)|profile\.d)(?:$|\/)/i;
-// export X=..., alias x=..., PATH=..., a comment: configuration, not commands.
-const CONFIG_LINE = /^\s*(?:#.*|export\s+[A-Za-z_]\w*=[^;&|`$()]*|alias\s+[\w.-]+=[^;&|`$()]*|(?:export\s+)?PATH=[^;&|`()]*)\s*$/;
+const SHELL_RC = /(?:^|\/)(?:\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)|profile\.d)(?:$|\/)/i;
 const LOGIN_KEYS = /(?:^|\/)\.ssh\/authorized_keys2?$/i;
 const READER_COMMAND = /^(?:cat|head|tail|base64|xxd|type)$/;
 // Literal text that ends in a registrable domain: "<label>.<tld>".
@@ -270,11 +269,11 @@ function capEvents(events: Event[], max: number, state: DataflowState): Event[] 
   state.incomplete = true;
   return kept.slice(0, max);
 }
-function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, summaries: Summaries, deadline: number, state: DataflowState): Event[] {
+function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, summaries: Summaries, budget: DataflowBudget, state: DataflowState): Event[] {
   const events: Event[] = [];
   for (const node of fn.nodes) {
     if (events.length >= MAX_FUNCTION_EVENTS) { state.incomplete = true; break; }
-    if ((node.id & 127) === 0 && performance.now() >= deadline) throw new DataflowDeadline();
+    if (budget.spend()) throw new DataflowDeadline();
     if (node.op === "xor" && has(values[node.id], "file")) events.push({ kind: "encrypt", data: values[node.id], target: EMPTY, line: node.line, name: "XOR", loops: node.loops });
     if (node.op !== "call") continue;
     const name = canonical(node, values);
@@ -321,7 +320,7 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
   }
   return events;
 }
-function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadline: number, state: DataflowState, globals: Globals = new Map<string, Value>(), exports?: Record<string, number>): Summary {
+function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, budget: DataflowBudget, state: DataflowState, globals: Globals = new Map<string, Value>(), exports?: Record<string, number>): Summary {
   const n = fn.nodes.length;
   const values: Value[] = new Array(n).fill(EMPTY);
   const dependents: number[][] = Array.from({ length: n }, () => []);
@@ -338,7 +337,7 @@ function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadl
   for (let i = 0; i < n; i++) queue[i] = fn.nodes[i].id;
   let head = 0;
   while (head < queue.length) {
-    if ((head & 255) === 0 && performance.now() >= deadline) break;
+    if (budget.spend()) break;
     const id = queue[head++]; queued[id] = false;
     if (updates[id]++ >= MAX_UPDATES) { state.incomplete = true; continue; }
     const node = fn.nodes[id];
@@ -381,7 +380,7 @@ function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, deadl
     const extra = own.traces.filter((t) => !(t.kind === "parameter" && t.parameter === node.parameter));
     if (extra.length) mutates[node.parameter] = { ...own, traces: extra };
   }
-  return { result: merge(fn.returns.map((id) => values[id]), state), events: capEvents(collectEvents(fn, values, specs, summaries, deadline, state), MAX_FUNCTION_EVENTS, state), mutates,
+  return { result: merge(fn.returns.map((id) => values[id]), state), events: capEvents(collectEvents(fn, values, specs, summaries, budget, state), MAX_FUNCTION_EVENTS, state), mutates,
     parameters: fn.parameters, positions: new Map(fn.parameters.map((name, index) => [name, index])), globals: exports ? new Map(Object.entries(exports).map(([name, id]) => [name, values[id]])) : undefined };
 }
 // Two definitions with one name (a redefinition, or a frontend that cannot tell
@@ -396,6 +395,14 @@ function finding(sourceFile: SourceFile, event: Event, category: string, severit
   const evidence = trace ? `${sourceFile.path}:${trace.line} ${trace.detail} -> :${event.line} ${event.name}` : `${sourceFile.path}:${event.line} ${event.name}`;
   return { category, severity, title, description: title, evidence: evidence.slice(0, 500), lineNumber: sourceFile.startLine + event.line - 1, analysisPass: "dataflow" };
 }
+/** A write whose persistence targets are all shell startup files, and the text it writes. */
+function startupWrite(event: Event): { targets: string[]; written: string[] } | undefined {
+  if (event.kind !== "write") return undefined;
+  const targets = event.target.strings.filter(persistencePath);
+  if (!targets.length || !targets.every((path) => SHELL_RC.test(path))) return undefined;
+  return { targets, written: event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text)) };
+}
+
 function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   const findings: Finding[] = [];
   // One API key used in many requests is one fact. Without this a client with
@@ -403,6 +410,25 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   const keysSent = new Set<string>();
   const hostsSent = new Set<string>();
   const loopFacts = new Map<number, { read?: Event; encrypt?: Event; mutations: Event[] }>();
+  // Installers often append a startup file one echo at a time, and so can a
+  // launch split across two echoes that each look harmless. Every write to the
+  // same file is also read as one text, in line order.
+  const appended = new Map<string, string[]>();
+  for (const event of [...events].sort((a, b) => a.line - b.line)) {
+    const write = startupWrite(event);
+    if (!write) continue;
+    for (const target of write.targets) appended.set(target, [...(appended.get(target) ?? []), ...write.written]);
+  }
+  const joinedLaunch = new Map<string, boolean>();
+  const launchesWhenJoined = (target: string) => {
+    let known = joinedLaunch.get(target);
+    if (known === undefined) {
+      const texts = appended.get(target) ?? [];
+      known = texts.length > 1 && startupVerdict(texts.join("\n")).launch;
+      joinedLaunch.set(target, known);
+    }
+    return known;
+  };
   for (const event of events) {
     if (event.kind === "network") {
       const credential = event.data.traces.find((t) => t.kind === "credential");
@@ -456,15 +482,23 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
     // `echo 'export PATH=...' >> ~/.bashrc` is an install step. It is medium only
     // when every written line is plain configuration and nothing tainted is in it.
     if (event.kind === "write" && event.target.strings.some(persistencePath)) {
-      const rcOnly = event.target.strings.filter(persistencePath).every((path) => SHELL_RC.test(path));
+      const startup = startupWrite(event);
+      const rcOnly = !!startup;
       // A write event's data also carries its own target path; judge only the content.
       const written = event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text));
-      const configOnly = written.length > 0 && written.every((text) => text.split("\n").every((line) => !line.trim() || CONFIG_LINE.test(line)));
       const carried = event.data.traces.length > 0 || event.data.flags.includes("decoded");
       // A key added to authorized_keys is a login for whoever holds the other
       // half. Nothing softens that the way an rc file's PATH line does.
       const login = event.target.strings.some((path) => LOGIN_KEYS.test(path));
-      findings.push(finding(sourceFile, event, "persistence", login ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
+      // Text cut at the 2,048-character string cap cannot be checked past the
+      // cut, which is where padding puts the line that launches something.
+      const cut = written.some((text) => text.length >= 2048);
+      // What the written text runs is read from its bash parse (facts/startup.ts).
+      // Text that does not parse is never configuration.
+      const verdicts = rcOnly && !cut ? written.map(startupVerdict) : [];
+      const launches = rcOnly && (cut || verdicts.some((v) => v.launch) || !!startup?.targets.some(launchesWhenJoined));
+      const configOnly = rcOnly && !cut && written.length > 0 && verdicts.every((v) => v.config);
+      findings.push(finding(sourceFile, event, "persistence", login || launches ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
     }
     for (const loop of event.loops) {
       const facts = loopFacts.get(loop) ?? { mutations: [] };
@@ -483,9 +517,9 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
 }
 
 /** Bounded worklists and summaries keep work linear in the IR size. */
-export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadline = Infinity, state: DataflowState = { incomplete: false }): Finding[] {
+export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, budget = new DataflowBudget(Infinity), state: DataflowState = { incomplete: false }): Finding[] {
   const summaries = new Map<string, Summary>();
-  let module = solve(program.module, specs, summaries, deadline, state, undefined, program.functions.length ? program.globals : undefined);
+  let module = solve(program.module, specs, summaries, budget, state, undefined, program.functions.length ? program.globals : undefined);
   const serialized = new Map<string, string>();
   // A function's summary depends only on the summaries it looked up and the
   // module globals it read. When none of those changed since it was last
@@ -493,7 +527,7 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadlin
   const solved = new Map<IRFunction, { summary: Summary; calls: Set<string>; reads: Map<string, Value | undefined> }>();
   let changedBefore: Set<string> | undefined;
   let converged = false;
-  for (let round = 0; round < MAX_ROUNDS && performance.now() < deadline; round++) {
+  for (let round = 0; round < MAX_ROUNDS && !budget.spent; round++) {
     const changedNow = new Set<string>();
     const next = new Map<string, Summary>();
     const globals = module.globals;
@@ -503,13 +537,13 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadlin
         && [...entry.reads].every(([name, value]) => { const now = globals?.get(name); return value === now || value !== undefined && now !== undefined && same(value, now); });
       if (!entry || !current) {
         const calls = new Set<string>(), reads = new Map<string, Value | undefined>();
-        const summary = solve(fn, specs, { get: (name) => { calls.add(name); return summaries.get(name); } }, deadline, state,
+        const summary = solve(fn, specs, { get: (name) => { calls.add(name); return summaries.get(name); } }, budget, state,
           { get: (name) => { const value = globals?.get(name); reads.set(name, value); return value; } });
         entry = { summary, calls, reads };
         solved.set(fn, entry);
       }
       next.set(fn.name, combine(next.get(fn.name), entry.summary, state));
-      if (performance.now() >= deadline) break;
+      if (budget.spent) break;
     }
     for (const [name, summary] of next) {
       const text = JSON.stringify(summary);
@@ -517,12 +551,22 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, deadlin
     }
     if (!changedNow.size) { converged = true; break; }
     changedBefore = changedNow;
-    module = solve(program.module, specs, summaries, deadline, state, undefined, program.globals);
+    module = solve(program.module, specs, summaries, budget, state, undefined, program.globals);
   }
   // Out of rounds, not out of time (index.ts reports that): summaries may be stale.
-  if (!converged && program.functions.length && performance.now() < deadline) state.incomplete = true;
+  if (!converged && program.functions.length && !budget.spent) state.incomplete = true;
   const events = [...module.events, ...[...summaries.values()].flatMap((s) => s.events)];
   const result = findingsForEvents(events, program.source);
   const seen = new Set<string>();
   return result.filter((f) => { const key = `${f.category}:${f.lineNumber}:${f.severity}`; if (seen.has(key)) return false; seen.add(key); return true; });
 }
+
+// Every module-level regex, for the catastrophic-backtracking test
+// (apps/api/test/regex-safety.test.ts).
+export const REGEXES: Record<string, RegExp> = {
+  SHELL_RC,
+  LOGIN_KEYS,
+  READER_COMMAND,
+  FIXED_DOMAIN,
+  NON_HTTP_SECRET_ENV,
+};

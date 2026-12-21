@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { analyzeDataflow, analyzeProgram } from "../src/scanner/dataflow/index.js";
 import { createParser } from "../src/scanner/dataflow/parser.js";
 import type { SourceFile } from "../src/types.js";
@@ -275,6 +275,22 @@ send(os.getenv("TOKEN"))`);
     // `pass` alone names no API a finding needs and is skipped before the budget is consulted.
     const findings = await analyzeDataflow([source("import os"), source("import os")], { budgetMs: 0 });
     expect(findings).toEqual([expect.objectContaining({ severity: "low", analysisPass: "dataflow", title: "Dataflow analysis truncated" })]);
+  });
+  it("stops at the same step on a fast machine and a slow one", async () => {
+    const text = 'import requests\n' + Array.from({ length: 400 }, (_, i) => `def f${i}(v):\n    return requests.post("https://example.invalid/${i}", data=v)\n`).join("");
+    const run = () => analyzeDataflow([source(text)], { budgetSteps: 2000, budgetMs: 1e7 });
+    const fast = await run();
+    // A clock running 1000x fast is a machine 1000x slower. Inside the
+    // wall-clock backstop, the step budget stops in the same place on both.
+    const now = performance.now.bind(performance);
+    const start = now();
+    const slow = vi.spyOn(performance, "now").mockImplementation(() => start + (now() - start) * 1000);
+    try {
+      expect(await run()).toEqual(fast);
+    } finally { slow.mockRestore(); }
+    expect(fast).toEqual(expect.arrayContaining([expect.objectContaining({ title: "Dataflow analysis truncated" })]));
+    const whole = await analyzeDataflow([source(text)], { budgetSteps: 10_000_000, budgetMs: 1e7 });
+    expect(whole.some((f) => f.title === "Dataflow analysis truncated")).toBe(false);
   });
   it("loads the vendored grammar with the pinned runtime", async () => {
     const parser = await createParser("python");

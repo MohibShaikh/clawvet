@@ -193,6 +193,8 @@ export function assemblePlugin(root: string, info: PluginInfo | undefined = dete
  * rules in policy.ts.
  */
 export function pluginRule(rule: RuleId, file: string, path: string): RuleId {
+  // The skill-only split of a missing script does not apply to plugins.
+  if (rule === "missing-script" || rule === "downloaded-missing-script") rule = "missing-file";
   if (PROMPT_FILE.test(file)) return rule;
   if (DOC_FILE.test(file)) return "plugin-docs";
   if (REFERENCE_RULES.has(rule) && (CONFIG_FILES.includes(file) || /(?:^|\/)package\.json$/.test(file))) return "plugin-reference";
@@ -249,7 +251,7 @@ export function splitPluginFindings<F extends { severity: string; category: stri
     const script = file !== undefined && !PLUGIN_CODE.test(file) && !/\.(?:json[c5]?|md|mdx|markdown|txt|ya?ml|toml)$/i.test(file) && file !== "(plugin)";
     const decides = f.disqualifying || DECIDING_PASSES.has(f.analysisPass ?? "") ||
       (file !== undefined && (PROMPT_FILE.test(file) || script)) ||
-      (f.severity === "critical" && f.analysisPass === "static-analysis" && (ATTACK_CATEGORIES.has(f.category) || /reverse shell/i.test(f.title)));
+      (f.severity === "critical" && (f.analysisPass === "static-analysis" || f.analysisPass === "deobfuscate") && (ATTACK_CATEGORIES.has(f.category) || /reverse shell/i.test(f.title)));
     (decides ? decisive : advisory).push(f);
   }
   return { decisive, advisory };

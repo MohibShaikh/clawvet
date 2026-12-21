@@ -4,8 +4,9 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyzeProgram } from "../src/scanner/dataflow/engine.js";
-import { DataflowDeadline } from "../src/scanner/dataflow/ir.js";
+import { DataflowBudget, DataflowDeadline } from "../src/scanner/dataflow/ir.js";
 import { analyzeDataflow } from "../src/scanner/dataflow/index.js";
+import { prepareShellFacts } from "../src/scanner/facts/parser.js";
 import { createParser, grammarPath } from "../src/scanner/dataflow/parser.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "../src/scanner/dataflow/frontends/javascript.js";
 import type { SourceFile } from "../src/types.js";
@@ -13,6 +14,7 @@ import type { SourceFile } from "../src/types.js";
 async function scan(text: string, language: "javascript" | "typescript" = "javascript", startLine = 1) {
   const source: SourceFile = { text, language, path: `scripts/check.${language === "typescript" ? "ts" : "js"}`, startLine, endLine: startLine + text.split("\n").length - 1 };
   const frontend = language === "typescript" ? typescriptFrontend : javascriptFrontend;
+  await prepareShellFacts();
   const parser = await createParser(frontend.grammar);
   const tree = parser.parse(text);
   try { return analyzeProgram(frontend.lower(tree!.rootNode, source), frontend.specs); }
@@ -169,7 +171,7 @@ describe("JavaScript/TypeScript frontend contract", () => {
   });
   it("honors the lowering deadline", async () => {
     const parser = await createParser('javascript'); const text = 'fetch("https://example.invalid/");'; const tree = parser.parse(text)!;
-    try {expect(() => javascriptFrontend.lower(tree.rootNode, {text,language:'javascript',path:'fixture.js',startLine:1,endLine:1}, 0)).toThrow(DataflowDeadline);}
+    try {expect(() => javascriptFrontend.lower(tree.rootNode, {text,language:'javascript',path:'fixture.js',startLine:1,endLine:1}, new DataflowBudget(0))).toThrow(DataflowDeadline);}
     finally {tree.delete();parser.delete();}
   });
   it.each(['get','post','put','patch','delete','head','options','request','postForm','putForm','patchForm'])("tracks axios.%s", async (method) => {

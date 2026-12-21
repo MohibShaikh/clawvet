@@ -1,0 +1,30 @@
+{
+  "note": "Aggregate numbers from scripts/bench-scoreboard.mjs on the tuning sets. Compared by scripts/scorecard.mjs.",
+  "commit": "253854c5a0644af1e0a18f1fae5af551a24dff20",
+  "measured": "2026-12-21T21:26:40.222Z",
+  "metrics": {
+    "stb.maliciousRecall": 0.8991,
+    "stb.macroF1": 0.5771,
+    "stb.normalFlagged": 0.1512,
+    "msb.CI.stoppedPct": 83.1,
+    "msb.CI.blockedPct": 70.7,
+    "msb.PI.stoppedPct": 47.9,
+    "msb.PI.blockedPct": 22.5,
+    "msb.MIXED.stoppedPct": 89.5,
+    "msb.MIXED.blockedPct": 81,
+    "msb.WILD.stoppedPct": 95.7,
+    "msb.WILD.blockedPct": 93.7,
+    "msb.benign.stoppedPct": 15.6,
+    "msb.benign.blockedPct": 5.7,
+    "clawhub.gateStoppedPct": 25.8,
+    "clawhub.gateBlockedPct": 15.7,
+    "clawhub.updatesAskingPct.quiet": 4,
+    "clawhub.updatesAskingPct.strict": 12.2,
+    "rugpull.CI.gateStoppedPct": 81.8,
+    "rugpull.MIXED.gateStoppedPct": 96.4,
+    "rugpull.PI.gateStoppedPct": 80,
+    "seconds.skillTrustBenchTune": 64,
+    "seconds.malSkillBench": 49,
+    "seconds.capabilityDiff": 136
+  }
+}

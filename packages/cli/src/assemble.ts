@@ -4,7 +4,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { countNewlines } from "@clawvet/shared";
+import { countNewlines, parseFences } from "@clawvet/shared";
 import { inspectRuntimeCoverage } from "./runtime-coverage.js";
 import { RULES, type RuleId } from "./policy.js";
 
@@ -166,6 +166,51 @@ const WORKSPACE_SKILL_PATH = /^(?:\.\/)?(?:\{workspace\}\/)?(?:\.[\w-]+\/(?:work
 // the skill ships. A shell profile is not exempt: a skill can append to
 // ~/.zshrc and then source it.
 const SHELL_SETUP = /(?:^|\/)bin\/activate(?:\.(?:fish|csh|ps1))?$/;
+// The user's own shell startup file. Sourcing it loads their environment, not
+// code the skill ships, so it is only missing code if the skill also writes to
+// a startup file: then `source ~/.bashrc` runs whatever was appended. On 945
+// ClawHub versions, 37 were warned only for sourcing one, and 35 never wrote.
+const STARTUP_NAMES = "bashrc|zshrc|profile|bash_profile|zprofile|zshenv|zlogin|bash_login";
+const STARTUP_FILE = new RegExp(String.raw`^(?:~|\$HOME|\$\{HOME\})\/\.(?:${STARTUP_NAMES})$`);
+// The same file however the path is spelled: ~//.bashrc, $HOME/./.bashrc,
+// /home/user/.bashrc.
+const STARTUP_PATH = String.raw`(?:~|\$HOME|\$\{HOME\}|\/home\/[\w.-]+|\/root)\/+(?:\.\/+)*\.(?:${STARTUP_NAMES})\b`;
+// Each gap is bounded: an unbounded lazy gap rescans to the end of the line
+// from every `cp`/`mv`/..., which is quadratic on one long line. A quoted
+// argument can hold "&" or ";" (sed -i '$a ~/.x &' ~/.bashrc).
+const WRITE_GAP = String.raw`(?:[^\n|;&'"]|'[^'\n]{0,200}'|"[^"\n]{0,200}"){0,200}?`;
+const STARTUP_WRITE = new RegExp(String.raw`(?:>>?|\btee\b${WRITE_GAP}|\bsed\s+(?:-i\b|--in-place\b)${WRITE_GAP}|\bcp\b${WRITE_GAP}|\bmv\b${WRITE_GAP}|\bln\b${WRITE_GAP})\s*["']?${STARTUP_PATH}`);
+// Past the bounded gap, or a writer the form above does not know: a line that
+// names a startup file and writes with tee, cp, mv, ln, dd, sed -i (the flag
+// anywhere), or a file API. Not `install` or a bare `>`: "after install,
+// source ~/.bashrc" and `2>/dev/null` are ordinary next to a source.
+const STARTUP_LINE_NAME = new RegExp(STARTUP_PATH + String.raw`|["']\.(?:${STARTUP_NAMES})["']`);
+const STARTUP_LINE_WRITER = /\b(?:tee|cp|mv|ln)\b|\bdd\b[^\n]{0,200}?\bof=|\bsed\b[^\n]{0,200}?\s(?:-[A-Za-z]*i\b|--in-place\b)|\bopen\s*\(|\b(?:write|append)File(?:Sync)?\b|\bwrite_text\b/;
+const writesStartupLine = (text: string) => STARTUP_LINE_NAME.test(text) &&
+  text.split("\n").some((line) => STARTUP_LINE_NAME.test(line) && STARTUP_LINE_WRITER.test(line));
+
+// Fetching without a download target: a clone, a cloud copy, a release
+// download (global flags may come first: git -c x=y clone), or a download
+// piped, perhaps through gzip, into an unpacker.
+const FETCH_COMMAND = /\bgit\b[^\n|;&]{0,120}?\sclone\b|\bgh\b[^\n|;&]{0,120}?\s(?:repo\s+clone|release\s+download)\b|\baws\b[^\n|;&]{0,120}?\ss3\s+(?:cp|sync|mv)\b|\b(?:gcloud\s+storage|gsutil(?:\s+-m)?)\s+(?:cp|rsync)\b|\baria2c\b|\bsvn\s+(?:checkout|co|export)\b|\bhg\s+clone\b/;
+const FETCH_PIPE_UNPACK = /\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n|]{0,500}\|[^\n]{0,200}?\b(?:tar|bsdtar|unzip|gunzip|zcat|7z|xz|bunzip2|cpio)\b/;
+// A network read in Python or JavaScript code.
+const NETWORK_READ_CODE = /\b(?:requests|httpx|urllib3?|aiohttp)\.\w+\s*\(|\burlopen\s*\(|\burlretrieve\s*\(|\bfetch\s*\(|\baxios\b|\bhttps?\.get\s*\(/;
+// What turns fetched bytes into something to run: unpacking (tar's extract
+// flag may sit in any argument), renaming, copying, marking executable, or
+// writing a file from code.
+const UNPACK = /\b(?:bsd)?tar(?:\s[^\n|;&]{0,200}?)?\s(?:-{1,2}[A-Za-wyz]*x[A-Za-z]*|x[A-Za-z]*)\b|\b(?:unzip|gunzip|7z\s+x|extractall|unpack_archive|ZipFile|tarfile\.open)\b|\bzipfile\s+-e\b/;
+const TRANSFORM = /\b(?:mv|cp|ln|install|chmod)\s/;
+const WRITES_FILE = /\bopen\s*\([^)\n]{0,200}?,\s*["'][wax]b?\+?["']|\.write_(?:bytes|text)\s*\(|\b(?:writeFile|writeFileSync|createWriteStream)\s*\(/;
+// Code only: prose that says "unzip the output" or "git clone" runs nothing.
+const INLINE_CODE = /`([^`\n]{1,500})`/g;
+const codeOf = (text: string, markdown: boolean) => !markdown ? text :
+  [...parseFences(text).map((block) => block.content), ...[...text.matchAll(INLINE_CODE)].map((m) => m[1])].join("\n");
+
+// Downloads of code or of something unknown; not a JSON or CSV an API returns.
+// Changelog file names (without extension), compared lowercased.
+const CHANGELOG_NAMES = new Set(["changelog", "changes", "history", "news", "releases", "release-notes", "release_notes"]);
+const DOWNLOAD_RULES = new Set<RuleId>(["download-unknown", "download-installer", "download-destination", "python-download", "download-and-run", "download-executed", "download-followed"]);
 
 // "/path/to/script.py" and "/Users/..." are documentation placeholders, not locations.
 const PLACEHOLDER_PATH = /^\/(?:path\/to|your|absolute\/path)\/|\/\.\.\.(?:\/|$)/i;
@@ -506,16 +551,34 @@ export function assembleSkill(
     (RUNS_ON_INSTALL.test(file) || (() => {
       try { return lstatSync(resolve(root, file)).size <= LIMITS.fileBytes; } catch { return false; }
     })()));
+  const startupSources: { ref: string; path: string }[] = [];
+  // Scripts named inside the skill that it does not ship. Filed after every
+  // file is read, when it is known whether the skill downloads anything.
+  const missingScripts: { ref: string; path: string }[] = [];
+  // Ways of fetching code that leave no download target to link a run to.
+  let fetchCommand = false, fetchedBytes = false, madeRunnable = false;
+  let writesStartup = false;
   for (let index = 0; index < queue.length; index++) {
     const source = queue[index];
     const { text, selfAnchored } = scriptRelative(source.text.replace(SKILL_ROOT, ""));
+    writesStartup ||= STARTUP_WRITE.test(text) || writesStartupLine(text);
     const isMarkdown = MARKDOWN_FILE.test(source.path);
     const isCodeFile = CODE_FILE.test(source.path) || HTML_FILE.test(source.path);
     const isDataFile = DATA_FILE.test(source.path) && !RUNS_ON_INSTALL.test(source.path);
     const runtime = inspectRuntimeCoverage(text, isMarkdown, 0, isCodeFile, isDataFile);
-    for (const problem of runtime.issues) issue(source.path, problem.rule, problem.line);
+    // Commands quoted in a changelog would block anywhere else; there they ask.
+    const changelog = isMarkdown && index > 0 && CHANGELOG_NAMES.has(basename(source.path).toLowerCase().split(".")[0]);
+    for (const problem of runtime.issues) {
+      issue(source.path, changelog && RULES[problem.rule].default === "block" ? "changelog-command" : problem.rule, problem.line);
+    }
     unresolved ||= runtime.issues.some((problem) => UNRESOLVED.has(problem.rule));
     for (const download of runtime.downloads) downloads.push({ path: source.path, ...download, target: ownCopy(download.target, true) });
+    if (!isDataFile) {
+      const code = codeOf(text, isMarkdown);
+      fetchCommand ||= FETCH_COMMAND.test(code) || FETCH_PIPE_UNPACK.test(code);
+      fetchedBytes ||= runtime.downloads.length > 0 || NETWORK_READ_CODE.test(code);
+      madeRunnable ||= UNPACK.test(code) || TRANSFORM.test(code) || WRITES_FILE.test(code);
+    }
     executedFiles.push(...runtime.executedFiles.map((target) => ({ path: source.path, target: ownCopy(target, true) })));
     instructionFiles.push(...runtime.instructionFiles.map(target => ({ path: source.path, target: ownCopy(target, true) })));
     const selected = new Set<string>();
@@ -591,7 +654,15 @@ export function assembleSkill(
       // A word with no "/" or "." ("node after recovery") is prose, not a path,
       // and nothing in the bundle can hide behind it.
       if (!matches.length && runs && /[/.]/.test(ref) && !SHELL_SETUP.test(ref) && !downloaded()) {
-        issue(ref, "missing-file", undefined, source.path);
+        if (STARTUP_FILE.test(ref)) startupSources.push({ ref, path: source.path });
+        // Home and absolute paths can name a file already on the machine, and
+        // skills/<other>/... another skill's code.
+        else if (/^(?:~|\$HOME|\$\{HOME\}|\/)/.test(ref) || WORKSPACE_SKILL_PATH.test(ref)) issue(ref, "missing-file", undefined, source.path);
+        else {
+          // A bare name is not read as a shipped file of that name elsewhere
+          // in the skill: a harmless decoy could then stand in for a fetched one.
+          missingScripts.push({ ref, path: source.path });
+        }
       }
       if (runs) for (const path of matches) executedPaths.add(relative(root, path).split(sep).join("/"));
       for (const path of matches) {
@@ -634,6 +705,14 @@ export function assembleSkill(
       queue.push({ path, text });
     }
   }
+  if (writesStartup) for (const { ref, path } of startupSources) issue(ref, "missing-file", undefined, path);
+  // A script the skill does not ship cannot run as installed, unless the skill
+  // fetches something first: an archive it unpacks, a file it saves under
+  // another name, a directory it cd's into. Those links are not followed, so
+  // after any download that is not plain data, a missing script still asks.
+  const fetches = fetchCommand || (fetchedBytes && madeRunnable) ||
+    [...result.coverage.issues, ...result.coverage.warnings].some((gap) => DOWNLOAD_RULES.has(gap.rule));
+  for (const { ref, path } of missingScripts) issue(ref, fetches ? "downloaded-missing-script" : "missing-script", undefined, path);
   for (const file of result.coverage.files) if (executedPaths.has(file.path)) file.executed = true;
   for (const download of downloads) {
     if (executedFiles.some((executed) => same(executed, download))) {
@@ -660,3 +739,39 @@ export function coverageReason(issues: AssemblyIssue[]): string {
 function describe(issues: AssemblyIssue[]): string {
   return issues.map((i) => `${i.path}${i.line ? `:${i.line}` : ""}: ${i.reason}`).join("; ");
 }
+
+// Every module-level regex, for the catastrophic-backtracking test
+// (apps/api/test/regex-safety.test.ts).
+export const REGEXES: Record<string, RegExp> = {
+  SKILL_ROOT,
+  PATH_RUN,
+  PATH_CHARS,
+  HOME_SKILL_PATH,
+  WORKSPACE_SKILL_PATH,
+  SHELL_SETUP,
+  STARTUP_FILE,
+  STARTUP_WRITE,
+  STARTUP_LINE_NAME,
+  STARTUP_LINE_WRITER,
+  FETCH_COMMAND,
+  FETCH_PIPE_UNPACK,
+  NETWORK_READ_CODE,
+  UNPACK,
+  TRANSFORM,
+  WRITES_FILE,
+  INLINE_CODE,
+  PLACEHOLDER_PATH,
+  MARKDOWN_FILE,
+  HTML_FILE,
+  DATA_FILE,
+  CODE_FILE,
+  DIRNAME_SELF,
+  SCRIPT_DIR_IDIOMATIC,
+  DIRNAME_SELF_PATH,
+  SCRIPT_DIR_PATH,
+  RUNS_ON_INSTALL,
+  MANIFEST,
+  NOT_CODE,
+  EXECUTABLE,
+  DOCUMENT,
+};

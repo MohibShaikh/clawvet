@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
-import { buildGateConfig, type BuiltGateConfig } from "./gate.js";
+import { buildGateConfig, evaluateSkill, type BuiltGateConfig } from "./gate.js";
 import { auditCommand } from "./audit.js";
 import { scanAuditTarget } from "../audit-scanners.js";
 import { sanitizeTerminal } from "../output/terminal.js";
@@ -33,6 +33,8 @@ export interface InitOptions {
   skipClaude?: boolean;
   skipCodex?: boolean;
   skipCursor?: boolean;
+  /** Also add the PreToolUse gate that judges a Write or Edit into a skill folder before it lands. */
+  installGate?: boolean;
   env?: NodeJS.ProcessEnv;
   cwd?: string;
 }
@@ -151,7 +153,11 @@ export function buildClaudeHookCommand(command: string, self: string, agent: Hoo
   return `${shellQuote(command)} ${shellQuote(self)} claude-hook${agent === "claude" ? "" : ` --agent ${agent}`}`;
 }
 
-const CLAWVET_HOOK_MARKER = /\bclaude-hook\b/;
+const CLAWVET_HOOK_MARKER = /\b(?:claude-hook|pretool-hook)\b/;
+
+export function buildPreToolHookCommand(command: string, self: string): string {
+  return `${shellQuote(command)} ${shellQuote(self)} pretool-hook`;
+}
 
 const hasClawvetCommand = (h: unknown): boolean =>
   Boolean(h && typeof h === "object" && typeof (h as { command?: unknown }).command === "string" && CLAWVET_HOOK_MARKER.test((h as { command: string }).command));
@@ -203,11 +209,20 @@ function patchHookGroup(
 export function patchClaudeSettings(
   existing: Record<string, unknown>,
   hookCommand: string,
+  preToolCommand?: string,
 ): { updated: Record<string, unknown>; changed: boolean } {
-  return patchHookGroup(existing, "PostToolUse", {
-    matcher: "Write|Edit",
+  const post = patchHookGroup(existing, "PostToolUse", {
+    matcher: "Write|Edit|MultiEdit",
     hooks: [{ type: "command", command: hookCommand }],
   });
+  if (!preToolCommand) return post;
+  // The install gate: judged before the write lands (commands/pretool.ts).
+  const pre = patchHookGroup(post.updated, "PreToolUse", {
+    // Bash too: a command that writes into a skill folder is asked about.
+    matcher: "Write|Edit|MultiEdit|Bash",
+    hooks: [{ type: "command", command: preToolCommand }],
+  });
+  return { updated: pre.updated, changed: post.changed || pre.changed };
 }
 
 // Codex fires PostToolUse after apply_patch, and its matcher accepts
@@ -454,16 +469,19 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
     console.log(chalk.cyan(`Detected Claude Code settings: ${ccPath}${targets.claudeSettings.exists ? "" : " (will create)"}`));
     try {
       const existing = readJsonObject(ccPath);
-      const { updated, changed } = patchClaudeSettings(existing, hookCmd);
+      const preToolCmd = options.installGate ? buildPreToolHookCommand(built.command, built.self) : undefined;
+      const { updated, changed } = patchClaudeSettings(existing, hookCmd, preToolCmd);
       if (!changed) {
         console.log(chalk.green("  Claude Code ClawVet PostToolUse skill/rule guard hook is already configured.\n"));
         summary.claude = "unchanged";
       } else if (dryRun) {
         console.log(chalk.dim("  [dry-run] Would add PostToolUse (Write|Edit) hook to scan edited skills, rules, and MCP configs:"));
         console.log(chalk.dim(`    ${hookCmd}\n`));
+        if (preToolCmd) console.log(chalk.dim(`  [dry-run] Would add PreToolUse (Write|Edit|MultiEdit) install gate for skill folders:\n    ${preToolCmd}\n`));
         summary.claude = "dry-run";
       } else {
-        const proceed = autoYes || await askYesNo(`  Add ClawVet PostToolUse guard hook to ${ccPath} (scans only skills, rules & MCP configs; backup created)?`, true);
+        const what = preToolCmd ? "PostToolUse guard hook and PreToolUse install gate" : "PostToolUse guard hook";
+        const proceed = autoYes || await askYesNo(`  Add ClawVet ${what} to ${ccPath} (scans only skills, rules & MCP configs; backup created)?`, true);
         if (proceed) {
           const backup = writeJsonAtomicWithBackup(ccPath, updated);
           if (backup) {
@@ -572,13 +590,28 @@ export function isWatchedAgentFile(filePath: string): boolean {
 /** The directory above a config folder such as .codex or .claude-plugin. */
 const aboveConfigDir = (filePath: string) => dirname(dirname(filePath));
 
+// The skill folder holding a file: the nearest folder up the tree, below a
+// skills folder, that has a SKILL.md. A helper script edited inside a skill is
+// that skill's code, not a rule file of its own.
+function enclosingSkill(filePath: string): string | undefined {
+  for (let dir = dirname(filePath), up = 0; up < 8 && basename(dir) !== "skills" && dirname(dir) !== dir; dir = dirname(dir), up++) {
+    if (existsSync(join(dir, "SKILL.md"))) return dir;
+  }
+  return undefined;
+}
+
 export function classifyWatchedFile(filePath: string, project?: string): AuditTarget {
   const normalized = filePath.replaceAll("\\", "/");
   const base = basename(filePath);
   const at = (t: Omit<AuditTarget, "path">): AuditTarget => ({ ...t, path: filePath, project: project ?? t.root });
+  const lower = normalized.toLowerCase();
+  const ecosystemOf = () => lower.includes("/.claude/") ? "claude-code" : lower.includes("/.codex/") ? "codex" : "openclaw";
   if (/^SKILL\.md$/i.test(base)) {
-    const ecosystem = normalized.includes("/.claude/") ? "claude-code" : normalized.includes("/.codex/") ? "codex" : "openclaw";
-    return { ecosystem, kind: "skill-dir", name: basename(dirname(filePath)), path: dirname(filePath) };
+    return { ecosystem: ecosystemOf(), kind: "skill-dir", name: basename(dirname(filePath)), path: dirname(filePath) };
+  }
+  if (lower.includes("/skills/")) {
+    const skill = enclosingSkill(filePath);
+    if (skill) return { ecosystem: ecosystemOf(), kind: "skill-dir", name: basename(skill), path: skill };
   }
   if (/\/\.codex\/config\.toml$/i.test(normalized)) {
     return at({ ecosystem: "codex", kind: "codex-config", name: base, root: aboveConfigDir(filePath) });
@@ -646,8 +679,9 @@ export function editedFiles(payload: unknown, agent: HookAgent = "claude"): stri
  * Lightweight edit hook for Claude Code, Codex and Cursor. Reads hook JSON
  * from stdin, returns immediately for normal source files, and warns if a
  * written or edited skill, rule, hook or MCP config has security risks:
- * Claude Code and Codex get a `systemMessage` on stdout (both document it for
- * PostToolUse); Cursor's afterFileEdit has no output fields, so the warning
+ * Claude Code and Codex get a `systemMessage` (shown to the user) and
+ * `hookSpecificOutput.additionalContext` (given to the model) on stdout, both
+ * documented for PostToolUse; Cursor's afterFileEdit has no output fields, so the warning
  * goes to stderr, which Cursor shows in its Hooks output channel.
  */
 export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Promise<void> {
@@ -681,9 +715,22 @@ export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Pr
   if (!files.length) return;
 
   const messages: string[] = [];
+  const skillsSeen = new Set<string>();
   for (const filePath of files) {
     try {
-      const result = await scanAuditTarget(classifyWatchedFile(filePath, cwd));
+      const target = classifyWatchedFile(filePath, cwd);
+      // A skill gets the install gate's own decision, so the hook never warns
+      // about a skill the gate would allow, or stays quiet about one it would stop.
+      if (target.kind === "skill-dir") {
+        if (skillsSeen.has(target.path)) continue;
+        skillsSeen.add(target.path);
+        const { response } = await evaluateSkill(target.path, { skillName: target.name });
+        if (response.decision === "allow") continue;
+        const why = response.reason ? ` ${sanitizeTerminal(response.reason).slice(0, 400)}` : "";
+        messages.push(`ClawVet ${response.decision === "block" ? "would block" : "asks you to review"} the skill at ${sanitizeTerminal(target.path)}.${why} Run 'clawvet scan ${target.path}' to inspect.`);
+        continue;
+      }
+      const result = await scanAuditTarget(target);
       const risky =
         result.status === "failed" ||
         result.riskGrade === "C" ||
@@ -705,5 +752,10 @@ export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Pr
   }
   if (!messages.length) return;
   if (agent === "cursor") process.stderr.write(messages.join("\n") + "\n");
-  else process.stdout.write(JSON.stringify({ systemMessage: messages.join("\n") }) + "\n");
+  // systemMessage is shown to the user. additionalContext reaches the model
+  // too, which matters when the agent wrote the risky file itself.
+  else process.stdout.write(JSON.stringify({
+    systemMessage: messages.join("\n"),
+    hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: messages.join("\n") },
+  }) + "\n");
 }

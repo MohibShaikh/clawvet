@@ -1,6 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import type { BundledFile, ParsedSkill, SkillFrontmatter, CodeBlock } from "../types.js";
-import { isCode, languageOf } from "./sources.js";
+import { fileLanguage, isCode } from "./sources.js";
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
 // An opening fence: blockquote markers, any indentation (fences nested in list
@@ -85,7 +85,11 @@ export function parseSimpleFrontmatter(raw: string): Record<string, unknown> | u
  * inside each prose file on its own, so a fence left open in one file cannot
  * swallow the next one, and code files contribute none.
  */
+/** Drop a leading UTF-8 byte-order mark, which editors on Windows often add. */
+export const stripBom = (text: string) => text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+
 export function parseSkill(content: string, files: BundledFile[] = [], precomputedLines?: string[]): ParsedSkill {
+  content = stripBom(content);
   let frontmatter: SkillFrontmatter = {};
   let body = content;
 
@@ -127,9 +131,18 @@ export function parseSkill(content: string, files: BundledFile[] = [], precomput
 function fencesByFile(content: string, files: BundledFile[], precomputedLines?: string[]): CodeBlock[] {
   const lines = precomputedLines ?? content.split("\n");
   const blocks: CodeBlock[] = [];
+  // If a caller only passed appended files starting past line 1 (e.g., scripts
+  // after SKILL.md), still parse fences in the uncovered leading document.
+  const minStart = Math.min(...files.map((f) => f.startLine));
+  if (minStart > 1) {
+    const head = lines.slice(0, minStart - 1).join("\n");
+    for (const block of parseFences(head)) {
+      blocks.push(block);
+    }
+  }
   for (const file of files) {
     const text = lines.slice(file.startLine - 1, file.endLine).join("\n");
-    if (file.executed || isCode(languageOf(file.path, text))) continue;
+    if (file.executed || isCode(fileLanguage(file, text))) continue;
     for (const block of parseFences(text)) {
       blocks.push({ ...block, lineStart: block.lineStart + file.startLine - 1, lineEnd: block.lineEnd + file.startLine - 1 });
     }
@@ -148,7 +161,9 @@ export function parseFences(content: string, precomputedLines?: string[]): (Code
   if (!content.includes("```") && !content.includes("~~~")) return [];
   const rawLines = precomputedLines ?? content.split("\n");
   const hasCR = content.includes("\r");
-  const lines = hasCR ? rawLines.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l)) : rawLines;
+  let lines = hasCR ? rawLines.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l)) : rawLines;
+  // A byte-order mark ahead of an opening fence on line 1 hid the fence.
+  if (lines[0]?.charCodeAt(0) === 0xfeff) lines = [lines[0].slice(1), ...lines.slice(1)];
   const blocks: (CodeBlock & { info: string; closed: boolean })[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
