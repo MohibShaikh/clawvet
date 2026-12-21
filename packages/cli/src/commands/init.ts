@@ -646,8 +646,9 @@ export function editedFiles(payload: unknown, agent: HookAgent = "claude"): stri
  * Lightweight edit hook for Claude Code, Codex and Cursor. Reads hook JSON
  * from stdin, returns immediately for normal source files, and warns if a
  * written or edited skill, rule, hook or MCP config has security risks:
- * Claude Code and Codex get a `systemMessage` on stdout (both document it for
- * PostToolUse); Cursor's afterFileEdit has no output fields, so the warning
+ * Claude Code and Codex get a `systemMessage` (shown to the user) and
+ * `hookSpecificOutput.additionalContext` (given to the model) on stdout, both
+ * documented for PostToolUse; Cursor's afterFileEdit has no output fields, so the warning
  * goes to stderr, which Cursor shows in its Hooks output channel.
  */
 export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Promise<void> {
@@ -705,5 +706,10 @@ export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Pr
   }
   if (!messages.length) return;
   if (agent === "cursor") process.stderr.write(messages.join("\n") + "\n");
-  else process.stdout.write(JSON.stringify({ systemMessage: messages.join("\n") }) + "\n");
+  // systemMessage is shown to the user. additionalContext reaches the model
+  // too, which matters when the agent wrote the risky file itself.
+  else process.stdout.write(JSON.stringify({
+    systemMessage: messages.join("\n"),
+    hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: messages.join("\n") },
+  }) + "\n");
 }

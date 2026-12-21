@@ -436,7 +436,10 @@ describe("edit hook payloads", () => {
       });
     const codex = run("codex", { cwd: repo, tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: .codex/hooks.json\n*** End Patch" } });
     expect(codex.status).toBe(0);
-    expect(JSON.parse(codex.stdout.trim()).systemMessage).toMatch(/ClawVet security warning/);
+    const out = JSON.parse(codex.stdout.trim());
+    expect(out.systemMessage).toMatch(/ClawVet security warning/);
+    // The model gets the warning too, not only the user.
+    expect(out.hookSpecificOutput).toMatchObject({ hookEventName: "PostToolUse", additionalContext: expect.stringMatching(/ClawVet security warning/) });
 
     const cursor = run("cursor", { file_path: join(repo, ".cursor/hooks.json"), edits: [] });
     expect(cursor.status).toBe(0);
