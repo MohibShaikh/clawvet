@@ -408,7 +408,8 @@ const SOURCE_HINTS = ["install", "index-url", "find-links", "registry", "config 
 
 function shellConstants(text: string): Map<string, string> {
   const consts = new Map<string, string>();
-  if (!text.includes("$") || !text.includes("=") || !SOURCE_HINTS.some((h) => text.includes(h)) || !shellFactsReady()) return consts;
+  // A package source held in a variable is a URL: no "://", nothing to read.
+  if (!text.includes("$") || !text.includes("=") || !text.includes("://") || !SOURCE_HINTS.some((h) => text.includes(h)) || !shellFactsReady()) return consts;
   let facts;
   try { facts = shellFacts(text); } catch { return consts; }
   const seen = new Map<string, number>();
@@ -450,6 +451,57 @@ function substituteConstants(line: string, consts: Map<string, string>): string 
     i = braced ? j : j - 1;
   }
   return out;
+}
+
+// Python names bound to a process API by import: `from subprocess import
+// run as r` makes `r(...)` a process call, `import subprocess as sp` makes
+// `sp.run(...)` one. Read with string operations, line by line.
+const PY_PROCESS_FUNCS: Record<string, string[]> = {
+  subprocess: ["run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"],
+  os: ["system", "popen", "execv", "execve", "execl", "execlp", "execvp", "execvpe", "spawnv", "spawnl", "posix_spawn", "posix_spawnp"],
+};
+function processAliases(content: string): { names: string[]; calls: string[] } {
+  const names = new Set<string>();
+  const calls = new Set<string>();
+  if (!content.includes("import")) return { names: [], calls: [] };
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].split("#")[0].trim();
+    // `from x import (` continues to the closing parenthesis.
+    if (line.startsWith("from ") && line.includes("(") && !line.includes(")")) {
+      while (i + 1 < lines.length && !line.includes(")") && line.length < 4096) line += " " + lines[++i].split("#")[0].trim();
+    }
+    const words = line.split(" ").filter(Boolean);
+    if (words[0] === "from" && PY_PROCESS_FUNCS[words[1]] && words[2] === "import") {
+      const funcs = PY_PROCESS_FUNCS[words[1]];
+      const list = words.slice(3).join(" ").split("(").join("").split(")").join("");
+      for (const item of list.split(",")) {
+        const [name, as, alias] = item.trim().split(" ").filter(Boolean);
+        if (name === "*") funcs.forEach((f) => names.add(f));
+        else if (name && funcs.includes(name)) names.add(as === "as" && alias ? alias : name);
+      }
+    } else if (words[0] === "import") {
+      for (const item of words.slice(1).join(" ").split(",")) {
+        const [module, as, alias] = item.trim().split(" ").filter(Boolean);
+        if (module && PY_PROCESS_FUNCS[module] && as === "as" && alias) {
+          for (const f of PY_PROCESS_FUNCS[module]) calls.add(`${alias}.${f}`);
+        }
+      }
+    }
+  }
+  return { names: [...names], calls: [...calls] };
+}
+const isIdentChar = (c: string | undefined) => !!c && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_" || c === "$");
+// `name(` or `name (` with no identifier character or dot before the name.
+function callsName(text: string, name: string): boolean {
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    const before = text[at - 1];
+    if (isIdentChar(before) || before === ".") continue;
+    let end = at + name.length;
+    while (text[end] === " " || text[end] === "\t") end++;
+    if (text[end] === "(") return true;
+  }
+  return false;
 }
 
 export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false): RuntimeCoverage {
@@ -513,6 +565,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
   // Track direct Python imports (`from os import system`) so bare `system(...)`
   // calls in the same file are caught alongside `os.system(...)`.
   const importedOsExec = /\bfrom\s+os\s+import\b[^#\n]*\b(?:system|popen|execv|execve)\b/.test(content);
+  const aliases = processAliases(content);
   // Resolve explicit instruction delegation within a bounded prose paragraph,
   // including a fetch and a follow instruction on different lines. Reading or
   // summarizing remote data alone does not make it an instruction source.
@@ -773,6 +826,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         }
         // These APIs accept arrays/options/loader parameters. We do not pretend
         // to resolve those expressions with a shell tokenizer.
+        add(lineNumber, "process");
+      }
+      if (aliases.names.some((name) => callsName(text, name)) || aliases.calls.some((call) => callsName(text, call))) {
         add(lineNumber, "process");
       }
       if (importedOsExec && IMPORTED_OS_EXEC_CALL.test(text)) {
