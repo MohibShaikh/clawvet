@@ -5,7 +5,7 @@ import { acquireParser, releaseParser } from "./parser.js";
 import { pythonFrontend } from "./frontends/python.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "./frontends/javascript.js";
 import { shellFrontend } from "./frontends/shell.js";
-import { prepareShellFacts } from "../facts/parser.js";
+import { prepareShellFacts, ShellFactsUnavailable } from "../facts/parser.js";
 
 export { DataflowBudget, DataflowDeadline } from "./ir.js";
 export type { DataflowFrontend, DataflowState, IRProgram, IRFunction, IRNode, LanguageSpecs, CallRule, AccessRule, TaintKind, TaintFlag } from "./ir.js";
@@ -50,10 +50,14 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
   let skippedSource: SourceFile | undefined;
   const state: DataflowState = { incomplete: false };
   // The engine reads text written into startup files with a bash parse, and
-  // the engine is synchronous, so that parser is made ready here. Like the
-  // grammars below, its one-time load is outside the budget.
-  if (sources.some((s) => frontendFor(s))) await prepareShellFacts();
-  for (const source of sources) {
+  // the engine is synchronous, so that parser must be ready before it runs.
+  // A shell source loads the same grammar anyway, so it gets it up front. Any
+  // other source gets it only when the engine asks: that source is then done
+  // again, once, which spends its steps twice. Like the grammars below, the
+  // load itself is outside the budget.
+  let redone: SourceFile | undefined;
+  for (let index = 0; index < sources.length; index++) {
+    const source = sources[index];
     const frontend = frontendFor(source);
     if (!frontend) continue;
     // Most fenced snippets name no API a finding needs; parsing them is the bulk of the cost.
@@ -61,7 +65,9 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     if (remaining <= 0 || budget.spent) { truncated = true; truncatedSource ??= source; break; }
     // One-time WASM runtime and grammar loading happen outside the per-skill
     // analysis budget so a cold process does not silently truncate its first skill.
+    if (frontend.grammar === "bash" || redone === source) await prepareShellFacts();
     const parser = await acquireParser(frontend.grammar);
+    let again = false;
     const stepStart = performance.now();
     budget.wallDeadline = stepStart + remaining;
     const wasIncomplete = state.incomplete;
@@ -80,12 +86,17 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       // unexpected partial-tree shape and must not stop the rest of the scan,
       // but the file went unanalysed, so it is reported as incomplete.
       if (err instanceof DataflowDeadline) { truncated = true; truncatedSource ??= source; }
-      else state.incomplete = state.skipped = true;
+      else if (err instanceof ShellFactsUnavailable) {
+        // Not a property of the skill: never reported as code left unread.
+        if (redone === source) throw err;
+        again = true;
+      } else state.incomplete = state.skipped = true;
     } finally {
       remaining -= performance.now() - stepStart;
       tree?.delete();
       releaseParser(frontend.grammar, parser);
     }
+    if (again) { redone = source; index--; continue; }
     if (!wasIncomplete && state.incomplete) incompleteSource ??= source;
     if (!wasSkipped && state.skipped) skippedSource ??= source;
     if (truncated) break;

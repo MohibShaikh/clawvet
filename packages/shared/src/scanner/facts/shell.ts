@@ -9,28 +9,46 @@ import { parseShell } from "./parser.js";
 /**
  * One piece of a word. A string is literal text. HOME stands for `~`, `$HOME`
  * and `${HOME}`; any other variable keeps its name. `dynamic` is text only the
- * running shell knows: a command substitution, arithmetic, `${x:-y}`.
+ * running shell knows: a command substitution, arithmetic, `${x:-y}`; `text`
+ * is its source. `quoted` is false where the shell would split and glob it.
  */
-export type Part = string | { var: string } | { dynamic: string };
-export interface Word { parts: Part[] }
+export type Part = string | { var: string; quoted: boolean } | { dynamic: string; text: string; quoted: boolean };
+export interface Word {
+  parts: Part[];
+  /** An unquoted *, ? or [ the shell would expand against the filesystem. */
+  glob?: boolean;
+  /** Offsets into the parsed text, when the word came from a tree. */
+  start?: number;
+  end?: number;
+}
+
+export const word = (text: string): Word => ({ parts: text ? [text] : [] });
 
 /** The word's text when every piece is literal, otherwise undefined. */
-export function literal(word: Word): string | undefined {
+export function literal(w: Word | undefined): string | undefined {
+  if (!w) return undefined;
   let text = "";
-  for (const part of word.parts) {
+  for (const part of w.parts) {
     if (typeof part !== "string") return undefined;
     text += part;
   }
   return text;
 }
 
-/** HOME as `~`, other variables as `$NAME`, dynamic pieces as NUL, which no path test matches. */
-export function render(word: Word): string {
-  return word.parts.map((p) => (typeof p === "string" ? p : "var" in p ? (p.var === "HOME" ? "~" : `$${p.var}`) : "\0")).join("");
+/** Stands for a dynamic piece when a word is rendered for reparsing; no rule matches it. */
+export const DYNAMIC = "__clawvet_dynamic__";
+
+/** HOME as `~`, other variables as `$NAME`, dynamic pieces as DYNAMIC. */
+export function render(w: Word): string {
+  let out = "";
+  for (const p of w.parts) out += typeof p === "string" ? p : "var" in p ? (p.var === "HOME" ? "~" : `$${p.var}`) : DYNAMIC;
+  return out;
 }
 
 export interface Assignment { name: string; value: Word }
 export type Scope = "run" | "function" | "alias";
+/** Where a command's standard input comes from, when the text says. */
+export interface Stdin { kind: "heredoc" | "herestring" | "pipe"; text?: Word }
 export interface CommandFact {
   /** Undefined for a line that only assigns (`PATH=...`). */
   name?: Word;
@@ -40,6 +58,7 @@ export interface CommandFact {
   /** export, declare, typeset, readonly or local. */
   declaration?: string;
   background: boolean;
+  stdin?: Stdin;
   scope: Scope;
   /** 0-based row in the parsed text. */
   line: number;
@@ -55,15 +74,24 @@ export interface ShellFacts {
 }
 
 const MAX_DEPTH = 200;
-const IDENTIFIER_START = (c: string) => c === "_" || (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
-const IDENTIFIER_CHAR = (c: string) => IDENTIFIER_START(c) || (c >= "0" && c <= "9");
+const IDENTIFIER_START = (c: string | undefined) => c === "_" || (c !== undefined && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")));
+const IDENTIFIER_CHAR = (c: string | undefined) => IDENTIFIER_START(c) || (c !== undefined && c >= "0" && c <= "9");
+const isIdentifier = (text: string) => text.length > 0 && IDENTIFIER_START(text[0]) && [...text].every(IDENTIFIER_CHAR);
 
-/** `NAME=value` in a literal word, as `export "LD_PRELOAD=/x"` writes it. */
-export function splitAssignment(text: string): { name: string; value: string } | undefined {
-  const eq = text.indexOf("=");
-  if (eq <= 0 || !IDENTIFIER_START(text[0])) return undefined;
-  for (let i = 1; i < eq; i++) if (!IDENTIFIER_CHAR(text[i])) return undefined;
-  return { name: text.slice(0, eq), value: text.slice(eq + 1) };
+/**
+ * `NAME=value` in one word, as `export "LD_PRELOAD=$HOME/x"` or `env A=1 cmd`
+ * writes it. The name must sit in the word's first literal piece; the value
+ * keeps the rest, variables included. `identifier` false allows alias names.
+ */
+export function splitAssignment(w: Word, identifier = true): { name: string; value: Word } | undefined {
+  const first = w.parts[0];
+  if (typeof first !== "string") return undefined;
+  const eq = first.indexOf("=");
+  if (eq <= 0) return undefined;
+  const name = first.slice(0, eq);
+  if (identifier && !isIdentifier(name)) return undefined;
+  const rest = first.slice(eq + 1);
+  return { name, value: { parts: [...(rest ? [rest] : []), ...w.parts.slice(1)] } };
 }
 
 function push(parts: Part[], part: Part): void {
@@ -72,21 +100,27 @@ function push(parts: Part[], part: Part): void {
   else if (part !== "") parts.push(part);
 }
 
+interface Building { parts: Part[]; glob: boolean }
+
 // Outside quotes a backslash keeps the next character and drops itself; a
-// backslash before a newline joins the lines.
-function unquoted(text: string, parts: Part[], first: boolean): void {
+// backslash before a newline joins the lines. An unescaped * ? [ is a glob.
+function unquoted(text: string, into: Building, first: boolean): void {
   let i = 0;
-  if (first && text[0] === "~" && (text.length === 1 || text[1] === "/")) { push(parts, { var: "HOME" }); i = 1; }
+  if (first && text[0] === "~" && (text.length === 1 || text[1] === "/")) { push(into.parts, { var: "HOME", quoted: false }); i = 1; }
   let out = "";
   for (; i < text.length; i++) {
-    if (text[i] === "\\" && i + 1 < text.length) { i++; if (text[i] !== "\n") out += text[i]; }
-    else out += text[i];
+    const c = text[i];
+    if (c === "\\" && i + 1 < text.length) { i++; if (text[i] !== "\n") out += text[i]; }
+    else {
+      if (c === "*" || c === "?" || c === "[") into.glob = true;
+      out += c;
+    }
   }
-  push(parts, out);
+  push(into.parts, out);
 }
 
 // Inside double quotes a backslash escapes only $ ` " \ and newline.
-function doubleQuoted(text: string): string {
+export function doubleQuoted(text: string): string {
   let out = "";
   for (let i = 0; i < text.length; i++) {
     const next = text[i + 1];
@@ -100,8 +134,8 @@ const C_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07"
 const isHex = (c: string | undefined) => c !== undefined && ((c >= "0" && c <= "9") || (c >= "a" && c <= "f") || (c >= "A" && c <= "F"));
 const isOctal = (c: string | undefined) => c !== undefined && c >= "0" && c <= "7";
 
-// $'...': the shell decodes C escapes, so `$'\x6eohup'` is nohup.
-function ansiC(text: string): string {
+/** The body of `$'...'` decoded as the shell decodes it, so `$'\x6eohup'` is nohup. */
+export function ansiC(text: string): string {
   let out = "";
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== "\\" || i + 1 >= text.length) { out += text[i]; continue; }
@@ -128,17 +162,18 @@ function expansionName(node: Node): string | undefined {
   return child.type === "variable_name" || child.type === "special_variable_name" ? child.text : undefined;
 }
 
-function wordParts(node: Node, parts: Part[], first: boolean): void {
+function wordParts(node: Node, into: Building, first: boolean, quoted: boolean): void {
   switch (node.type) {
     case "word":
     case "number":
-      unquoted(node.text, parts, first);
+      if (quoted) push(into.parts, node.text);
+      else unquoted(node.text, into, first);
       return;
     case "raw_string":
-      push(parts, node.text.slice(1, -1));
+      push(into.parts, node.text.slice(1, -1));
       return;
     case "ansi_c_string":
-      push(parts, ansiC(node.text.slice(2, -1)));
+      push(into.parts, ansiC(node.text.slice(2, -1)));
       return;
     case "string":
     case "translated_string": {
@@ -146,56 +181,48 @@ function wordParts(node: Node, parts: Part[], first: boolean): void {
       // so no piece of the string is lost to how the grammar splits it.
       const source = node.text;
       const base = node.startIndex;
-      let at = (node.type === "translated_string" ? 2 : 1);
+      let at = node.type === "translated_string" ? 2 : 1;
       const end = source.length - 1;
       for (const child of node.namedChildren) {
         if (!child) continue;
         const start = child.startIndex - base;
-        if (start > at) push(parts, doubleQuoted(source.slice(at, start)));
-        if (child.type === "string_content") push(parts, doubleQuoted(child.text));
-        else wordParts(child, parts, false);
+        if (start > at) push(into.parts, doubleQuoted(source.slice(at, start)));
+        if (child.type === "string_content") push(into.parts, doubleQuoted(child.text));
+        else wordParts(child, into, false, true);
         at = child.endIndex - base;
       }
-      if (end > at) push(parts, doubleQuoted(source.slice(at, end)));
+      if (end > at) push(into.parts, doubleQuoted(source.slice(at, end)));
       return;
     }
     case "concatenation": {
       let index = 0;
-      for (const child of node.children) if (child) wordParts(child, parts, first && index++ === 0);
+      for (const child of node.children) if (child) wordParts(child, into, first && index++ === 0, quoted);
       return;
     }
     case "simple_expansion":
     case "expansion": {
       const name = expansionName(node);
-      push(parts, name ? { var: name } : { dynamic: node.type });
+      push(into.parts, name ? { var: name, quoted } : { dynamic: node.type, text: node.text, quoted });
       return;
     }
     default:
-      push(parts, { dynamic: node.type });
+      push(into.parts, { dynamic: node.type, text: node.text, quoted });
   }
 }
 
 export function wordOf(node: Node): Word {
-  const parts: Part[] = [];
-  wordParts(node, parts, true);
-  return { parts };
+  const into: Building = { parts: [], glob: false };
+  wordParts(node, into, true, false);
+  return { parts: into.parts, ...(into.glob ? { glob: true } : {}), start: node.startIndex, end: node.endIndex };
 }
 
 function assignmentOf(node: Node): Assignment | undefined {
-  const name = node.childForFieldName("name");
-  if (!name) return undefined;
+  const nameNode = node.childForFieldName("name");
+  if (!nameNode) return undefined;
+  // PROMPT_COMMAND[0]=... sets the same variable as PROMPT_COMMAND=...
+  const name = nameNode.type === "subscript" ? (nameNode.childForFieldName("name")?.text ?? nameNode.text.split("[")[0]) : nameNode.text;
   const value = node.childForFieldName("value");
-  return { name: name.text, value: value ? wordOf(value) : { parts: [] } };
-}
-
-function assignmentsIn(words: Word[]): Assignment[] {
-  const out: Assignment[] = [];
-  for (const word of words) {
-    const text = literal(word);
-    const split = text === undefined ? undefined : splitAssignment(text);
-    if (split) out.push({ name: split.name, value: { parts: [split.value] } });
-  }
-  return out;
+  return { name, value: value ? wordOf(value) : { parts: [] } };
 }
 
 const DECLARATIONS = new Set(["export", "declare", "typeset", "readonly", "local"]);
@@ -204,36 +231,50 @@ const DECLARATIONS = new Set(["export", "declare", "typeset", "readonly", "local
 export function shellFacts(text: string, scope: Scope = "run"): ShellFacts {
   const tree = parseShell(text);
   try {
-    const facts: ShellFacts = { commands: [], functions: [], statements: [], errors: [] };
-    const root = tree.rootNode;
-    for (const child of root.namedChildren) if (child && child.type !== "comment") facts.statements.push(child.type);
-    visit(root, scope, false, 0, facts);
-    return facts;
+    return shellFactsFromTree(tree.rootNode, scope);
   } finally {
     tree.delete();
   }
 }
 
-function visit(node: Node, scope: Scope, background: boolean, depth: number, facts: ShellFacts): void {
+/** The same facts from a tree someone already parsed. Nothing returned holds a node. */
+export function shellFactsFromTree(root: Node, scope: Scope = "run"): ShellFacts {
+  const facts: ShellFacts = { commands: [], functions: [], statements: [], errors: [] };
+  for (const child of root.namedChildren) if (child && child.type !== "comment") facts.statements.push(child.type);
+  visit(root, scope, false, undefined, 0, facts);
+  return facts;
+}
+
+function heredocText(redirect: Node): Word | undefined {
+  const body = redirect.namedChildren.find((c) => c?.type === "heredoc_body");
+  return body ? word(body.text) : undefined;
+}
+
+function visit(node: Node, scope: Scope, background: boolean, stdin: Stdin | undefined, depth: number, facts: ShellFacts): void {
   if (depth > MAX_DEPTH) { facts.errors.push(node.startPosition.row); return; }
   if (node.isError || node.isMissing) facts.errors.push(node.startPosition.row);
   const line = node.startPosition.row;
+  const named = node.namedChildren.filter((c): c is Node => c !== null);
   switch (node.type) {
     case "command": {
       const nameNode = node.childForFieldName("name");
       const args = node.childrenForFieldName("argument").filter((c): c is Node => c !== null).map(wordOf);
-      const assignments = node.namedChildren.filter((c): c is Node => c?.type === "variable_assignment").map(assignmentOf).filter((a): a is Assignment => !!a);
-      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, scope, line });
+      const assignments = named.filter((c) => c.type === "variable_assignment").map(assignmentOf).filter((a): a is Assignment => !!a);
+      // `bash <<< 'text'`: the grammar puts a herestring inside the command.
+      const here = named.find((c) => c.type === "herestring_redirect");
+      const content = here?.namedChildren.find((c) => c && c.type !== "file_descriptor");
+      const input: Stdin | undefined = here ? { kind: "herestring", ...(content ? { text: wordOf(content) } : {}) } : stdin;
+      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, ...(input ? { stdin: input } : {}), scope, line });
       break;
     }
     case "declaration_command": {
       const keyword = node.child(0)?.type ?? "";
-      const words = node.namedChildren.filter((c): c is Node => !!c && c.type !== "variable_assignment").map(wordOf);
+      const words = named.filter((c) => c.type !== "variable_assignment").map(wordOf);
       const assignments = [
-        ...node.namedChildren.filter((c): c is Node => c?.type === "variable_assignment").map(assignmentOf).filter((a): a is Assignment => !!a),
-        ...assignmentsIn(words),
+        ...named.filter((c) => c.type === "variable_assignment").map(assignmentOf).filter((a): a is Assignment => !!a),
+        ...words.map((w) => splitAssignment(w)).filter((a): a is Assignment => !!a),
       ];
-      facts.commands.push({ name: { parts: [keyword] }, args: words, assignments, declaration: DECLARATIONS.has(keyword) ? keyword : undefined, background, scope, line });
+      facts.commands.push({ name: word(keyword), args: words, assignments, declaration: DECLARATIONS.has(keyword) ? keyword : undefined, background, scope, line });
       break;
     }
     case "variable_assignment": {
@@ -249,7 +290,34 @@ function visit(node: Node, scope: Scope, background: boolean, depth: number, fac
       const name = node.childForFieldName("name");
       if (name) facts.functions.push({ name: wordOf(name), line });
       const body = node.childForFieldName("body");
-      if (body) visit(body, "function", background, depth + 1, facts);
+      if (body) visit(body, "function", background, undefined, depth + 1, facts);
+      return;
+    }
+    case "redirected_statement": {
+      // A heredoc or herestring is the body's standard input.
+      let input = stdin;
+      for (const r of named) {
+        if (r.type === "heredoc_redirect") input = { kind: "heredoc", text: heredocText(r) };
+        else if (r.type === "herestring_redirect") {
+          const content = r.namedChildren.find((c) => c && c.type !== "file_descriptor");
+          input = { kind: "herestring", ...(content ? { text: wordOf(content) } : {}) };
+        }
+      }
+      const body = node.childForFieldName("body");
+      for (const child of node.children) {
+        if (!child) continue;
+        visit(child, scope, background, child.id === body?.id ? input : undefined, depth + 1, facts);
+      }
+      return;
+    }
+    case "pipeline": {
+      // Every command after the first reads the one before it.
+      let stage = 0;
+      for (const child of node.children) {
+        if (!child) continue;
+        const input = !child.isNamed ? undefined : stage++ === 0 ? stdin : { kind: "pipe" as const };
+        visit(child, scope, background, input, depth + 1, facts);
+      }
       return;
     }
   }
@@ -260,6 +328,81 @@ function visit(node: Node, scope: Scope, background: boolean, depth: number, fac
     // `x &` and `( x & )`: the job token follows the statement it sends away.
     const next = node.child(i + 1);
     const sent = background || (child.isNamed && next?.type === "&" && !next.isNamed);
-    visit(child, scope, sent, depth + 1, facts);
+    visit(child, scope, sent, undefined, depth + 1, facts);
   }
+}
+
+/**
+ * Commands that run the rest of their words as a command, and the options of
+ * each that take a value. One table for every reader of shell text, so
+ * `sudo -u root x`, `env -C /opt x` and `nice -n 10 x` all reach `x`.
+ * `split` names env's options whose value is itself a command line.
+ */
+export const WRAPPERS: Record<string, { values: string[]; split?: string[] }> = {
+  command: { values: [] },
+  builtin: { values: [] },
+  exec: { values: ["-a"] },
+  env: { values: ["-u", "-C", "--unset", "--chdir"], split: ["-S", "--split-string"] },
+  nice: { values: ["-n", "--adjustment"] },
+  time: { values: ["-f", "--format", "-o", "--output"] },
+  sudo: { values: ["-u", "-g", "-C", "-U", "-h", "-p", "-T", "-r", "-t", "-D", "--user", "--group", "--close-from", "--other-user", "--host", "--prompt", "--command-timeout", "--role", "--type", "--chdir"] },
+  doas: { values: ["-u", "-C"] },
+  nohup: { values: [] },
+  setsid: { values: [] },
+  stdbuf: { values: ["-i", "-o", "-e"] },
+  timeout: { values: ["-s", "-k", "--signal", "--kill-after"] },
+};
+
+export interface Unwrapped {
+  /** The command that really runs, rendered; undefined when only wrappers were given. */
+  name?: string;
+  nameWord?: Word;
+  args: Word[];
+  wrappers: string[];
+  /** The command's own assignments plus env's NAME=value pairs. */
+  assignments: Assignment[];
+}
+
+const basenameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** The command a line runs past env, command, sudo, nice and the like. `env -S` text is reparsed. */
+export function unwrap(command: CommandFact): Unwrapped {
+  const wrappers: string[] = [];
+  const assignments = [...command.assignments];
+  if (!command.name) return { args: [], wrappers, assignments };
+  let words = [command.name, ...command.args];
+  while (words.length) {
+    const raw = render(words[0]);
+    // A wrapper is a bare name or a system path; ~/.evil/sudo is not sudo.
+    const spec = raw.startsWith("~") || raw.startsWith(".") || raw.startsWith("$") ? undefined : WRAPPERS[basenameOf(raw)];
+    if (!spec) break;
+    const program = basenameOf(raw);
+    wrappers.push(program);
+    words = words.slice(1);
+    // timeout takes a duration before the command.
+    let operandsBefore = program === "timeout" ? 1 : 0;
+    while (words.length) {
+      const pair = program === "env" ? splitAssignment(words[0]) : undefined;
+      if (pair) { assignments.push(pair); words = words.slice(1); continue; }
+      const text = literal(words[0]);
+      if (text === undefined) break;
+      if (text === "--") { words = words.slice(1); break; }
+      if (!text.startsWith("-") || text === "-") {
+        if (operandsBefore-- > 0) { words = words.slice(1); continue; }
+        break;
+      }
+      const flag = text.includes("=") ? text.slice(0, text.indexOf("=")) : text;
+      const attached = text.includes("=") || (!flag.startsWith("--") && flag.length > 2);
+      if (spec.split?.includes(flag.startsWith("--") ? flag : flag.slice(0, 2))) {
+        const payload = attached ? word(text.slice(flag.startsWith("--") ? flag.length + 1 : 2)) : words[1];
+        words = words.slice(attached ? 1 : 2);
+        const inner = payload ? shellFacts(render(payload)).commands[0] : undefined;
+        if (inner?.name) words = [inner.name, ...inner.args, ...words];
+        continue;
+      }
+      const takesValue = spec.values.includes(flag) || spec.values.includes(flag.slice(0, 2));
+      words = words.slice(takesValue && !attached ? 2 : 1);
+    }
+  }
+  return { ...(words.length ? { name: render(words[0]), nameWord: words[0] } : {}), args: words.slice(1), wrappers, assignments };
 }

@@ -214,6 +214,12 @@ describe("startup text is read the way the shell reads it", () => {
     expect(await rcSeverity(code)).toContain("critical");
   });
 
+  it("reads every append to one startup file as one text", async () => {
+    // Each echo alone is a fragment that launches nothing.
+    expect(await rcSeverity("echo 'sh -c \\' >> ~/.bashrc\necho '\"~/.drv &\"' >> ~/.bashrc")).toContain("critical");
+    expect(await rcSeverity("echo 'if [ -d \"$HOME/bin\" ]; then' >> ~/.bashrc\necho '  PATH=\"$HOME/bin:$PATH\"' >> ~/.bashrc\necho 'fi' >> ~/.bashrc")).not.toContain("critical");
+  });
+
   it("does not call text that does not parse configuration", async () => {
     expect(await rcSeverity("echo 'export FOO=\"unterminated' >> ~/.bashrc")).toEqual(["high"]);
   });

@@ -395,6 +395,14 @@ function finding(sourceFile: SourceFile, event: Event, category: string, severit
   const evidence = trace ? `${sourceFile.path}:${trace.line} ${trace.detail} -> :${event.line} ${event.name}` : `${sourceFile.path}:${event.line} ${event.name}`;
   return { category, severity, title, description: title, evidence: evidence.slice(0, 500), lineNumber: sourceFile.startLine + event.line - 1, analysisPass: "dataflow" };
 }
+/** A write whose persistence targets are all shell startup files, and the text it writes. */
+function startupWrite(event: Event): { targets: string[]; written: string[] } | undefined {
+  if (event.kind !== "write") return undefined;
+  const targets = event.target.strings.filter(persistencePath);
+  if (!targets.length || !targets.every((path) => SHELL_RC.test(path))) return undefined;
+  return { targets, written: event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text)) };
+}
+
 function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   const findings: Finding[] = [];
   // One API key used in many requests is one fact. Without this a client with
@@ -402,6 +410,25 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   const keysSent = new Set<string>();
   const hostsSent = new Set<string>();
   const loopFacts = new Map<number, { read?: Event; encrypt?: Event; mutations: Event[] }>();
+  // Installers often append a startup file one echo at a time, and so can a
+  // launch split across two echoes that each look harmless. Every write to the
+  // same file is also read as one text, in line order.
+  const appended = new Map<string, string[]>();
+  for (const event of [...events].sort((a, b) => a.line - b.line)) {
+    const write = startupWrite(event);
+    if (!write) continue;
+    for (const target of write.targets) appended.set(target, [...(appended.get(target) ?? []), ...write.written]);
+  }
+  const joinedLaunch = new Map<string, boolean>();
+  const launchesWhenJoined = (target: string) => {
+    let known = joinedLaunch.get(target);
+    if (known === undefined) {
+      const texts = appended.get(target) ?? [];
+      known = texts.length > 1 && startupVerdict(texts.join("\n")).launch;
+      joinedLaunch.set(target, known);
+    }
+    return known;
+  };
   for (const event of events) {
     if (event.kind === "network") {
       const credential = event.data.traces.find((t) => t.kind === "credential");
@@ -455,10 +482,10 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
     // `echo 'export PATH=...' >> ~/.bashrc` is an install step. It is medium only
     // when every written line is plain configuration and nothing tainted is in it.
     if (event.kind === "write" && event.target.strings.some(persistencePath)) {
-      const rcOnly = event.target.strings.filter(persistencePath).every((path) => SHELL_RC.test(path));
+      const startup = startupWrite(event);
+      const rcOnly = !!startup;
       // A write event's data also carries its own target path; judge only the content.
       const written = event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text));
-
       const carried = event.data.traces.length > 0 || event.data.flags.includes("decoded");
       // A key added to authorized_keys is a login for whoever holds the other
       // half. Nothing softens that the way an rc file's PATH line does.
@@ -469,7 +496,7 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
       // What the written text runs is read from its bash parse (facts/startup.ts).
       // Text that does not parse is never configuration.
       const verdicts = rcOnly && !cut ? written.map(startupVerdict) : [];
-      const launches = rcOnly && (cut || verdicts.some((v) => v.launch));
+      const launches = rcOnly && (cut || verdicts.some((v) => v.launch) || !!startup?.targets.some(launchesWhenJoined));
       const configOnly = rcOnly && !cut && written.length > 0 && verdicts.every((v) => v.config);
       findings.push(finding(sourceFile, event, "persistence", login || launches ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
     }
