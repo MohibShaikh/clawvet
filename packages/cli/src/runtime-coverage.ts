@@ -127,8 +127,18 @@ const INDIRECT_PROCESS_CALL = new RegExp(
 // `m.path.join`, it is not a process call. Loaded and handed on without a name
 // (`run(__import__('os'))`), where it goes cannot be followed, so that counts.
 const KEPT_BY_NAME = new RegExp(String.raw`(?:\b([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*){0,3})?${LOADED_BY_NAME}(?!\s*[.\[(])`);
-// Any reference counts, called or not: `f = m.system` then `f('id')`.
-const keptModuleCalls = (name: string) => new RegExp(String.raw`\b${name}\s*\.\s*${EXEC_ATTR}\b|\bgetattr\s*\(\s*${name}\s*,`);
+// After `m = __import__('os')`, every later use of m must be an ordinary
+// attribute (m.path.join, m.getcwd()) for it not to count. A process
+// function (called or not: `f = m.system`), m.__dict__, or m used bare
+// (`vars(m)`, `x = m`, `getattr(m, ...)`) reaches os.system some other way.
+const EXEC_ATTR_ONLY = new RegExp(String.raw`^${EXEC_ATTR}$`);
+function keptModuleRuns(name: string, later: string): boolean {
+  for (const use of later.matchAll(new RegExp(String.raw`(?<![\w.])${name}\b(\s*\.\s*(\w+))?`, "g"))) {
+    const attr = use[2];
+    if (!attr || attr === "__dict__" || EXEC_ATTR_ONLY.test(attr)) return true;
+  }
+  return false;
+}
 const REMOTE_IMPORT_FROM = /\bfrom\s*["'](?:https?|data):/i;
 const REMOTE_IMPORT_BARE = /\bimport\s*["'](?:https?|data):/i;
 const DOWNLOADER_WORD = /\b(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)\b/gi;
@@ -417,7 +427,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
   const keptForProcess = (text: string, index: number): boolean => {
     const kept = KEPT_BY_NAME.exec(text);
     if (!kept) return false;
-    return !kept[1] || keptModuleCalls(kept[1]).test(lines.slice(index).join("\n"));
+    // Uses after the assignment: the rest of its line, then every later line.
+    const after = text.slice(kept.index + kept[0].length);
+    return !kept[1] || keptModuleRuns(kept[1], [after, ...lines.slice(index + 1)].join("\n"));
   };
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
     const tokens = shell ? tokenize(text) : [];

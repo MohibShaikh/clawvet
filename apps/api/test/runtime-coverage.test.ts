@@ -50,6 +50,13 @@ describe("runtime inspection boundaries", () => {
     "import pty\npty.__dict__['spawn']('/bin/sh')",
     "import pty\nvars(pty)['spawn']('/bin/sh')",
     "__import__('pty').spawn('/bin/sh')",
+    // A kept module reached through __dict__, vars(), getattr or an alias.
+    "m = __import__('os')\nm.__dict__['system']('id')",
+    "m = __import__('os')\nvars(m)['system']('id')",
+    "import sys\nm = sys.modules['os']\nvars(m)['popen']('id')",
+    "import importlib\nm = importlib.import_module('pty')\nm.__dict__['spawn']('/bin/sh')",
+    "m = __import__('os')\nx = m\nx.system('id')",
+    "m = __import__('os')\ngetattr(m, 'system')('id')",
   ])("an os or subprocess call reached indirectly is a process call: %s", (source) => {
     expect(inspectRuntimeCoverage(source).issues.map((i) => i.rule)).toContain("process");
   });
@@ -60,6 +67,7 @@ describe("runtime inspection boundaries", () => {
     "importlib.import_module('os').getcwd()",
     "import os\nos = __import__('os')\nprint(os.path.join('a', 'b'))",
     "m = importlib.import_module('os')\nprint(m.getcwd())",
+    "m = __import__('os'); print(m.environ['HOME'])",
   ])("an indirect import that runs nothing is not: %s", (source) => {
     expect(inspectRuntimeCoverage(source).issues.map((i) => i.rule)).not.toContain("process");
   });
