@@ -56,6 +56,13 @@ export function recommend(riskScore: number): Recommendation {
   return riskScore >= 76 ? "block" : riskScore >= 26 ? "warn" : "approve";
 }
 
+// Code the dataflow pass never reached cannot be cleared by a low score: the
+// CLI's coverage policy asks about it, and a library caller gets the same.
+function recommendFor(riskScore: number, findings: Finding[]): Recommendation {
+  const scored = recommend(riskScore);
+  return scored === "approve" && findings.some((f) => f.title === DATAFLOW_TRUNCATED_TITLE) ? "warn" : scored;
+}
+
 /**
  * The same result over a different finding set, for passes that run after the
  * scan: network lookups that add findings, baselines that remove them. The
@@ -64,7 +71,7 @@ export function recommend(riskScore: number): Recommendation {
 export function rescore(result: ScanResult, findings: Finding[]): ScanResult {
   const riskScore = calculateRiskScore(findings);
   return { ...result, findings, riskScore, riskGrade: getRiskGrade(riskScore),
-    findingsCount: countFindings(findings), recommendation: recommend(riskScore),
+    findingsCount: countFindings(findings), recommendation: recommendFor(riskScore, findings),
     ...(result.capabilities ? { capabilities: refreshBehaviours(result.capabilities, findings) } : {}) };
 }
 
@@ -195,11 +202,7 @@ export async function scanSkill(
   // score only a high can produce.
   const findingsCount = countFindings(contextFindings);
 
-  // Code the dataflow pass never reached cannot be cleared by a low score: the
-  // CLI's coverage policy asks about it, and a library caller gets the same.
-  const cutShort = contextFindings.some((f) => f.title === DATAFLOW_TRUNCATED_TITLE);
-  const scored = recommend(riskScore);
-  const recommendation = cutShort && scored === "approve" ? "warn" : scored;
+  const recommendation = recommendFor(riskScore, contextFindings);
   timer?.lap("riskScore");
   const capabilitySources = deob.decoded.length > 0 || deob.folded.length > 0
     ? [...sources, ...deob.decoded.map((d) => d.source), ...deob.folded.map((f) => f.source)]

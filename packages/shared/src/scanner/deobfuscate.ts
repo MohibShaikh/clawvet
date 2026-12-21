@@ -384,6 +384,16 @@ function foldSource(
   };
 }
 
+/** Whether a decoded payload still holds an encoded one, checked on a scratch budget. */
+function stillEncoded(child: DecodedPayload): boolean {
+  const scratch: Budget = { children: 0, bytes: 0, seen: new Set() };
+  const synthetic: SourceFile = { ...child.source, startLine: 1, endLine: child.source.text.split("\n").length };
+  const found: DecodedPayload[] = [];
+  extractStandalonePayloads(synthetic, found, [], scratch);
+  foldSource(synthetic, found, [], scratch);
+  return found.length > 0;
+}
+
 /** Extract standalone shell base64 and PowerShell -enc payloads from a source. */
 function extractStandalonePayloads(
   source: SourceFile,
@@ -438,14 +448,24 @@ export function deobfuscateSources(sources: SourceFile[], rawContent = ""): Deob
   }
 
   // Iterative decoding for multi-layer payloads (e.g., base64 wrapping base64 or hex), bounded by MAX_DEPTH.
+  // A layer left undecoded, by the child cap or the depth limit, is reported
+  // only if it still holds an encoded payload: a skill with exactly 32 plain
+  // literals has nothing left to decode.
+  const leftEncoded = (from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      if (!stillEncoded(decoded[i])) continue;
+      budget.dropped = budget.dropped ?? { count: 0, line: decoded[i].originLine };
+      budget.dropped.count++;
+    }
+  };
   let frontierStart = 0;
+  let capped = false;
   for (let depth = 1; depth < MAX_DEPTH; depth++) {
     const frontierEnd = decoded.length;
     if (frontierStart >= frontierEnd) break;
     if (budget.children >= MAX_CHILDREN) {
-      // The cap stops the next layer before it is looked at; count it as dropped.
-      budget.dropped = budget.dropped ?? { count: 0, line: decoded[frontierStart].originLine };
-      budget.dropped.count += frontierEnd - frontierStart;
+      leftEncoded(frontierStart, frontierEnd);
+      capped = true;
       break;
     }
     for (let i = frontierStart; i < frontierEnd; i++) {
@@ -472,6 +492,9 @@ export function deobfuscateSources(sources: SourceFile[], rawContent = ""): Deob
     }
     frontierStart = frontierEnd;
   }
+  // The last layer decoded at MAX_DEPTH is not opened again: a fourth layer
+  // of base64 went unreported.
+  if (!capped) leftEncoded(frontierStart, decoded.length);
 
   // Deduplicate obfuscation findings by (title, lineNumber, evidence).
   const seenFindings = new Set<string>();
