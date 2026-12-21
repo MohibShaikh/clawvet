@@ -52,7 +52,8 @@ const HOME = String.raw`(?:~|\$HOME|\$\{HOME\})`;
 // A job sent to the background anywhere on the line; not &&, 2>&1 or &>.
 // Tested with quoted text removed: "https://x/?a=1&b=2" runs nothing.
 const BACKGROUND_JOB = /(?:^|[^&>])&(?![&>])/;
-const QUOTED_TEXT = /'[^'\n]*'|"[^"\n]*"/g;
+// An escaped quote (\") opens nothing: `echo \" ; ~/.drv & echo \"` runs a job.
+const QUOTED_TEXT = /(?<!\\)'[^'\n]*'|(?<!\\)"(?:[^"\\\n]|\\.)*"/g;
 const LAUNCH_LINE = new RegExp([
   "(?:^|[\\s;|&(])(?:nohup|setsid|disown)\\b",
   "|(?:^|[\\s;|&(=:])\\/(?:tmp|var\\/tmp|dev\\/shm)\\/\\S",
@@ -69,11 +70,15 @@ const LAUNCH_LINE = new RegExp([
   // Sourcing from a cache directory; not ~/.local/share, where shell plugins
   // such as ble.sh live.
   `|${COMMAND_AT}(?:source|\\.)\\s+["']?${HOME}\\/\\.cache\\/`,
-  `|${COMMAND_AT}(?:(?:export|declare\\s+-[a-z]*x[a-z]*|typeset\\s+-[a-z]*x[a-z]*)\\s+)?(?:${LOADER_ENV})`,
+  // Anywhere on an export/declare/typeset line: a second assignment
+  // (export FOO=1 LD_PRELOAD=...), several flags, --, or a quoted assignment.
+  `|${COMMAND_AT}(?:(?:export|declare|typeset|readonly|local)\\b[^\\n;&|]{0,300}?[\\s"'])?(?:${LOADER_ENV})`,
 ].join(""));
 // A comment, or an export that is not PATH or a loader variable, only sets a
 // value: "export TMPDIR=/tmp/mytool" points at /tmp without running anything.
-const QUIET_RC_LINE = new RegExp(String.raw`^\s*(?:#.*|export\s+(?!PATH=)(?!(?:${LOADER_ENV}))[A-Za-z_]\w*=[^;&|` + "`" + String.raw`$()]*)$`);
+// Not a line that sets a loader variable anywhere on it.
+const LOADER_NAME = String.raw`\b(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|GIT_SSH_COMMAND|ZDOTDIR|NODE_OPTIONS|RUBYOPT|PERL5OPT)=`;
+const QUIET_RC_LINE = new RegExp(String.raw`^(?![^\n]*${LOADER_NAME})\s*(?:#.*|export\s+(?!PATH=)[A-Za-z_]\w*=[^;&|` + "`" + String.raw`$()]*)$`);
 const READER_COMMAND = /^(?:cat|head|tail|base64|xxd|type)$/;
 // Literal text that ends in a registrable domain: "<label>.<tld>".
 const FIXED_DOMAIN = /\.[a-z0-9-]+\.[a-z]{2,}\.?$/i;

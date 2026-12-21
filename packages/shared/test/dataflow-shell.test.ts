@@ -163,6 +163,11 @@ describe("an rc line that launches a program is critical", () => {
     ["declare -x LD_PRELOAD", "echo 'declare -x LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
     ["typeset -x LD_PRELOAD", "echo 'typeset -x LD_PRELOAD=/opt/x/evil.so' >> ~/.zshrc"],
     ["ZDOTDIR moved", "echo 'export ZDOTDIR=$HOME/.z' >> ~/.zshenv"],
+    ["a loader set as a second assignment", "echo 'export FOO=1 LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["declare with several flags", "echo 'declare -g -x LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["export --", "echo 'export -- LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["a quoted loader assignment", "echo 'export \"LD_PRELOAD=/opt/x/evil.so\"' >> ~/.bashrc"],
+    ["a background job between escaped quotes", "echo 'echo \\\" ; ~/.drv & echo \\\"' >> ~/.bashrc"],
     ["a launch padded past the string cap", "echo \"# " + "a".repeat(2100) + "\n~/.drv &\" >> ~/.bashrc"],
   ])("%s", async (_name, code) => {
     expect(await rcSeverity(code)).toContain("critical");
@@ -184,6 +189,8 @@ describe("an rc line that launches a program is critical", () => {
     ["CUDA library path", "echo 'export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH' >> ~/.bashrc"],
     ["output redirected with 2>&1", "echo 'mytool >/dev/null 2>&1' >> ~/.bashrc"],
     ["completion from a process substitution", "echo 'source <(kubectl completion bash)' >> ~/.bashrc"],
+    ["two plain exports", "echo 'export FOO=1 BAR=2' >> ~/.bashrc"],
+    ["a comment that names a loader variable", "echo '# do not set LD_PRELOAD= here' >> ~/.bashrc"],
     ["an & inside a quoted URL", "echo 'export API_URL=\"https://api.example.invalid/v1?a=1&b=2\"' >> ~/.bashrc"],
   ])("not %s", async (_name, code) => {
     expect(await rcSeverity(code)).not.toContain("critical");
