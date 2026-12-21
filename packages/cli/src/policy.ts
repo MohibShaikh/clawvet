@@ -115,10 +115,16 @@ export function applyProfile(coverage: AssemblyResult["coverage"], profile: Prof
 // precision cap only means a large file was analysed with merged flows: on the
 // SkillTrustBench tuning set it stopped 95 benign skills for 19 malicious ones.
 export function withDataflowGap(findings: Finding[], assembly: AssemblyResult): AssemblyResult {
-  const f = findings.find((x) => x.analysisPass === "dataflow" && (x.title === DATAFLOW_TRUNCATED_TITLE || x.title === DATAFLOW_IMPRECISE_TITLE));
+  // Truncated first: a decoded copy can be cut short while the main pass was only imprecise.
+  const dataflow = findings.filter((x) => x.analysisPass === "dataflow");
+  const f = dataflow.find((x) => x.title === DATAFLOW_TRUNCATED_TITLE) ?? dataflow.find((x) => x.title === DATAFLOW_IMPRECISE_TITLE);
   if (!f) return assembly;
   const rule: RuleId = f.title === DATAFLOW_TRUNCATED_TITLE ? "dataflow-truncated" : "dataflow-imprecise";
-  if (assembly.coverage.warnings.some((w) => w.rule === rule)) return assembly;
-  const warning = { path: f.evidence ?? "(bundle)", rule, reason: f.description, ...(f.lineNumber ? { line: f.lineNumber } : {}) };
-  return { ...assembly, coverage: { ...assembly.coverage, warnings: [...assembly.coverage.warnings, warning] } };
+  const { issues, warnings } = assembly.coverage;
+  if ([...issues, ...warnings].some((w) => w.rule === rule)) return assembly;
+  const gap = { path: f.evidence ?? "(bundle)", rule, reason: f.description, ...(f.lineNumber ? { line: f.lineNumber } : {}) };
+  // Filed as assembleSkill files a rule: one strict blocks on is an issue and
+  // leaves the inspection incomplete; one strict only asks about is a warning.
+  if (RULES[rule].strict === "ask") return { ...assembly, coverage: { ...assembly.coverage, warnings: [...warnings, gap] } };
+  return { ...assembly, coverage: { ...assembly.coverage, complete: false, issues: [...issues, gap] } };
 }

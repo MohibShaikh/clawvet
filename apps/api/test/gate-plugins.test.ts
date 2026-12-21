@@ -354,7 +354,9 @@ describe("dataflow truncation fail-closed", () => {
       return withDataflowGap([finding], { coverage: empty } as Parameters<typeof withDataflowGap>[1]).coverage;
     };
     const skipped = gap(DATAFLOW_TRUNCATED_TITLE);
-    expect(skipped.warnings.map((w) => w.rule)).toEqual(["dataflow-truncated"]);
+    // Strict blocks on skipped code, so it is an issue and the inspection is incomplete.
+    expect(skipped.issues.map((w) => w.rule)).toEqual(["dataflow-truncated"]);
+    expect(skipped.complete).toBe(false);
     expect(applyProfile(skipped).ask.map((i) => i.rule)).toEqual(["dataflow-truncated"]);
     const capped = gap(DATAFLOW_IMPRECISE_TITLE);
     expect(capped.warnings.map((w) => w.rule)).toEqual(["dataflow-imprecise"]);
@@ -368,7 +370,7 @@ describe("dataflow truncation fail-closed", () => {
     });
     const def = await evaluateSkill(root, { target: "plugin", dataflowBudgetMs: 0 });
     expect(def.response.decision).toBe("warn");
-    expect(def.coverage?.warnings.some((w) => w.rule === "dataflow-truncated")).toBe(true);
+    expect(def.coverage?.issues.some((w) => w.rule === "dataflow-truncated")).toBe(true);
 
     const strict = await evaluateSkill(root, { target: "plugin", profile: "strict", dataflowBudgetMs: 0 });
     expect(strict.response.decision).toBe("block");
@@ -380,7 +382,7 @@ describe("dataflow truncation fail-closed", () => {
     const pluginRoot = native({ "dist/index.js": nested });
     const pluginRes = await evaluateSkill(pluginRoot, { target: "plugin" });
     expect(pluginRes.response.decision).not.toBe("allow");
-    expect(pluginRes.coverage?.warnings.some((w) => w.rule === "dataflow-truncated")).toBe(true);
+    expect(pluginRes.coverage?.issues.some((w) => w.rule === "dataflow-truncated")).toBe(true);
 
     const pluginStrict = await evaluateSkill(pluginRoot, { target: "plugin", profile: "strict" });
     expect(pluginStrict.response.decision).toBe("block");
@@ -391,6 +393,6 @@ describe("dataflow truncation fail-closed", () => {
     });
     const skillRes = await evaluateSkill(skillRoot);
     expect(skillRes.response.decision).not.toBe("allow");
-    expect(skillRes.coverage?.warnings.some((w) => w.rule === "dataflow-truncated")).toBe(true);
+    expect(skillRes.coverage?.issues.some((w) => w.rule === "dataflow-truncated")).toBe(true);
   });
 });

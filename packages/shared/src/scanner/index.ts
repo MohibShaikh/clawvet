@@ -9,7 +9,7 @@ import { detectCoercion } from "./coercion.js";
 import { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
 import { getCached, setCached } from "./cache.js";
 import { codeLines, collectSources } from "./sources.js";
-import { analyzeDataflow, DATAFLOW_IMPRECISE_TITLE, DATAFLOW_STEPS, DATAFLOW_TRUNCATED_TITLE, DATAFLOW_WALL_MS } from "./dataflow/index.js";
+import { analyzeDataflow, DataflowBudget, DATAFLOW_IMPRECISE_TITLE, DATAFLOW_STEPS, DATAFLOW_TRUNCATED_TITLE, DATAFLOW_WALL_MS } from "./dataflow/index.js";
 import { analyzeDeobfuscatedStatic, deobfuscateSources } from "./deobfuscate.js";
 import { extractCapabilities, refreshBehaviours } from "./capabilities.js";
 
@@ -137,13 +137,19 @@ export async function scanSkill(
   const vendorInstaller = (f: Finding) => f.category === "remote_code_execution" && f.lineNumber != null && onlyTrustedInstallers(lines[f.lineNumber - 1] ?? "");
   const dataflow = (await analyzeDataflow(sources, { budgetMs: options.dataflowBudgetMs })).filter((f) => !ignored(f) && !vendorInstaller(f));
   const deobDataflow: Finding[] = [];
-  if (deob.decoded.length > 0 || deob.folded.length > 0) {
-    // Decoded and folded copies get a share of the main pass's budget.
+  if (deob.decoded.length > 0 || deob.folded.length > 0 || deob.dropped) {
+    // Decoded and folded copies get a share of the main pass's budget. All
+    // decoded payloads draw on one allowance, so splitting a payload into many
+    // does not buy more steps.
     const wallMs = options.dataflowBudgetMs ?? DATAFLOW_WALL_MS;
     const seenDf = new Set(dataflow.map((f) => `${f.title}\u0000${f.lineNumber ?? ""}\u0000${f.evidence ?? ""}`));
+    // A copy that ran out of budget hid whatever came after the cut, which is
+    // where a padded payload puts it. Report it as the main pass would.
+    let cut: Finding | undefined;
     const pushDf = (hits: Finding[], fixedLine?: number) => {
       for (const f of hits) {
-        if (f.title === DATAFLOW_TRUNCATED_TITLE || f.title === DATAFLOW_IMPRECISE_TITLE || ignored(f) || vendorInstaller(f)) continue;
+        if (f.title === DATAFLOW_TRUNCATED_TITLE) { cut ??= fixedLine !== undefined ? { ...f, lineNumber: fixedLine } : f; continue; }
+        if (f.title === DATAFLOW_IMPRECISE_TITLE || ignored(f) || vendorInstaller(f)) continue;
         const mapped = fixedLine !== undefined ? { ...f, lineNumber: fixedLine } : f;
         const key = `${mapped.title}\u0000${mapped.lineNumber ?? ""}\u0000${mapped.evidence ?? ""}`;
         if (seenDf.has(key)) continue;
@@ -154,9 +160,25 @@ export async function scanSkill(
     if (deob.folded.length > 0) {
       pushDf(await analyzeDataflow(deob.folded.map((f) => f.source), { budgetMs: wallMs / 2, budgetSteps: DATAFLOW_STEPS / 2 }));
     }
+    const decodedBudget = new DataflowBudget(DATAFLOW_STEPS / 2);
+    const decodedStart = performance.now();
     for (const item of deob.decoded) {
       const childSource = { ...item.source, startLine: 1, endLine: item.source.text.split("\n").length };
-      pushDf(await analyzeDataflow([childSource], { budgetMs: wallMs / 5, budgetSteps: DATAFLOW_STEPS / 5 }), item.originLine);
+      const budgetMs = Math.max(0, wallMs / 2 - (performance.now() - decodedStart));
+      pushDf(await analyzeDataflow([childSource], { budgetMs, budget: decodedBudget }), item.originLine);
+    }
+    if (deob.dropped) {
+      cut ??= {
+        category: "coverage",
+        severity: "low",
+        title: DATAFLOW_TRUNCATED_TITLE,
+        description: `${deob.dropped.count} encoded payload(s) were not decoded because the decoding limits were reached; they were not analysed.`,
+        lineNumber: deob.dropped.line,
+        analysisPass: "dataflow",
+      };
+    }
+    if (cut && !dataflow.some((f) => f.title === DATAFLOW_TRUNCATED_TITLE)) {
+      deobDataflow.push({ ...cut, description: `Decoded or constant-folded code: ${cut.description}` });
     }
   }
   timer?.lap("dataflow");
@@ -170,7 +192,11 @@ export async function scanSkill(
   // score only a high can produce.
   const findingsCount = countFindings(contextFindings);
 
-  const recommendation = recommend(riskScore);
+  // Code the dataflow pass never reached cannot be cleared by a low score: the
+  // CLI's coverage policy asks about it, and a library caller gets the same.
+  const cutShort = contextFindings.some((f) => f.title === DATAFLOW_TRUNCATED_TITLE);
+  const scored = recommend(riskScore);
+  const recommendation = cutShort && scored === "approve" ? "warn" : scored;
   timer?.lap("riskScore");
   const capabilitySources = deob.decoded.length > 0 || deob.folded.length > 0
     ? [...sources, ...deob.decoded.map((d) => d.source), ...deob.folded.map((f) => f.source)]

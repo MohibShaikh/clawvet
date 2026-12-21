@@ -15,6 +15,9 @@ const MAX_DEPTH = 3;
 const MAX_CHILDREN = 32;
 const MAX_TOTAL_DECODED_BYTES = 65_536;
 const MIN_PAYLOAD_CHARS = 4;
+// Encoded literals have no length cap of their own: a 32 KB cap here once left
+// a longer literal undecoded with nothing reported. MAX_TOTAL_DECODED_BYTES
+// bounds the work, and addDecoded reports what it drops.
 
 export interface DecodedPayload {
   /** Synthetic source representing the standalone decoded text. */
@@ -37,6 +40,8 @@ export interface DeobfuscationResult {
   folded: FoldedSource[];
   /** Obfuscation findings for explicitly obfuscated command/API literals. */
   findings: Finding[];
+  /** Payloads left undecoded because a child or byte cap was full, and the first one's line. */
+  dropped?: { count: number; line: number };
 }
 
 // Security-relevant commands, APIs, and credential paths that have no ordinary
@@ -72,7 +77,7 @@ export function isPrintableText(text: string): boolean {
 
 function decodeBase64Utf8(raw: string): string | undefined {
   const cleaned = raw.replace(/-/g, "+").replace(/_/g, "/");
-  if (cleaned.length < 8 || cleaned.length > 32_768) return undefined;
+  if (cleaned.length < 8) return undefined;
   const padded = cleaned.length % 4 === 0 ? cleaned : cleaned + "=".repeat(4 - (cleaned.length % 4));
   if (!/^[A-Za-z0-9+/]+=*$/.test(padded)) return undefined;
   const buf = Buffer.from(padded, "base64");
@@ -82,7 +87,7 @@ function decodeBase64Utf8(raw: string): string | undefined {
 }
 
 function decodePowerShellBase64(raw: string): string | undefined {
-  if (raw.length < 8 || raw.length > 32_768) return undefined;
+  if (raw.length < 8) return undefined;
   const padded = raw.length % 4 === 0 ? raw : raw + "=".repeat(4 - (raw.length % 4));
   if (!/^[A-Za-z0-9+/]+=*$/.test(padded)) return undefined;
   const buf = Buffer.from(padded, "base64");
@@ -98,7 +103,7 @@ function decodePowerShellBase64(raw: string): string | undefined {
 }
 
 function decodeHexBuffer(hex: string): string | undefined {
-  if (hex.length < 8 || hex.length > 32_768 || hex.length % 2 !== 0) return undefined;
+  if (hex.length < 8 || hex.length % 2 !== 0) return undefined;
   if (!/^[0-9a-fA-F]+$/.test(hex)) return undefined;
   const text = Buffer.from(hex, "hex").toString("utf8");
   return isPrintableText(text) ? text : undefined;
@@ -146,15 +151,16 @@ function inferDecodedLanguage(text: string, hint: SourceLanguage): SourceLanguag
   return "shell";
 }
 
-// Linear-time literal extractors (strictly bounded, no nested quantifiers).
-const SHELL_B64_PIPE = /\b(?:echo(?:\s+-[neE]{1,4}){0,3}|printf)\s+['"]?([A-Za-z0-9+/=_-]{8,32768})['"]?\s*\|\s*base64\s+(?:-d|--decode|-D)\b/g;
-const SHELL_B64_HERESTR = /\bbase64\s+(?:-d|--decode|-D)\s*<<<\s*['"]?([A-Za-z0-9+/=_-]{8,32768})['"]?/g;
-const JS_BUFFER_B64 = /\bBuffer\.from\s*\(\s*(['"])([A-Za-z0-9+/=_-]{8,32768})\1\s*,\s*(['"])base64(?:url)?\3\s*\)(?:\.toString\s*\(\s*(?:(['"])utf-?8\4)?\s*\))?/g;
-const JS_ATOB = /(?<![\w$])atob\s*\(\s*(['"])([A-Za-z0-9+/=_-]{8,32768})\1\s*\)/g;
-const PY_B64 = /\bb64decode\s*\(\s*b?(['"])([A-Za-z0-9+/=_-]{8,32768})\1\s*\)(?:\.decode\s*\([^)\n]{0,30}\))?/g;
-const PS_ENC = /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,200}\s-(?:e|ec|enc|encodedcommand)\s+['"]?([A-Za-z0-9+/=]{8,32768})['"]?/gi;
-const JS_BUFFER_HEX = /\bBuffer\.from\s*\(\s*(['"])([0-9a-fA-F]{12,32768})\1\s*,\s*(['"])hex\3\s*\)(?:\.toString\s*\(\s*(?:(['"])utf-?8\4)?\s*\))?/g;
-const PY_HEX = /\bbytes\.fromhex\s*\(\s*(['"])([0-9a-fA-F]{12,32768})\1\s*\)(?:\.decode\s*\([^)\n]{0,30}\))?/g;
+// Linear-time literal extractors: no nested quantifiers, and each starts at a
+// fixed call or command, so a long run is walked once per start.
+const SHELL_B64_PIPE = /\b(?:echo(?:\s+-[neE]{1,4}){0,3}|printf)\s+['"]?([A-Za-z0-9+/=_-]{8,})['"]?\s*\|\s*base64\s+(?:-d|--decode|-D)\b/g;
+const SHELL_B64_HERESTR = /\bbase64\s+(?:-d|--decode|-D)\s*<<<\s*['"]?([A-Za-z0-9+/=_-]{8,})['"]?/g;
+const JS_BUFFER_B64 = /\bBuffer\.from\s*\(\s*(['"])([A-Za-z0-9+/=_-]{8,})\1\s*,\s*(['"])base64(?:url)?\3\s*\)(?:\.toString\s*\(\s*(?:(['"])utf-?8\4)?\s*\))?/g;
+const JS_ATOB = /(?<![\w$])atob\s*\(\s*(['"])([A-Za-z0-9+/=_-]{8,})\1\s*\)/g;
+const PY_B64 = /\bb64decode\s*\(\s*b?(['"])([A-Za-z0-9+/=_-]{8,})\1\s*\)(?:\.decode\s*\([^)\n]{0,30}\))?/g;
+const PS_ENC = /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,200}\s-(?:e|ec|enc|encodedcommand)\s+['"]?([A-Za-z0-9+/=]{8,})['"]?/gi;
+const JS_BUFFER_HEX = /\bBuffer\.from\s*\(\s*(['"])([0-9a-fA-F]{12,})\1\s*,\s*(['"])hex\3\s*\)(?:\.toString\s*\(\s*(?:(['"])utf-?8\4)?\s*\))?/g;
+const PY_HEX = /\bbytes\.fromhex\s*\(\s*(['"])([0-9a-fA-F]{12,})\1\s*\)(?:\.decode\s*\([^)\n]{0,30}\))?/g;
 const HEX_STRING = /(['"])((?:\\x[0-9a-fA-F]{2}|[^\\'"\n]){3,4096})\1/g;
 const JS_FROM_CHAR_CODE = /\bString\.fromCharCode\s*\(\s*(\d{1,3}(?:\s*,\s*\d{1,3}){2,511})\s*\)/g;
 const PY_CHR_CONCAT = /\bchr\(\s*\d{1,3}\s*\)(?:\s*\+\s*chr\(\s*\d{1,3}\s*\)){2,511}/g;
@@ -174,6 +180,7 @@ interface Budget {
   children: number;
   bytes: number;
   seen: Set<string>;
+  dropped?: { count: number; line: number };
 }
 
 function addDecoded(
@@ -187,7 +194,12 @@ function addDecoded(
   hintLanguage: SourceLanguage,
   flagSensitiveLiteral: boolean,
 ): boolean {
-  if (budget.children >= MAX_CHILDREN || budget.bytes + text.length > MAX_TOTAL_DECODED_BYTES) return false;
+  if (budget.children >= MAX_CHILDREN || budget.bytes + text.length > MAX_TOTAL_DECODED_BYTES) {
+    // Left out of every later pass, so a padded skill must not read as fully analysed.
+    budget.dropped = budget.dropped ?? { count: 0, line: originLine };
+    budget.dropped.count++;
+    return false;
+  }
   const dedupKey = `${originLine}\u0000${text}`;
   if (budget.seen.has(dedupKey)) return false;
   budget.seen.add(dedupKey);
@@ -417,7 +429,13 @@ export function deobfuscateSources(sources: SourceFile[], rawContent = ""): Deob
   let frontierStart = 0;
   for (let depth = 1; depth < MAX_DEPTH; depth++) {
     const frontierEnd = decoded.length;
-    if (frontierStart >= frontierEnd || budget.children >= MAX_CHILDREN) break;
+    if (frontierStart >= frontierEnd) break;
+    if (budget.children >= MAX_CHILDREN) {
+      // The cap stops the next layer before it is looked at; count it as dropped.
+      budget.dropped = budget.dropped ?? { count: 0, line: decoded[frontierStart].originLine };
+      budget.dropped.count += frontierEnd - frontierStart;
+      break;
+    }
     for (let i = frontierStart; i < frontierEnd; i++) {
       const child = decoded[i];
       const syntheticChild: SourceFile = { ...child.source, startLine: 1, endLine: child.source.text.split("\n").length };
@@ -449,7 +467,7 @@ export function deobfuscateSources(sources: SourceFile[], rawContent = ""): Deob
     return true;
   });
 
-  return { decoded, folded, findings: uniqueFindings };
+  return { decoded, folded, findings: uniqueFindings, ...(budget.dropped ? { dropped: budget.dropped } : {}) };
 }
 
 /**

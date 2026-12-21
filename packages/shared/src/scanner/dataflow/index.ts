@@ -32,10 +32,16 @@ export const DATAFLOW_IMPRECISE_TITLE = "Dataflow analysis imprecise";
 export const DATAFLOW_STEPS = 250_000;
 export const DATAFLOW_WALL_MS = 5000;
 
-export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number; budgetSteps?: number } = {}): Promise<Finding[]> {
+/**
+ * `budget` shares one step allowance across calls (each decoded payload of a
+ * skill draws on the same one); otherwise each call gets `budgetSteps`.
+ */
+export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number; budgetSteps?: number; budget?: DataflowBudget } = {}): Promise<Finding[]> {
   const wall = options.budgetMs ?? DATAFLOW_WALL_MS;
   let remaining = Number.isFinite(wall) ? Math.max(0, wall) : DATAFLOW_WALL_MS;
-  const budget = new DataflowBudget(options.budgetSteps ?? DATAFLOW_STEPS);
+  const budget = options.budget ?? new DataflowBudget(options.budgetSteps ?? DATAFLOW_STEPS);
+  // A shared budget still carries the previous call's deadline; each call sets its own below.
+  budget.wallDeadline = Infinity;
   const findings: Finding[] = [];
   let truncated = false;
   let truncatedSource: SourceFile | undefined;
