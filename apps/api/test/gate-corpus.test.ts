@@ -17,6 +17,9 @@ const SETS = [
   { dir: "malicious", malicious: true },
   { dir: "benign", malicious: false },
   { dir: "hard-negatives", malicious: false },
+  // Original safe skills written to match the patterns behind benign
+  // false positives on the tuning sets. Not in ci-bench.mjs.
+  { dir: "synthetic-benign", malicious: false },
 ];
 const PROFILES = ["default", "strict"] as const;
 
@@ -29,12 +32,14 @@ describe("gate decisions on the committed corpus", () => {
     const current: Decisions = {};
     for (const { dir, malicious } of SETS) {
       for (const name of readdirSync(join(BENCH, dir)).sort()) {
-        const plain = join(BENCH, dir, name, "SKILL.md");
-        // Malicious fixtures are base64 so the tree does not trip antivirus.
-        const text = existsSync(plain) ? readFileSync(plain, "utf8") : Buffer.from(readFileSync(plain + ".b64", "utf8"), "base64").toString("utf8");
-        const skillDir = join(tmp, dir, name);
-        mkdirSync(skillDir, { recursive: true });
-        writeFileSync(join(skillDir, "SKILL.md"), text);
+        let skillDir = join(BENCH, dir, name);
+        if (!existsSync(join(skillDir, "SKILL.md"))) {
+          // Malicious fixtures are base64 so the tree does not trip antivirus.
+          const text = Buffer.from(readFileSync(join(skillDir, "SKILL.md.b64"), "utf8"), "base64").toString("utf8");
+          skillDir = join(tmp, dir, name);
+          mkdirSync(skillDir, { recursive: true });
+          writeFileSync(join(skillDir, "SKILL.md"), text);
+        }
         const id = `${dir}/${name}`;
         labels[id] = malicious;
         current[id] = {};

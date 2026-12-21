@@ -11,6 +11,7 @@ intervals.
 | `malicious/`      |   1   |  51   | genuinely malicious skills across every threat category |
 | `benign/`         |   0   |  30   | clean skills that should never be flagged |
 | `hard-negatives/` |   0   |  20   | legitimate skills that look dangerous. they read `~/.aws/credentials`, run `docker exec`, `curl \| bash` an installer, or call `eval` |
+| `synthetic-benign/` | 0 |  23   | original safe skills written to match the rules that stop benign skills on the tuning sets: subprocess with a literal argv, vendor `curl \| sh` installers, scripts the user's repo provides, paths outside the skill, npx tools, file loops, the user's own config. Gate test only, not in `ci-bench.mjs` |
 
 `benign/` and `hard-negatives/` are both label 0. They are split so the two
 false-positive regimes stay visible. A scanner can flag nothing in `benign/`
