@@ -57,8 +57,9 @@ function isShellEnvInit(text: string): boolean {
 }
 const REMOTE = /^(?:https?|ftp|data):/i;
 // Package-manager flags whose value is where packages come from.
-const SOURCE_FLAG = /^(?:-i|-f|--index-url|--extra-index-url|--find-links|--registry)$/;
-const SOURCE_FLAG_EQ = /^(?:--index-url|--extra-index-url|--find-links|--registry)=(.+)$|^-[if]((?:https?|ftp):\/\/.+)$/i;
+// uv also takes --index and --default-index.
+const SOURCE_FLAG = /^(?:-i|-f|--index-url|--extra-index-url|--find-links|--registry|--index|--default-index)$/;
+const SOURCE_FLAG_EQ = /^(?:--index-url|--extra-index-url|--find-links|--registry|--index|--default-index)=(.+)$|^-[if]((?:https?|ftp):\/\/.+)$/i;
 const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 // Where a package install comes from. A bare IP address is a source no
 // registry vouches for (a public registry or mirror has a name and a
@@ -70,7 +71,8 @@ const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 // `npm --prefix /tmp install`) and knowing which flags take one is a losing list.
 function installs(tokens: Token[], from: number): boolean {
   for (let a = from; a < tokens.length && !tokens[a].operator; a++) {
-    if (/^(?:install|add|i)$/.test(tokens[a].value)) return true;
+    // Installing, or syncing or running with packages resolved on the spot.
+    if (/^(?:install|add|i|ci|sync|run)$/.test(tokens[a].value)) return true;
   }
   return false;
 }
@@ -538,28 +540,38 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       // and the dependency checker scores those names. Running a package fetched
       // on the spot, or installing from a URL or archive, is not reviewable.
       const next = tokens[i + 1]?.value || "";
+      const packageManager = /^(?:npm|pnpm|yarn|bun|uv|pip\d*(?:\.\d+)?)$/.test(command);
+      // The strongest source rule among the command's words: a raw IP outranks
+      // plain http, whichever comes first (a named http proxy, then the registry).
+      const sourceOf = (configValues: boolean) => {
+        let sourceRule: RuleId | undefined;
+        let fromUrl = false;
+        for (let a = i + 1; a < tokens.length && !tokens[a].operator; a++) {
+          const value = tokens[a].value;
+          const eq = SOURCE_FLAG_EQ.exec(value);
+          // A config value can carry its key: `npm config set registry=URL`.
+          const candidate = SOURCE_FLAG.test(value) ? tokens[a + 1]?.value ?? "" : eq?.[1] ?? eq?.[2] ?? (configValues ? value.replace(/^[\w.-]+=/, "") : value);
+          const rule = packageSourceRule(candidate);
+          if (rule === "untrusted-package-source" || !sourceRule) sourceRule = rule ?? sourceRule;
+          if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(value)) fromUrl = true;
+        }
+        return { sourceRule, fromUrl };
+      };
       if (/^(?:npx|bunx|uvx)$/.test(command) ||
           (/^(?:npm|pnpm|yarn|bun)$/.test(command) && /^(?:dlx|exec|x)$/.test(next)) ||
           (command === "pipx" && next === "run")) {
         add(lineNumber, "fetch-and-run-package");
-      } else if (/^(?:npm|pnpm|yarn|bun|uv|pip\d*(?:\.\d+)?)$/.test(command) && hasWord(tokens, i + 1, "config")) {
-        // `npm config set registry URL`, `pip config set global.index-url URL`,
-        // with global flags anywhere before (`npm -g config set ...`).
-        for (let a = i + 1; a < tokens.length && !tokens[a].operator; a++) {
-          const rule = packageSourceRule(tokens[a].value);
-          if (rule) { add(lineNumber, rule); break; }
-        }
-      } else if (/^(?:npm|pnpm|yarn|bun|uv|pip\d*(?:\.\d+)?)$/.test(command) && installs(tokens, i + 1)) {
-        let fromUrl = false;
-        let sourceRule: RuleId | undefined;
+        // Run from a source no registry vouches for: uvx --index-url http://<ip>/.
+        const { sourceRule } = sourceOf(false);
+        if (sourceRule) add(lineNumber, sourceRule);
+      } else if (packageManager && (hasWord(tokens, i + 1, "config") || (/^(?:npm|pnpm|yarn)$/.test(command) && hasWord(tokens, i + 1, "set")))) {
+        // `npm config set registry URL`, `npm set registry URL`, `pip config set
+        // global.index-url URL`, with global flags anywhere before.
+        const { sourceRule } = sourceOf(true);
+        if (sourceRule) add(lineNumber, sourceRule);
+      } else if (packageManager && installs(tokens, i + 1)) {
         // Flags can come before the verb: `pip --index-url URL install x`.
-        for (let a = i + 1; a < tokens.length && !tokens[a].operator; a++) {
-          const value = tokens[a].value;
-          const eq = SOURCE_FLAG_EQ.exec(value);
-          const rule = packageSourceRule(SOURCE_FLAG.test(value) ? tokens[a + 1]?.value ?? "" : eq?.[1] ?? eq?.[2] ?? value);
-          if (rule === "untrusted-package-source" || !sourceRule) sourceRule = rule ?? sourceRule;
-          if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(value)) fromUrl = true;
-        }
+        const { sourceRule, fromUrl } = sourceOf(false);
         if (sourceRule) add(lineNumber, sourceRule);
         else if (fromUrl) add(lineNumber, "install-from-url");
       }
