@@ -6,7 +6,7 @@ import { pythonFrontend } from "./frontends/python.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "./frontends/javascript.js";
 import { shellFrontend } from "./frontends/shell.js";
 import { prepareShellFacts, ShellFactsUnavailable } from "../facts/parser.js";
-import { shellRuleFindings } from "../facts/rules.js";
+import { shellRuleFindings, shellRulesMayMatch } from "../facts/rules.js";
 
 export { DataflowBudget, DataflowDeadline } from "./ir.js";
 export type { DataflowFrontend, DataflowState, IRProgram, IRFunction, IRNode, LanguageSpecs, CallRule, AccessRule, TaintKind, TaintFlag } from "./ir.js";
@@ -25,7 +25,7 @@ const frontendFor = (source: SourceFile) =>
 // Ties go to shell, the most common unlabeled code in a skill.
 const GUESSES: DataflowFrontend[] = [shellFrontend, pythonFrontend, javascriptFrontend];
 async function guessFrontend(source: SourceFile): Promise<DataflowFrontend | undefined> {
-  const candidates = GUESSES.filter((f) => !f.mayFind || f.mayFind(source.text));
+  const candidates = GUESSES.filter((f) => !f.mayFind || f.mayFind(source.text) || (f === shellFrontend && shellRulesMayMatch(source.text)));
   if (candidates.length <= 1) return candidates[0];
   let best: { frontend: DataflowFrontend; errors: number } | undefined;
   for (const frontend of candidates) {

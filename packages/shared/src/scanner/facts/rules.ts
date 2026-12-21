@@ -84,11 +84,15 @@ function finding(source: SourceFile, line: number, category: string, title: stri
   return { category, severity: "critical", title, description: title, evidence: `${source.path}:${line} ${evidence}`.slice(0, 500), lineNumber: source.startLine + line - 1, analysisPass: "dataflow" };
 }
 
+/** False when no rule here could match `text`. Quotes and backslashes are dropped first: `r""m` is rm. */
+export function shellRulesMayMatch(text: string): boolean {
+  const bare = text.split("\\\n").join("").split("\"").join("").split("'").join("").split("\\").join("");
+  return HINTS.some((hint) => bare.includes(hint));
+}
+
 /** Findings from the shell facts of one shell source. Needs prepareShellFacts(). */
 export function shellRuleFindings(source: SourceFile): Finding[] {
-  // Quotes and backslashes are dropped first: `r""m` and `r\m` are rm.
-  const bare = source.text.split("\\\n").join("").split("\"").join("").split("'").join("").split("\\").join("");
-  if (!HINTS.some((hint) => bare.includes(hint))) return [];
+  if (!shellRulesMayMatch(source.text)) return [];
   const facts = shellFacts(source.text);
   const out: Finding[] = [];
   for (const command of facts.commands) {

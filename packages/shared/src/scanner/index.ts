@@ -9,6 +9,8 @@ import { detectCoercion } from "./coercion.js";
 import { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
 import { getCached, setCached } from "./cache.js";
 import { codeLines, collectSources } from "./sources.js";
+import { prepareShellFacts } from "./facts/parser.js";
+import { normalizeShell } from "./facts/normalize.js";
 import { analyzeDataflow, DataflowBudget, DATAFLOW_IMPRECISE_TITLE, DATAFLOW_STEPS, DATAFLOW_TRUNCATED_TITLE, DATAFLOW_WALL_MS } from "./dataflow/index.js";
 import { analyzeDeobfuscatedStatic, deobfuscateSources } from "./deobfuscate.js";
 import { extractCapabilities, refreshBehaviours } from "./capabilities.js";
@@ -107,6 +109,16 @@ export async function scanSkill(
   const code = codeLines(skill, files, lines);
   const sources = collectSources(skill, files, lines);
   const deob = deobfuscateSources(sources, content);
+  // Shell words split by quotes or backslashes, written plainly, are read like
+  // a constant-folded copy (facts/normalize.ts).
+  if (sources.some((s) => s.language === "shell" || s.unlabeled)) {
+    await prepareShellFacts();
+    for (const source of sources) {
+      if (source.language !== "shell" && !source.unlabeled) continue;
+      const normalized = normalizeShell(source);
+      if (normalized) deob.folded.push(normalized);
+    }
+  }
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
   allFindings.push(...analyzeDeobfuscatedStatic(deob, allFindings));
   allFindings.push(...detectCoercion(lines, code));
