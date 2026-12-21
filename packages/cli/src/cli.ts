@@ -82,6 +82,7 @@ export function runCli(version: string): void {
     .option("--skip-claude", "Do not modify Claude Code settings")
     .option("--skip-codex", "Do not modify Codex hooks")
     .option("--skip-cursor", "Do not modify Cursor hooks")
+    .option("--install-gate", "Also add a Claude Code PreToolUse gate that judges writes into skill folders before they land (asks or denies)")
     .option("--no-audit", "Skip the immediate audit at the end of init")
     .action(async (opts) => {
       const { initCommand } = await import("./commands/init.js");
@@ -98,6 +99,7 @@ export function runCli(version: string): void {
         cursorHooks: opts.cursorHooks,
         skipOpenclaw: opts.skipOpenclaw,
         skipClaude: opts.skipClaude,
+        installGate: opts.installGate,
         skipCodex: opts.skipCodex,
         skipCursor: opts.skipCursor,
         audit: opts.audit,
@@ -111,6 +113,15 @@ export function runCli(version: string): void {
     .action(async (opts) => {
       const { claudeHookCommand } = await import("./commands/init.js");
       await claudeHookCommand({ agent: opts.agent });
+    });
+
+  program
+    .command("pretool-hook", { hidden: true })
+    .description("PreToolUse hook for Claude Code: judges a Write or Edit into a skill folder with the install gate before it lands")
+    .addOption(new Option("--agent <name>", "Which agent's hook payload is on stdin").choices(["claude", "codex"]).default("claude"))
+    .action(async (opts) => {
+      const { preToolHookCommand } = await import("./commands/pretool.js");
+      await preToolHookCommand({ agent: opts.agent });
     });
 
   program

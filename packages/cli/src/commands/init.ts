@@ -33,6 +33,8 @@ export interface InitOptions {
   skipClaude?: boolean;
   skipCodex?: boolean;
   skipCursor?: boolean;
+  /** Also add the PreToolUse gate that judges a Write or Edit into a skill folder before it lands. */
+  installGate?: boolean;
   env?: NodeJS.ProcessEnv;
   cwd?: string;
 }
@@ -151,7 +153,11 @@ export function buildClaudeHookCommand(command: string, self: string, agent: Hoo
   return `${shellQuote(command)} ${shellQuote(self)} claude-hook${agent === "claude" ? "" : ` --agent ${agent}`}`;
 }
 
-const CLAWVET_HOOK_MARKER = /\bclaude-hook\b/;
+const CLAWVET_HOOK_MARKER = /\b(?:claude-hook|pretool-hook)\b/;
+
+export function buildPreToolHookCommand(command: string, self: string): string {
+  return `${shellQuote(command)} ${shellQuote(self)} pretool-hook`;
+}
 
 const hasClawvetCommand = (h: unknown): boolean =>
   Boolean(h && typeof h === "object" && typeof (h as { command?: unknown }).command === "string" && CLAWVET_HOOK_MARKER.test((h as { command: string }).command));
@@ -203,11 +209,19 @@ function patchHookGroup(
 export function patchClaudeSettings(
   existing: Record<string, unknown>,
   hookCommand: string,
+  preToolCommand?: string,
 ): { updated: Record<string, unknown>; changed: boolean } {
-  return patchHookGroup(existing, "PostToolUse", {
+  const post = patchHookGroup(existing, "PostToolUse", {
     matcher: "Write|Edit",
     hooks: [{ type: "command", command: hookCommand }],
   });
+  if (!preToolCommand) return post;
+  // The install gate: judged before the write lands (commands/pretool.ts).
+  const pre = patchHookGroup(post.updated, "PreToolUse", {
+    matcher: "Write|Edit|MultiEdit",
+    hooks: [{ type: "command", command: preToolCommand }],
+  });
+  return { updated: pre.updated, changed: post.changed || pre.changed };
 }
 
 // Codex fires PostToolUse after apply_patch, and its matcher accepts
@@ -454,13 +468,15 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
     console.log(chalk.cyan(`Detected Claude Code settings: ${ccPath}${targets.claudeSettings.exists ? "" : " (will create)"}`));
     try {
       const existing = readJsonObject(ccPath);
-      const { updated, changed } = patchClaudeSettings(existing, hookCmd);
+      const preToolCmd = options.installGate ? buildPreToolHookCommand(built.command, built.self) : undefined;
+      const { updated, changed } = patchClaudeSettings(existing, hookCmd, preToolCmd);
       if (!changed) {
         console.log(chalk.green("  Claude Code ClawVet PostToolUse skill/rule guard hook is already configured.\n"));
         summary.claude = "unchanged";
       } else if (dryRun) {
         console.log(chalk.dim("  [dry-run] Would add PostToolUse (Write|Edit) hook to scan edited skills, rules, and MCP configs:"));
         console.log(chalk.dim(`    ${hookCmd}\n`));
+        if (preToolCmd) console.log(chalk.dim(`  [dry-run] Would add PreToolUse (Write|Edit|MultiEdit) install gate for skill folders:\n    ${preToolCmd}\n`));
         summary.claude = "dry-run";
       } else {
         const proceed = autoYes || await askYesNo(`  Add ClawVet PostToolUse guard hook to ${ccPath} (scans only skills, rules & MCP configs; backup created)?`, true);

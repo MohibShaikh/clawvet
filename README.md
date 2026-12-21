@@ -53,7 +53,7 @@ Install globally rather than running `npx clawvet`: a fresh `npx` fetch executes
 
 Use `--ecosystem <name>` to audit one of them.
 
-`clawvet init` adds a guard hook to each agent it finds. The hook scans a file the agent just wrote when that file is a skill, rule, hook config or MCP config, and warns about anything graded C or worse. Ordinary source files are ignored.
+`clawvet init` adds a guard hook to each agent it finds. The hook scans a file the agent just wrote when that file is a skill, rule, hook config or MCP config. For a skill, including a helper script inside its folder, it warns when the install gate would warn or block. Ordinary source files are ignored.
 
 | Agent | Where | Event |
 |---|---|---|
@@ -62,6 +62,16 @@ Use `--ecosystem <name>` to audit one of them.
 | Cursor | `~/.cursor/hooks.json` | `afterFileEdit` |
 
 Codex runs a new hook only after you trust it with `/hooks`. If your Codex `config.toml` already has a `[hooks]` table, init leaves it alone and prints the block to paste, because Codex warns when one folder uses both formats. Cursor's `afterFileEdit` has no output fields, so the warning appears in Cursor's Hooks output channel. Every write keeps a timestamped `.bak` copy, a second run changes nothing, and `--dry-run` shows the plan without writing. Use `--skip-codex`, `--skip-cursor`, `--codex-hooks <path>` or `--cursor-hooks <path>` to change what it touches.
+
+### Claude Code install gate (opt-in)
+
+`clawvet init --install-gate` also adds a `PreToolUse` hook, matcher `Write|Edit|MultiEdit`. Before a write into a skill folder lands, ClawVet applies it to a copy of the skill and runs the install gate on that copy:
+
+- allow: the write goes ahead and nothing is shown.
+- warn: Claude Code asks you, with the reason.
+- block: denied when the findings are malicious or the gap is an attack shape (pipe-to-shell, download-and-run, encoded code, a remote module). If ClawVet only could not read something, it asks instead.
+
+It also asks before an edit that removes ClawVet's own hook from the settings file. On the 945 cached ClawHub versions, all benign, the split was 74.1% allow, 21.8% ask and 4.1% deny (measured on 71aeb6c). Some of the denies are changelogs that quote `curl ... | sh`. Codex documents `deny` for `PreToolUse` but not `ask` yet, so the gate is written for Claude Code only.
 
 ## Install-time gate & update checks
 
