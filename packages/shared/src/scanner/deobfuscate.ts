@@ -177,6 +177,8 @@ const FOLD_WORTHY = new RegExp(
     "|\\b(?:eval|exec|spawn|system|popen|fetch|request|socket|import|require|base64|atob|subprocess|os\\.)",
   "i",
 );
+// The call a concatenation is the argument of: require( import( __import__( import_module(.
+const MODULE_CALL_BEFORE = /(?:\brequire|\bimport|\b__import__|\bimport_module)\s*\(\s*$/;
 const STRING_CONCAT = /(?<!\\)(['"])([^'"\\\n]{1,64})\1(?:\s*\+\s*(['"])([^'"\\\n]{1,64})\3){1,63}/g;
 
 interface Budget {
@@ -354,13 +356,17 @@ function foldSource(
 
   // 6. Simple string literal concatenations ('cu' + 'rl' + ' ev' -> "curl ev")
   if (text.includes("+") && (source.language === "javascript" || source.language === "typescript" || source.language === "python")) {
-    fold(STRING_CONCAT, (whole) => {
+    fold(STRING_CONCAT, (whole, _q1: string, _first: string, _q2: string, _last: string, offset: number) => {
       const pieces = [...whole.matchAll(/(['"])([^'"\\\n]{1,64})\1/g)].map((m) => m[2]);
+      // A module name built from pieces (require("f" + "s")) is folded whatever
+      // it spells: "fs" and "os" are too short for FOLD_WORTHY, and the
+      // dataflow pass only resolves a require or import of a literal.
+      const loaded = MODULE_CALL_BEFORE.test(text.slice(Math.max(0, offset - 40), offset));
       if (pieces.length < 2) return whole;
       // Only fold when pieces look split (at least one short piece <= 8 chars or >= 3 pieces).
       if (pieces.length < 3 && !pieces.some((p) => p.length <= 8)) return whole;
       const joined = pieces.join("");
-      if (joined.length > 512 || !FOLD_WORTHY.test(joined)) return whole;
+      if (joined.length > 512 || (!loaded && !FOLD_WORTHY.test(joined))) return whole;
       changed = true;
       return JSON.stringify(joined);
     });
