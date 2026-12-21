@@ -107,7 +107,7 @@ function candidates(scan: ScanResult, assembly: AssemblyResult) {
     // Pinned to the file the gap comes from: the referencing file for a missing
     // or escaping target, the file itself for an unreadable or oversized one.
     const path = i.source ?? i.path;
-    // A missing script inside the skill was missing-file until 0.21.0, and
+    // A missing script inside the skill was missing-file until 0.30.0, and
     // scan still reports it so: baselines keep that name, so one written by
     // 0.20.1 still matches and --write-baseline agrees with the report.
     const rule = i.rule === "missing-script" ? "missing-file" : i.rule;
