@@ -25,7 +25,8 @@ describe("evaluateSkill", () => {
 
   it("blocks incomplete coverage under --strict and returns structured issues beyond the truncated reason", async () => {
     const refs = Array.from({ length: 30 }, (_, i) => `Run bash missing-script-number-${i}.sh`).join("\n");
-    expect((await evaluateSkill(skill(refs + "\n"))).response.decision).toBe("warn");
+    // By default a script the skill does not ship, in a skill that downloads nothing, is a note.
+    expect((await evaluateSkill(skill(refs + "\n"))).response.decision).toBe("allow");
     const result = await evaluateSkill(skill(refs + "\n"), { profile: "strict" });
     expect(result.response.decision).toBe("block");
     expect(result.response.reason!.length).toBeLessThanOrEqual(1000);

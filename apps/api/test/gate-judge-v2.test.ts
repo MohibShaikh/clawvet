@@ -97,9 +97,9 @@ describe("gate with judge v2", () => {
     // eval(code) is a static block; truncation must preserve block, never downgrade to warn.
     const blockDir = skill({ "SKILL.md": fence("eval(code)", "js") });
     expect(await decide(blockDir, judge(benign("eval(code)"), true))).toBe("block");
-    // Missing script is a static warn; truncation must not clear it to allow.
-    const warnDir = skill({ "SKILL.md": fence("bash scripts/setup.sh") });
-    expect(await decide(warnDir, judge(benign("bash scripts/setup.sh"), true))).toBe("warn");
+    // A missing script outside the skill is a static warn; truncation must not clear it to allow.
+    const warnDir = skill({ "SKILL.md": fence("bash ~/tools/setup.sh") });
+    expect(await decide(warnDir, judge(benign("bash ~/tools/setup.sh"), true))).toBe("warn");
   });
 
   it("rejects trivial 1-char quotes like '.' or 'a' for clearing gaps or grounding findings", async () => {

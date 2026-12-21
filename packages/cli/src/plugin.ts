@@ -193,6 +193,8 @@ export function assemblePlugin(root: string, info: PluginInfo | undefined = dete
  * rules in policy.ts.
  */
 export function pluginRule(rule: RuleId, file: string, path: string): RuleId {
+  // The skill-only split of a missing script does not apply to plugins.
+  if (rule === "missing-script" || rule === "downloaded-missing-script") rule = "missing-file";
   if (PROMPT_FILE.test(file)) return rule;
   if (DOC_FILE.test(file)) return "plugin-docs";
   if (REFERENCE_RULES.has(rule) && (CONFIG_FILES.includes(file) || /(?:^|\/)package\.json$/.test(file))) return "plugin-reference";

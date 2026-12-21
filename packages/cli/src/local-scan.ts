@@ -2,14 +2,16 @@ import { basename, dirname } from "node:path";
 import { scanSkill } from "@clawvet/shared";
 import type { ScanResult } from "@clawvet/shared";
 import { assembleSkill, coverageReason, coverageWarning, type AssemblyResult } from "./assemble.js";
-import { applyProfile, withDataflowGap, type Profile } from "./policy.js";
+import { applyProfile, missingScriptsAsFiles, withDataflowGap, type Profile } from "./policy.js";
 
 export type LocalScanResult = ScanResult & { coverage: AssemblyResult["coverage"] };
 
 export function applyCoverage(result: ScanResult, assembly: AssemblyResult, profile: Profile = "default"): LocalScanResult {
   // Code the dataflow pass never reached is a coverage gap on every path
   // (audit, badge, watch, review), not only scan and gate.
-  assembly = withDataflowGap(result.findings, assembly);
+  // A missing script is the author's to fix, so here it is reported as before;
+  // only the install gate lets an otherwise clean skill through with one.
+  assembly = missingScriptsAsFiles(withDataflowGap(result.findings, assembly));
   const { block, ask } = applyProfile(assembly.coverage, profile);
   if (block.length) {
     // Coverage failure is not a malware score. Preserve the partial findings but

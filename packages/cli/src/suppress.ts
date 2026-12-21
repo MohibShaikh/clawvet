@@ -20,7 +20,7 @@ import { RULES, type RuleId } from "./policy.js";
 // outside documents, encoded payloads, decoys, symlinks, the bundle-wide limits,
 // a remote manifest), and anything that is an attack shape on its own.
 export const SUPPRESSIBLE_COVERAGE_RULES: readonly RuleId[] = Object.freeze([
-  "missing-file", "binary", "file-limit", "unreadable", "not-regular-file",
+  "missing-file", "missing-script", "binary", "file-limit", "unreadable", "not-regular-file",
   "eval", "process", "dynamic-module", "dynamic-loading", "python-download",
   "dynamic-target", "computed-command", "download-installer", "download-unknown",
   "download-destination", "fetch-and-run-package", "install-from-url", "trusted-installer",

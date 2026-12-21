@@ -189,6 +189,9 @@ const STARTUP_LINE_WRITER = /\b(?:tee|cp|mv|ln)\b|\bdd\b[^\n]{0,200}?\bof=|\bsed
 const writesStartupLine = (text: string) => STARTUP_LINE_NAME.test(text) &&
   text.split("\n").some((line) => STARTUP_LINE_NAME.test(line) && STARTUP_LINE_WRITER.test(line));
 
+// Downloads of code or of something unknown; not a JSON or CSV an API returns.
+const DOWNLOAD_RULES = new Set<RuleId>(["download-unknown", "download-installer", "download-destination", "python-download", "download-and-run", "download-executed", "download-followed"]);
+
 // "/path/to/script.py" and "/Users/..." are documentation placeholders, not locations.
 const PLACEHOLDER_PATH = /^\/(?:path\/to|your|absolute\/path)\/|\/\.\.\.(?:\/|$)/i;
 
@@ -529,6 +532,9 @@ export function assembleSkill(
       try { return lstatSync(resolve(root, file)).size <= LIMITS.fileBytes; } catch { return false; }
     })()));
   const startupSources: { ref: string; path: string }[] = [];
+  // Scripts named inside the skill that it does not ship. Filed after every
+  // file is read, when it is known whether the skill downloads anything.
+  const missingScripts: { ref: string; path: string }[] = [];
   let writesStartup = false;
   for (let index = 0; index < queue.length; index++) {
     const source = queue[index];
@@ -617,7 +623,18 @@ export function assembleSkill(
       // and nothing in the bundle can hide behind it.
       if (!matches.length && runs && /[/.]/.test(ref) && !SHELL_SETUP.test(ref) && !downloaded()) {
         if (STARTUP_FILE.test(ref)) startupSources.push({ ref, path: source.path });
-        else issue(ref, "missing-file", undefined, source.path);
+        // Home and absolute paths can name a file already on the machine, and
+        // skills/<other>/... another skill's code.
+        else if (/^(?:~|\$HOME|\$\{HOME\}|\/)/.test(ref) || WORKSPACE_SKILL_PATH.test(ref)) issue(ref, "missing-file", undefined, source.path);
+        else {
+          // Named by its file name alone ("run helper.py", "./helper.py") and
+          // shipped once under another folder (scripts/helper.py): that file.
+          const shipped = byName.get(basename(ref.replace(/^\.\//, "")));
+          if (shipped?.length === 1) {
+            executedPaths.add(shipped[0]);
+            selected.add(shipped[0]);
+          } else missingScripts.push({ ref, path: source.path });
+        }
       }
       if (runs) for (const path of matches) executedPaths.add(relative(root, path).split(sep).join("/"));
       for (const path of matches) {
@@ -661,6 +678,12 @@ export function assembleSkill(
     }
   }
   if (writesStartup) for (const { ref, path } of startupSources) issue(ref, "missing-file", undefined, path);
+  // A script the skill does not ship cannot run as installed, unless the skill
+  // fetches something first: an archive it unpacks, a file it saves under
+  // another name, a directory it cd's into. Those links are not followed, so
+  // after any download that is not plain data, a missing script still asks.
+  const fetches = [...result.coverage.issues, ...result.coverage.warnings].some((gap) => DOWNLOAD_RULES.has(gap.rule));
+  for (const { ref, path } of missingScripts) issue(ref, fetches ? "downloaded-missing-script" : "missing-script", undefined, path);
   for (const file of result.coverage.files) if (executedPaths.has(file.path)) file.executed = true;
   for (const download of downloads) {
     if (executedFiles.some((executed) => same(executed, download))) {

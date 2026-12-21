@@ -256,7 +256,21 @@ describe("0.13.1: mentions of files that are not bundled", () => {
     expect(result.response.decision).toBe("allow");
   });
 
-  it.each([fence("bash scripts/setup.sh"), "Run bash setup.sh\n", fence("./scripts/run")])("still flags a missing file that runs (ask; block under --strict): %s", async (body) => {
+  it.each([fence("bash scripts/setup.sh"), "Run bash setup.sh\n", fence("./scripts/run")])("still records a missing file that runs (a note; block under --strict): %s", async (body) => {
+    expect(await unresolved({ "SKILL.md": body })).toEqual(["allow", "block"]);
+  });
+
+  it("reads a script named by its file name as the one copy the skill ships under another folder", async () => {
+    const result = await evaluateSkill(skill({ "SKILL.md": fence("python3 helper.py"), "scripts/helper.py": "print('hi')\n" }));
+    expect([...(result.coverage?.issues ?? []), ...(result.coverage?.warnings ?? [])].map((i) => i.rule)).toEqual([]);
+    expect(result.coverage?.files.find((f) => f.path === "scripts/helper.py")?.executed).toBe(true);
+  });
+
+  it("does not count fetching plain JSON as a download that could supply a missing script", async () => {
+    expect(await unresolved({ "SKILL.md": fence("curl -s https://api.example.invalid/data.json -o data.json\npython3 scripts/report.py data.json") })).toEqual(["allow", "block"]);
+  });
+
+  it.each([fence("bash ~/tools/setup.sh"), fence("curl -sSL https://example.invalid/node -o /tmp/node\ncd /tmp && ./node")])("asks about a missing file outside the skill or after a download (block under --strict): %s", async (body) => {
     expect(await unresolved({ "SKILL.md": body })).toEqual(["warn", "block"]);
   });
 

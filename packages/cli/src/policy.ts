@@ -45,6 +45,14 @@ export const RULES = {
   // No longer emitted (since 0.19.0 --remote scans the whole bundle); kept so old baselines and reports still parse.
   "remote-manifest": { message: "Remote scan fetched only the manifest; stage the full skill locally before approving installation", strict: "block", default: "block" },
   "missing-file": { message: "Referenced script is not in the skill; find out where it comes from before approving", strict: "block", default: "ask" },
+  // A script named inside the skill's own folder that it does not ship, and
+  // nothing in it downloads anything that is not plain data. Nothing in the
+  // bundle can run it. scan, audit and badges still report it to the author.
+  "missing-script": { message: "Referenced script is not in the skill and nothing in it downloads one, so the skill cannot run it as installed", strict: "block", default: "quiet" },
+  // The same after a download: the skill may fetch what it then runs under a
+  // name or folder the download check does not link (cd /tmp && ./x, an
+  // archive unpacked to ./install.sh).
+  "downloaded-missing-script": { message: "Runs a script it does not ship after downloading something; the download may be what runs", strict: "block", default: "ask" },
   // Code outside the skill, or a bundled file swapped at run time.
   "symlink-escape": { message: "Reference escapes the skill root or traverses a symlink", strict: "block", default: "block" },
   "escape": { message: "Path leads outside the skill or cannot be resolved; check what it points to before approving", strict: "block", default: "ask" },
@@ -127,4 +135,16 @@ export function withDataflowGap(findings: Finding[], assembly: AssemblyResult): 
   // leaves the inspection incomplete; one strict only asks about is a warning.
   if (RULES[rule].strict === "ask") return { ...assembly, coverage: { ...assembly.coverage, warnings: [...warnings, gap] } };
   return { ...assembly, coverage: { ...assembly.coverage, complete: false, issues: [...issues, gap] } };
+}
+
+/**
+ * Every missing in-skill script as missing-file. Only the install gate lets a
+ * clean skill through with one; scan, audit, badges and review report it to
+ * the author, who can ship the file or drop the reference.
+ */
+export function missingScriptsAsFiles(assembly: AssemblyResult): AssemblyResult {
+  const { issues, warnings } = assembly.coverage;
+  if (![...issues, ...warnings].some((i) => i.rule === "missing-script")) return assembly;
+  const asFile = (i: AssemblyIssue): AssemblyIssue => i.rule === "missing-script" ? { ...i, rule: "missing-file", reason: RULES["missing-file"].message } : i;
+  return { ...assembly, coverage: { ...assembly.coverage, issues: issues.map(asFile), warnings: warnings.map(asFile) } };
 }
