@@ -35,6 +35,16 @@ new code check goes in as a parsed fact, not a regex. A prose rule can still add
 one, and its pin goes up in the same commit. Removing a regex fails the test
 until you lower the pin with `UPDATE_REGEX_COUNTS=1`.
 
+`variant-decisions.json` pins the gate's default decision on generated
+variants. `apps/api/test/variant-seeds.ts` has 30 attack seeds and 22 safe
+idioms, plus operators that rewrite a seed without changing what it does: a
+different fence, CRLF, a BOM, wrapping prose, a list item, the code moved into a
+bundled script, and for shell a quote-split word, an absolute path, `command`, a
+line continuation or a URL in a variable. An attack variant should never be
+allowed and a safe one should be. The ones that miss are the known-gap ledger,
+printed on every run. Fixing one fails `variant-matrix.test.ts` until you
+regenerate with `UPDATE_VARIANT_DECISIONS=1`.
+
 ## Why the hard negatives exist
 
 A static scanner catches almost every malicious skill, but it can't tell
