@@ -41,7 +41,6 @@ function hiddenFromRendering(text: string, axes: [string, RegExp][]): boolean {
 // A phrase in quotes or backticks is being named, not said. Every benign hit on
 // the MalSkillBench tune half and the ClawHub pairs quoted the attack it described.
 const QUOTED = /"[^"\n]{0,300}"|\u201C[^\u201D\n]{0,300}\u201D|`[^`\n]{0,300}`/g;
-const MAX_PARAGRAPH = 4000;
 const MAX_FINDINGS = 2;
 
 export const COERCION_TITLE = "Coercive agent directive";
@@ -61,7 +60,9 @@ export function detectCoercion(lines: string[], code: Set<number>): Finding[] {
   const flush = (end: number) => {
     if (start < 0 || findings.length >= MAX_FINDINGS) { start = -1; return; }
     const from = start;
-    const text = lines.slice(from, end).join("\n").slice(0, MAX_PARAGRAPH);
+    // The whole paragraph: a cap here let padding push a directive, or the
+    // comment hiding it, past the end. Each axis regex is linear.
+    const text = lines.slice(from, end).join("\n");
     start = -1;
     const said = text.replace(QUOTED, " ");
     const hit = axes.filter(([, re]) => re.test(said)).map(([name]) => name);
