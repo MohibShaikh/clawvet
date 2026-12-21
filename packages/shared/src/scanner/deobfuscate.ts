@@ -493,8 +493,21 @@ export function deobfuscateSources(sources: SourceFile[], rawContent = ""): Deob
     frontierStart = frontierEnd;
   }
   // The last layer decoded at MAX_DEPTH is not opened again: a fourth layer
-  // of base64 went unreported.
-  if (!capped) leftEncoded(frontierStart, decoded.length);
+  // of base64 went unreported. Its own concatenations are still folded, so
+  // require("f" + "s") three layers down reads as require("fs"); what it
+  // decodes to is only counted, by leftEncoded.
+  if (!capped) {
+    // Counted first: folding decodes the next layer's literals in place, into
+    // strings, which would then look like nothing is left.
+    leftEncoded(frontierStart, decoded.length);
+    for (let i = frontierStart; i < decoded.length; i++) {
+      const child = decoded[i];
+      const synthetic: SourceFile = { ...child.source, startLine: 1, endLine: child.source.text.split("\n").length };
+      const scratch: Budget = { children: 0, bytes: 0, seen: new Set() };
+      const folded = foldSource(synthetic, [], [], scratch);
+      if (folded) decoded[i] = { ...child, source: { ...child.source, text: folded.source.text } };
+    }
+  }
 
   // Deduplicate obfuscation findings by (title, lineNumber, evidence).
   const seenFindings = new Set<string>();

