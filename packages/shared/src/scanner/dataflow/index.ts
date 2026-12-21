@@ -1,4 +1,5 @@
 import type { Finding, SourceFile } from "../../types.js";
+import type { Tree } from "web-tree-sitter";
 import { DataflowBudget, DataflowDeadline, type DataflowFrontend, type DataflowState } from "./ir.js";
 import { analyzeProgram } from "./engine.js";
 import { acquireParser, releaseParser } from "./parser.js";
@@ -24,22 +25,27 @@ const frontendFor = (source: SourceFile) =>
 // fewest errors, among those whose prefilter says it could hold a finding.
 // Ties go to shell, the most common unlabeled code in a skill.
 const GUESSES: DataflowFrontend[] = [shellFrontend, pythonFrontend, javascriptFrontend, typescriptFrontend];
-async function guessFrontend(source: SourceFile): Promise<DataflowFrontend | undefined> {
+async function guessFrontend(source: SourceFile): Promise<{ frontend?: DataflowFrontend; tree?: Tree }> {
   const candidates = GUESSES.filter((f) => !f.mayFind || f.mayFind(source.text) || (f === shellFrontend && shellRulesMayMatch(source.text)));
-  if (candidates.length <= 1) return candidates[0];
-  let best: { frontend: DataflowFrontend; errors: number } | undefined;
+  if (candidates.length <= 1) return { frontend: candidates[0] };
+  // The winning parse is kept, so the dataflow pass does not parse the fence
+  // again. A clean parse wins at once: candidates are in tie-break order.
+  let best: { frontend: DataflowFrontend; errors: number; tree?: Tree } | undefined;
   for (const frontend of candidates) {
     const parser = await acquireParser(frontend.grammar);
     try {
-      const tree = parser.parse(source.text);
-      const errors = tree ? tree.rootNode.descendantsOfType("ERROR").length + (tree.rootNode.hasError ? 1 : 0) : Infinity;
-      tree?.delete();
-      if (!best || errors < best.errors) best = { frontend, errors };
+      const tree = parser.parse(source.text) ?? undefined;
+      const errors = tree ? (tree.rootNode.hasError ? 1 + tree.rootNode.descendantsOfType("ERROR").length : 0) : Infinity;
+      if (!best || errors < best.errors) {
+        best?.tree?.delete();
+        best = { frontend, errors, tree };
+      } else tree?.delete();
     } finally {
       releaseParser(frontend.grammar, parser);
     }
+    if (best?.errors === 0) break;
   }
-  return best?.frontend;
+  return best ? { frontend: best.frontend, tree: best.tree } : {};
 }
 
 export const DATAFLOW_TRUNCATED_TITLE = "Dataflow analysis truncated";
@@ -83,9 +89,13 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     const source = sources[index];
     // The guess parses the fence once per candidate grammar; that time counts.
     const guessing = performance.now();
-    const frontend = source.unlabeled ? await guessFrontend(source) : frontendFor(source);
+    const guess = source.unlabeled ? await guessFrontend(source) : { frontend: frontendFor(source) };
     if (source.unlabeled) remaining -= performance.now() - guessing;
-    if (!frontend) continue;
+    const frontend = guess.frontend;
+    // A tree from the guess is used below, or freed on any path that skips it.
+    let guessedTree: Tree | undefined = redone === source ? (guess.tree?.delete(), undefined) : guess.tree;
+    const dropGuess = () => { guessedTree?.delete(); guessedTree = undefined; };
+    if (!frontend) { dropGuess(); continue; }
     // Shapes read from the shell facts (facts/rules.ts), ahead of the
     // prefilter: `rm -rf ~/` names no sink the dataflow engine knows.
     if (frontend.grammar === "bash" && redone !== source) {
@@ -93,8 +103,8 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       findings.push(...shellRuleFindings(source));
     }
     // Most fenced snippets name no API a finding needs; parsing them is the bulk of the cost.
-    if (frontend.mayFind && !frontend.mayFind(source.text)) continue;
-    if (remaining <= 0 || budget.spent) { truncated = true; truncatedSource ??= source; break; }
+    if (frontend.mayFind && !frontend.mayFind(source.text)) { dropGuess(); continue; }
+    if (remaining <= 0 || budget.spent) { dropGuess(); truncated = true; truncatedSource ??= source; break; }
     // One-time WASM runtime and grammar loading happen outside the per-skill
     // analysis budget so a cold process does not silently truncate its first skill.
     if (frontend.grammar === "bash" || redone === source) await prepareShellFacts();
@@ -109,7 +119,8 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       // Cancel a parse that crosses the deadline, so one huge file cannot hold
       // the install hook past its budget. Returning true cancels (web-tree-sitter).
       const progressCallback = (() => budget.wallExpired()) as unknown as NonNullable<Parameters<typeof parser.parse>[2]>["progressCallback"];
-      tree = parser.parse(source.text, null, { progressCallback });
+      tree = guessedTree ?? parser.parse(source.text, null, { progressCallback });
+      guessedTree = undefined;
       if (!tree) { truncated = true; truncatedSource ??= source; break; }
       const program = frontend.lower(tree.rootNode, source, budget, state);
       findings.push(...analyzeProgram(program, frontend.specs, budget, state));

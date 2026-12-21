@@ -66,6 +66,11 @@ export function normalizeShell(source: SourceFile): NormalizedSource | undefined
     }
   }
   let text = lines.join("\n");
+  // Joining continuations needs no parse; rejoining split words does.
+  if (!splitsAWord(text)) {
+    if (!joined.size && !split.size) return undefined;
+    return { source: { ...source, text }, changedLines: new Set([...joined, ...split]), severeOnly: new Set([...joined].filter((line) => !split.has(line))) };
+  }
   const words: Word[] = [];
   for (const command of shellFacts(text).commands) {
     if (command.name) words.push(command.name);
