@@ -16,7 +16,8 @@ import { evaluateSkill, type Evaluation } from "./gate.js";
 //            shape (pipe-to-shell, download-and-run, encoded, ...); "ask" when
 //            ClawVet only could not read something, so a benign skill is never
 //            a dead end.
-// What it cannot judge it asks about: a write through a symlink, a skill too
+// In any permission mode but "default" an ask becomes a deny (see
+// ASKS_REACH_USER). What it cannot judge it asks about: a write through a symlink, a skill too
 // large to copy, a Bash command that writes into a skill folder, an edit that
 // removes ClawVet's own hook or turns hooks off, and any failure to judge.
 //
@@ -251,9 +252,19 @@ export async function judgeBash(command: string, cwd = process.cwd(), env: NodeJ
   return undefined;
 }
 
+// Claude Code passes the session's permission_mode to hooks. The docs say
+// what a hook's "ask" does in none of them, and that dontAsk denies anything
+// that would prompt (https://code.claude.com/docs/en/permission-modes). Only
+// in "default" is a question sure to reach the user, so in any other mode a
+// change ClawVet would ask about is refused instead, with the way forward.
+const ASKS_REACH_USER = new Set(["default"]);
+
 /** The hook's stdout for an agent, or undefined for nothing. */
-export function hookOutput(decision: PreToolDecision, agent: PreToolAgent): string | undefined {
+export function hookOutput(decision: PreToolDecision, agent: PreToolAgent, permissionMode?: string): string | undefined {
   if (!decision) return undefined;
+  if (agent === "claude" && "permissionDecision" in decision && decision.permissionDecision === "ask" && permissionMode !== undefined && !ASKS_REACH_USER.has(permissionMode)) {
+    decision = { permissionDecision: "deny", reason: `${decision.reason} In permission mode "${permissionMode}" ClawVet cannot be sure you see its question, so it refuses the change instead. Review it with \`clawvet scan\` and make the change in default mode if you accept it.`.slice(0, REASON_MAX + 300) };
+  }
   if ("additionalContext" in decision) return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: decision.additionalContext } });
   if (agent === "codex" && decision.permissionDecision === "ask") {
     return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: decision.reason } });
@@ -280,7 +291,8 @@ async function readStdin(): Promise<{ text: string; complete: boolean }> {
 
 export async function preToolHookCommand(options: { agent?: PreToolAgent } = {}): Promise<void> {
   const agent = options.agent ?? "claude";
-  const emit = (decision: PreToolDecision) => { const out = hookOutput(decision, agent); if (out) process.stdout.write(out + "\n"); };
+  let permissionMode: string | undefined;
+  const emit = (decision: PreToolDecision) => { const out = hookOutput(decision, agent, permissionMode); if (out) process.stdout.write(out + "\n"); };
   let input: { text: string; complete: boolean };
   try { input = await readStdin(); } catch { return; }
   if (!input.complete) {
@@ -289,8 +301,9 @@ export async function preToolHookCommand(options: { agent?: PreToolAgent } = {})
     if (lower.includes("skills") || lower.includes("settings") || lower.includes("hooks.json") || lower.includes("config.toml")) emit(ask("ClawVet could not read this tool call in full to judge it."));
     return;
   }
-  let payload: { tool_name?: unknown; tool_input?: unknown; cwd?: unknown };
+  let payload: { tool_name?: unknown; tool_input?: unknown; cwd?: unknown; permission_mode?: unknown };
   try { payload = JSON.parse(input.text); } catch { return; }
+  if (typeof payload.permission_mode === "string") permissionMode = payload.permission_mode;
   const tool = typeof payload.tool_name === "string" ? payload.tool_name : "";
   const toolInput = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input as Record<string, unknown> : undefined;
   if (!toolInput) return;

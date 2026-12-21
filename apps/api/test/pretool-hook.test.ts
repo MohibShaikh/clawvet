@@ -104,6 +104,19 @@ describe("PreToolUse skill gate", () => {
     expect(await judgeBash("git status", h, env)).toBeUndefined();
   });
 
+  it("refuses instead of asking when the permission mode may not show the question", () => {
+    const ask = { permissionDecision: "ask" as const, reason: "why" };
+    expect(JSON.parse(hookOutput(ask, "claude", "default")!).hookSpecificOutput.permissionDecision).toBe("ask");
+    for (const mode of ["bypassPermissions", "dontAsk", "auto", "acceptEdits", "plan"]) {
+      const out = JSON.parse(hookOutput(ask, "claude", mode)!).hookSpecificOutput;
+      expect(out.permissionDecision, mode).toBe("deny");
+      expect(out.permissionDecisionReason).toContain(mode);
+    }
+    // A deny stays a deny, and allow stays silent, in every mode.
+    expect(JSON.parse(hookOutput({ permissionDecision: "deny", reason: "x" }, "claude", "bypassPermissions")!).hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(hookOutput(undefined, "claude", "bypassPermissions")).toBeUndefined();
+  });
+
   it("speaks each agent's documented output", () => {
     const ask = { permissionDecision: "ask" as const, reason: "why" };
     expect(JSON.parse(hookOutput(ask, "claude")!)).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: "why" } });
