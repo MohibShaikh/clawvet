@@ -55,7 +55,9 @@ const LAUNCH_LINE = new RegExp([
   "|(?:^|[\\s;|&(=:])\\/(?:tmp|var\\/tmp|dev\\/shm)\\/\\S",
   `|\\balias\\s+${SHADOWED}=["']?[^"'\\n]{0,200}(?:;|&&|\\|)`,
   `|\\balias\\s+${SHADOWED}=["']?${HOME}\\/\\.`,
-  `|(?:^|[\\s;])(?:function\\s+${SHADOWED}\\s*(?:\\(\\))?|${SHADOWED}\\s*\\(\\))\\s*\\{`,
+  // Each branch takes its own whitespace before "{": a shared \\s* after an
+  // optional "()" was quadratic on "function sudo" and a run of spaces.
+  `|(?:^|[\\s;])(?:function\\s+${SHADOWED}(?:\\s*\\(\\))?|${SHADOWED}\\s*\\(\\))\\s*\\{`,
   // An interpreter, by name or full path and with any flags, running a script
   // file, or any file kept in a dot-directory of home.
   `|${COMMAND_AT}(?:[\\w./-]{0,100}\\/)?(?:python[23]?(?:\\.\\d{1,2})?|node|bash|sh|zsh|perl|ruby|deno|bun)(?:\\s+-{1,2}[\\w-]+){0,4}\\s+["']?` +

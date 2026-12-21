@@ -41,13 +41,10 @@ describe("regex safety — catastrophic backtracking", () => {
   // splits that run every possible way, which the repeats never exercise.
   type Shape = { label: string; build: (size: number) => string };
   function shapesFor(source: string): Shape[] {
-    const words = [
-      ...new Set(
-        source
-          .replace(/\\[sdwSbB]/g, " ")
-          .match(/[A-Za-z_][A-Za-z0-9_.+-]{1,}|https?:\/\/|\$\(|<!--/g) ?? [],
-      ),
-    ];
+    const sequence = source
+      .replace(/\\[sdwSbB]/g, " ")
+      .match(/[A-Za-z_][A-Za-z0-9_.+-]{1,}|https?:\/\/|\$\(|<!--/g) ?? [];
+    const words = [...new Set(sequence)];
     const repeat = (unit: string): Shape => ({ label: unit, build: (size) => unit.repeat(Math.ceil(size / unit.length)) });
     const shapes: Shape[] = [];
     for (const w of words) for (const sep of [" ", "", "/", "=", "(", "'", "."]) shapes.push(repeat(w + sep));
@@ -55,6 +52,12 @@ describe("regex safety — catastrophic backtracking", () => {
     for (const w of words) for (const space of [" ", " \t"]) {
       shapes.push({ label: `${w} + ${JSON.stringify(space)} run`, build: (size) => w + space.repeat(Math.ceil(size / space.length)) + "x" });
     }
+    // Two words as they follow each other in the source, then the run:
+    // "function sudo" + spaces reaches a \s* after an optional group, which
+    // one word alone never does.
+    const pairs = new Set<string>();
+    for (let i = 0; i + 1 < sequence.length; i++) pairs.add(`${sequence[i]} ${sequence[i + 1]}`);
+    for (const pair of pairs) shapes.push({ label: `${pair} + " " run`, build: (size) => pair + " ".repeat(size) + "x" });
     return shapes;
   }
 
