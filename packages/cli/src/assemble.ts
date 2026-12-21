@@ -4,7 +4,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { countNewlines, parseFences, type CodeLanguage } from "@clawvet/shared";
+import { countNewlines, parseFences } from "@clawvet/shared";
 import { inspectRuntimeCoverage } from "./runtime-coverage.js";
 import { RULES, type RuleId } from "./policy.js";
 
@@ -324,15 +324,6 @@ export interface BundleOptions {
  * never evidence that a skill is clean. No referenced program is executed.
  * If skillMd is omitted, read the entry file with the same bounded reader.
  */
-// The language the facts layer parses a bundled script as, by its extension.
-function codeLanguage(path: string): CodeLanguage | undefined {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".py") || lower.endsWith(".pyw")) return "python";
-  if ([".js", ".mjs", ".cjs", ".jsx"].some((ext) => lower.endsWith(ext))) return "javascript";
-  if ([".ts", ".mts", ".cts", ".tsx"].some((ext) => lower.endsWith(ext))) return "typescript";
-  return undefined;
-}
-
 export function assembleSkill(
   skillDir: string,
   skillMd?: string,
@@ -572,7 +563,7 @@ export function assembleSkill(
     const isMarkdown = MARKDOWN_FILE.test(source.path);
     const isCodeFile = CODE_FILE.test(source.path) || HTML_FILE.test(source.path);
     const isDataFile = DATA_FILE.test(source.path) && !RUNS_ON_INSTALL.test(source.path);
-    const runtime = inspectRuntimeCoverage(text, isMarkdown, 0, isCodeFile, isDataFile, codeLanguage(source.path));
+    const runtime = inspectRuntimeCoverage(text, isMarkdown, 0, isCodeFile, isDataFile);
     for (const problem of runtime.issues) issue(source.path, problem.rule, problem.line);
     unresolved ||= runtime.issues.some((problem) => UNRESOLVED.has(problem.rule));
     for (const download of runtime.downloads) downloads.push({ path: source.path, ...download, target: ownCopy(download.target, true) });

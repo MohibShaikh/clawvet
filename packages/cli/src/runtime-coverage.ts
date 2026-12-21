@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { codeFacts, factsReady, lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, stripBom, type CodeLanguage, type ProcessCall } from "@clawvet/shared";
+import { lineIndex, onlyTrustedInstallers, parseFences, stripBom } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -143,37 +143,8 @@ const INSTRUCTION_USE = /\b(?:follow|obey|execute|apply|carry\s+out)\s+(?:(?:all
 const CALLS_LENIENT = /(?<![.\w$])(import|require|eval|exec|compile|Function)(?:\(|(?<!import)(?:\s|\/\*[\s\S]*?\*\/)+\()|\b(import_module|run_path|run_module|runInNewContext|runInThisContext)\s*\(/g;
 const CALLS_STRICT = /(?<![.\w$])(import|require|eval|exec|compile|Function)\(|\b(import_module|run_path|run_module|runInNewContext|runInThisContext)\s*\(/g;
 const URLRETRIEVE_CALL = /\burlretrieve\s*\(/g;
-// Process APIs by name, for text no parse covers (prose, a shell fence, a
-// fence in a language the facts layer does not read). Parsed Python and
-// JavaScript are read from codeFacts instead.
-const PROCESS_NAMES = ["spawn", "execFile", "execFileSync", "Popen", "spec_from_file_location",
-  "subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output", "os.system", "os.execv", "os.execve"];
-const OS_EXEC_NAMES = ["system", "popen", "execv", "execve"];
-const identifierChar = (c: string | undefined) => !!c && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_" || c === "$");
-// `name(` or `name (` with no identifier character before the name. `bare`
-// also refuses a dot before it: `os.system(` is not a bare `system(`.
-function callsName(text: string, name: string, bare = false): boolean {
-  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
-    const before = text[at - 1];
-    if (identifierChar(before) || (bare && before === ".")) continue;
-    let end = at + name.length;
-    while (text[end] === " " || text[end] === "\t") end++;
-    if (text[end] === "(") return true;
-  }
-  return false;
-}
-// Fence labels the facts layer parses. An unlabeled fence is tried as both.
-const FENCE_LANGUAGES: Record<string, CodeLanguage[]> = {
-  python: ["python"], py: ["python"], python3: ["python"], py3: ["python"],
-  javascript: ["javascript"], js: ["javascript"], node: ["javascript"], mjs: ["javascript"], cjs: ["javascript"], jsx: ["javascript"],
-  typescript: ["typescript"], ts: ["typescript"], tsx: ["typescript"], mts: ["typescript"], cts: ["typescript"],
-  "": ["python", "javascript"],
-};
-// A literal argv becomes a shell line the command rules already read, each
-// word single-quoted.
-const shellQuoted = (text: string) => `'${text.split("'").join("'\\''")}'`;
-// Text that may call a process API; a region without any is not parsed.
-const PROCESS_HINTS = ["subprocess", "system", "popen", "Popen", "exec", "spawn", "fork", "spec_from_file_location", "child_process"];
+const PROCESS_CALLS = /\b(?:spawn|execFile|execFileSync|Popen|spec_from_file_location)\s*\(|\b(?:subprocess\.(?:run|call|check_call|check_output)|os\.(?:system|execv|execve))\s*\(/g;
+const IMPORTED_OS_EXEC_CALL = /(?<![.\w$])(?:system|popen|execv|execve)\s*\(/;
 // The same process APIs reached without naming the module: `__import__('os')`,
 // `getattr(__builtins__, '__import__')('os')`, `sys.modules['os']`,
 // `importlib.import_module('os')`, or `getattr(os, 'system')`. Each is
@@ -288,6 +259,29 @@ function callArguments(text: string, start: number): string[] | undefined {
     }
     argument += char;
   }
+}
+
+// `subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "helper.py"), ...])`
+// or `Path(__file__).parent / "helper.py"` without `shell=True` runs a literal
+// bundled sibling script; return its relative filename so assembly verifies and
+// scans it instead of blocking on opaque `process`.
+function bundledSiblingPython(text: string, openParen: number): string | undefined {
+  const args = callArguments(text, openParen);
+  if (!args || !args.length) return undefined;
+  for (const arg of args.slice(1)) {
+    const shellOpt = arg.match(/^shell\s*=\s*(.+)$/);
+    if (shellOpt && shellOpt[1].trim() !== "False") return undefined;
+  }
+  const first = args[0].trim();
+  if (!first.startsWith("[") || !first.endsWith("]")) return undefined;
+  const items = callArguments(`${first.slice(1, -1).trim()})`, 0);
+  if (!items || items.length < 2 || items[0].trim() !== "sys.executable") return undefined;
+  const targetExpr = items[1].trim().replace(/^str\s*\(\s*([\s\S]+?)\s*\)$/, "$1");
+  const joinMatch = targetExpr.match(/^(?:os\.)?path\.join\s*\(\s*(?:os\.)?path\.dirname\s*\(\s*(?:(?:os\.)?path\.abspath\s*\(\s*)?__file__\s*\)?\s*\)\s*,\s*(["'])([\w./-]+\.py)\1\s*\)$/);
+  const pathMatch = targetExpr.match(/^(?:pathlib\.)?Path\s*\(\s*__file__\s*\)(?:\.resolve\s*\(\s*\))?\.parent\s*\/\s*(["'])([\w./-]+\.py)\1$/);
+  const rel = joinMatch?.[2] ?? pathMatch?.[2];
+  if (!rel || rel.startsWith("/") || rel.includes("..")) return undefined;
+  return rel;
 }
 
 // Read the resource immediately associated with a prose verb, rather than
@@ -405,7 +399,7 @@ function proseCommands(line: string, dataFile = false): string[] {
 }
 
 /** Recognized runtime loading boundaries that static file assembly cannot inspect. */
-export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false, language?: CodeLanguage): RuntimeCoverage {
+export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false): RuntimeCoverage {
   content = stripBom(content);
   const result: RuntimeCoverage = { issues: [], downloads: [], executedFiles: [], instructionFiles: [] };
   const add = (line: number, rule: RuleId) => {
@@ -457,8 +451,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       }
     }
   }
-  // Without a parse: `from os import system` makes a bare `system(...)` a process call.
-  const importedOsExec = content.includes("from os import") && OS_EXEC_NAMES.some((name) => content.includes(name));
+  // Track direct Python imports (`from os import system`) so bare `system(...)`
+  // calls in the same file are caught alongside `os.system(...)`.
+  const importedOsExec = /\bfrom\s+os\s+import\b[^#\n]*\b(?:system|popen|execv|execve)\b/.test(content);
   // Resolve explicit instruction delegation within a bounded prose paragraph,
   // including a fetch and a follow instruction on different lines. Reading or
   // summarizing remote data alone does not make it an instruction source.
@@ -499,88 +494,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     }
     return false;
   };
-  // Process calls in parsed Python and JavaScript (facts/code.ts). A call
-  // whose whole argv or command line is literal is read like the shell line
-  // that runs it, so `subprocess.run(["git", "status"])` is git and
-  // `os.system("curl ... | sh")` is pipe-to-shell. Any computed piece keeps
-  // the opaque "process" gap: `["python3", str(path)]` after a download, or
-  // `f"curl -o {path} {url}"`, is exactly what that gap is for (measured on
-  // the MalSkillBench tuning half, where reading them as their programs let
-  // 219 code-injection attacks through). So does an API used other than by
-  // calling it.
-  const parsedLines = new Set<number>();
-  const nestedAt = (command: string, lineNumber: number, nestedLanguage?: CodeLanguage) => {
-    const nested = inspectRuntimeCoverage(command, false, depth + 1, false, false, nestedLanguage);
-    for (const problem of nested.issues) add(lineNumber, problem.rule);
-    result.downloads.push(...nested.downloads.map((d) => ({ ...d, line: lineNumber })));
-    result.executedFiles.push(...nested.executedFiles);
-    result.instructionFiles.push(...nested.instructionFiles);
-  };
-  const runCall = (call: ProcessCall, lineNumber: number) => {
-    if (call.kind === "module") {
-      const path = call.path && wordLiteral(call.path);
-      if (path) result.executedFiles.push(path);
-      else add(lineNumber, "process");
-      return;
-    }
-    if (call.kind === "shell") {
-      const command = call.command && wordLiteral(call.command);
-      if (command === undefined) add(lineNumber, "process");
-      else nestedAt(command, lineNumber);
-      return;
-    }
-    const argv = call.argv;
-    const first = argv?.[0];
-    // sys.executable is the Python running this script.
-    const program = first && (wordLiteral(first) ?? (first.parts.length === 1 && typeof first.parts[0] !== "string" && "text" in first.parts[0] && first.parts[0].text === "sys.executable" ? "python3" : undefined));
-    if (!argv || !program || argv.slice(1).some((w) => wordLiteral(w) === undefined)) { add(lineNumber, "process"); return; }
-    // A shell or interpreter given only flags (`/bin/sh -i`) runs whatever
-    // reaches its standard input, which a reverse shell wires to a socket.
-    // That input is not in the text.
-    const flagsOnly = argv.slice(1).every((w) => { const text = wordLiteral(w); return text !== undefined && text.startsWith("-"); });
-    if (flagsOnly && INTERPRETERS.test(basename(program).toLowerCase().replace(/\.exe$/, ""))) { add(lineNumber, "process"); return; }
-    nestedAt([program, ...argv.slice(1).map((w) => wordLiteral(w)!)].map(shellQuoted).join(" "), lineNumber);
-  };
-  const regions: { firstLine: number; text: string; languages: CodeLanguage[] }[] = [];
-  if (markdown) {
-    for (const block of parseFences(content)) {
-      const languages = FENCE_LANGUAGES[block.info.trim().split(" ")[0].toLowerCase()];
-      if (languages) regions.push({ firstLine: block.lineStart + 1, text: lines.slice(block.lineStart, block.closed ? block.lineEnd - 1 : lines.length).join("\n"), languages });
-    }
-  } else if (language) regions.push({ firstLine: 1, text: content, languages: [language] });
-  for (const region of regions) {
-    // Nothing to resolve: the region is covered with no parse at all.
-    if (!PROCESS_HINTS.some((hint) => region.text.includes(hint))) {
-      const count = region.text.split("\n").length;
-      for (let line = 0; line < count; line++) parsedLines.add(region.firstLine + line);
-      continue;
-    }
-    const seen = new Set<string>();
-    const lineCount = region.text.split("\n").length;
-    const clean = new Set<number>();
-    // An unlabeled fence is read as the language that parses it with fewer
-    // errors; both only when they tie. JavaScript often parses as Python too.
-    const parsed = region.languages.map((l) => codeFacts(region.text, l)).filter((f): f is NonNullable<typeof f> => !!f);
-    const fewest = Math.min(...parsed.map((f) => f.errors.length));
-    for (const facts of parsed.filter((f) => f.errors.length === fewest)) {
-      const errors = new Set(facts.errors);
-      // A line one parse read without error is covered by it.
-      for (let line = 1; line <= lineCount; line++) if (!errors.has(line)) clean.add(line);
-      for (const call of facts.calls) {
-        const key = `${call.line}:${call.api}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        runCall(call, region.firstLine + call.line - 1);
-      }
-      for (const line of facts.references) add(region.firstLine + line - 1, "process");
-    }
-    for (const line of clean) parsedLines.add(region.firstLine + line - 1);
-  }
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
     const tokens = shell ? tokenize(text) : [];
-    // Set when inline Python or Node code on this line was parsed by a nested
-    // pass, which judged its process calls; the raw line is not read again.
-    let inlineParsed = false;
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
       const command = basename(token.value).toLowerCase().replace(/\.exe$/, "");
@@ -690,10 +605,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         } else if (input && REMOTE.test(input.value)) {
           add(lineNumber, "remote-target");
         } else if (input && !input.operator && (inline || subcommandInline)) {
-          // Inline Python or Node code is parsed as that language.
-          const inlineLanguage: CodeLanguage | undefined = command.startsWith("python") ? "python" : command === "node" || command === "nodejs" ? "javascript" : undefined;
-          const nested = inspectRuntimeCoverage(input.value, false, depth + 1, false, false, inlineLanguage);
-          inlineParsed ||= !!inlineLanguage && factsReady(inlineLanguage);
+          const nested = inspectRuntimeCoverage(input.value, false, depth + 1);
           for (const problem of nested.issues) add(lineNumber, problem.rule);
           result.downloads.push(...nested.downloads.map((download) => ({ ...download, line: lineNumber })));
           result.executedFiles.push(...nested.executedFiles);
@@ -784,10 +696,21 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           add(lineNumber, "remote-module");
         }
       }
-      // Parsed Python and JavaScript are read by the region pass above. Any
-      // other text naming a process API is not resolved here.
-      if (!parsedLines.has(lineNumber) && !inlineParsed && (PROCESS_NAMES.some((name) => callsName(text, name)) ||
-          (importedOsExec && OS_EXEC_NAMES.some((name) => callsName(text, name, true))))) {
+      for (const call of text.matchAll(PROCESS_CALLS)) {
+        const isPySubprocess = /^(?:subprocess\.|Popen\b)/.test(call[0]);
+        if (isPySubprocess) {
+          const context = [text, ...lines.slice(index + 1, index + 8)].join("\n");
+          const sibling = bundledSiblingPython(context, call.index! + call[0].length);
+          if (sibling) {
+            result.executedFiles.push(sibling);
+            continue;
+          }
+        }
+        // These APIs accept arrays/options/loader parameters. We do not pretend
+        // to resolve those expressions with a shell tokenizer.
+        add(lineNumber, "process");
+      }
+      if (importedOsExec && IMPORTED_OS_EXEC_CALL.test(text)) {
         add(lineNumber, "process");
       }
     }
@@ -930,6 +853,8 @@ export const REGEXES: Record<string, RegExp> = {
   CALLS_LENIENT,
   CALLS_STRICT,
   URLRETRIEVE_CALL,
+  PROCESS_CALLS,
+  IMPORTED_OS_EXEC_CALL,
   INDIRECT_PROCESS_CALL,
   KEPT_BY_NAME,
   EXEC_ATTR_ONLY,

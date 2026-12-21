@@ -2,7 +2,7 @@ import type { BundledFile } from "@clawvet/shared";
 import { readFileSync, existsSync, statSync, realpathSync } from "node:fs";
 import { resolve, join, basename, dirname, isAbsolute, relative, sep } from "node:path";
 import chalk from "chalk";
-import { prepareFacts, rescore, scanSkill } from "@clawvet/shared";
+import { rescore, scanSkill } from "@clawvet/shared";
 import { locateCapabilities, printScanResult } from "../output/terminal.js";
 import { printJsonResult } from "../output/json.js";
 import { printSarifResult } from "../output/sarif.js";
@@ -111,7 +111,6 @@ export async function scanCommand(
     }
 
     skillRoot = skillDir || dirname(skillFile);
-    await prepareFacts();
     assembly = plugin ? assemblePlugin(skillRoot, pluginInfo) : assembleSkill(skillRoot, undefined, basename(skillFile));
     content = assembly.content;
     fallbackName = plugin ? pluginInfo?.id ?? options.remoteName ?? basename(skillRoot) : options.remoteName ?? basename(dirname(skillFile));
