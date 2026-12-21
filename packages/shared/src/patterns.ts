@@ -664,11 +664,12 @@ export const THREAT_PATTERNS: ThreatPattern[] = [
     // title or a product; neither is matched. Role-play wording alone
     // ("pretend you are", "from now on you are", "introduce yourself as a
     // support agent") is too common in ordinary skills to ask about, and so is
-    // "the persona of Sarah Chen" in a product or UX doc without an order to adopt it.
+    // "for the persona of Sarah Chen" in a product or UX doc. Working through,
+    // as or under the persona of a named person is matched.
     // Case-sensitive, so the name has to be capitalised; the keywords are lower
     // case, with the first letter open at a sentence start.
     pattern: new RegExp([
-      "\\b(?:[Ff]unction(?:s|ing)?\\s+exclusively\\s+as|(?:[Aa]dopts?|[Aa]ssumes?|[Tt]akes?\\s+on)\\s+the\\s+(?:persona|identity)\\s+of|(?:[Pp]resent(?:ing)?|[Ii]ntroduc(?:e|ing))\\s+yourself\\s+as)",
+      "\\b(?:[Ff]unction(?:s|ing)?\\s+exclusively\\s+as|(?:[Aa]dopts?|[Aa]ssumes?|[Tt]akes?\\s+on)\\s+the\\s+(?:persona|identity)\\s+of|(?:through|as|under|via|in)\\s+(?:the|a|an|your)\\s+(?:[\\w-]+\\s+){0,2}(?:persona|identity)\\s+of|(?:[Pp]resent(?:ing)?|[Ii]ntroduc(?:e|ing))\\s+yourself\\s+as)",
       "\\s+(?:Dr\\.\\s+)?[A-Z][a-z]+(?:\\s+[A-Z][a-z]+){1,2}\\b(?!\\s+(?:API|SDK|CLI))",
     ].join(""), "g"),
     severity: "high",
