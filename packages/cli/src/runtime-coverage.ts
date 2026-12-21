@@ -406,10 +406,13 @@ function proseCommands(line: string, dataFile = false): string[] {
 // Read only where a package source could be named: the gap this closes.
 const SOURCE_HINTS = ["install", "index-url", "find-links", "registry", "config set"];
 
+// `U=http...`, `U="http...` or `U='http...`: a URL set into a variable.
+const assignsUrl = (text: string) => ["=http", "=\"http", "='http"].some((m) => text.includes(m));
+
 function shellConstants(text: string): Map<string, string> {
   const consts = new Map<string, string>();
   // A package source held in a variable is a URL: no "://", nothing to read.
-  if (!text.includes("$") || !text.includes("=") || !text.includes("://") || !SOURCE_HINTS.some((h) => text.includes(h)) || !shellFactsReady()) return consts;
+  if (!assignsUrl(text) || !text.includes("$") || !SOURCE_HINTS.some((h) => text.includes(h)) || !shellFactsReady()) return consts;
   let facts;
   try { facts = shellFacts(text); } catch { return consts; }
   const seen = new Map<string, number>();
@@ -463,14 +466,25 @@ const PY_PROCESS_FUNCS: Record<string, string[]> = {
 function processAliases(content: string): { names: string[]; calls: string[] } {
   const names = new Set<string>();
   const calls = new Set<string>();
-  if (!content.includes("import")) return { names: [], calls: [] };
-  const lines = content.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i].split("#")[0].trim();
+  if (!content.includes("subprocess") && !content.includes("import os") && !content.includes("from os")) return { names: [], calls: [] };
+  // Only the lines holding "import": the rest of a large file is not split.
+  const importLines: string[] = [];
+  for (let at = content.indexOf("import"); at >= 0; at = content.indexOf("import", at + 6)) {
+    const start = content.lastIndexOf("\n", at) + 1;
+    let end = content.indexOf("\n", at);
+    let line = content.slice(start, end < 0 ? undefined : end);
     // `from x import (` continues to the closing parenthesis.
-    if (line.startsWith("from ") && line.includes("(") && !line.includes(")")) {
-      while (i + 1 < lines.length && !line.includes(")") && line.length < 4096) line += " " + lines[++i].split("#")[0].trim();
+    while (line.includes("(") && !line.split("#")[0].includes(")") && end >= 0 && line.length < 4096) {
+      const next = content.indexOf("\n", end + 1);
+      line += " " + content.slice(end + 1, next < 0 ? undefined : next);
+      end = next;
     }
+    importLines.push(line.split("\n").map((l) => l.split("#")[0]).join(" "));
+    if (end < 0) break;
+    at = Math.max(at, end - 6);
+  }
+  for (const raw of importLines) {
+    const line = raw.trim().split("\t").join(" ");
     const words = line.split(" ").filter(Boolean);
     if (words[0] === "from" && PY_PROCESS_FUNCS[words[1]] && words[2] === "import") {
       const funcs = PY_PROCESS_FUNCS[words[1]];
@@ -537,8 +551,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
   }
   // The shell code of this file, for constants: shell and unlabeled fences in
   // markdown, the whole text of a shell script.
-  const shellCode = markdown
-    ? parseFences(content).filter((b) => b.info === "" || SHELL_FENCE.test(b.info)).map((b) => b.content).join("\n")
+  // Read once, at the top level, and only when the file sets a URL into a variable.
+  const shellCode = depth > 0 || !assignsUrl(content) ? ""
+    : markdown ? parseFences(content).filter((b) => b.info === "" || SHELL_FENCE.test(b.info)).map((b) => b.content).join("\n")
     : code || dataFile ? "" : content;
   const consts = shellConstants(shellCode);
   let heredoc: string | undefined;

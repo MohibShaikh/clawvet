@@ -15,6 +15,7 @@ export interface NormalizedSource {
 }
 
 const QUOTES = new Set(["'", '"']);
+const isAlnum = (c: string | undefined) => !!c && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9"));
 const isWordChar = (c: string | undefined) => !!c && c !== " " && c !== "\t" && c !== "\n" && c !== ";" && c !== "|" && c !== "&" && c !== "(" && c !== ")" && c !== "<" && c !== ">";
 
 // Worth a parse: a quote or a backslash between two word characters, a
@@ -26,7 +27,9 @@ function splitsAWord(text: string): boolean {
     const next = text[i + 1];
     if (c === "\\" && isWordChar(next) && !QUOTES.has(next) && next !== "\\") return true;
     if (QUOTES.has(c) && next === c && (isWordChar(text[i - 1]) && !QUOTES.has(text[i - 1]) || isWordChar(text[i + 2]) && !QUOTES.has(text[i + 2]))) return true;
-    if (i > 0 && QUOTES.has(c) && isWordChar(text[i - 1]) && !QUOTES.has(text[i - 1]) && isWordChar(next)) return true;
+    // A quote between two letters or digits splits a word (`c"ur"l`); after
+    // `=`, `-` or `/` it only opens a value (`key="value"`, `--x='y'`).
+    if (i > 0 && QUOTES.has(c) && isAlnum(text[i - 1]) && isAlnum(next)) return true;
   }
   return false;
 }
