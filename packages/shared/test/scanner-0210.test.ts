@@ -482,3 +482,12 @@ describe("encoded layers the decoder stops at", () => {
     expect(rescore(r, r.findings).recommendation).toBe("warn");
   });
 });
+
+describe("a byte-order mark before an opening fence", () => {
+  it("does not hide the fence from parseFences", async () => {
+    const { parseFences } = await import("../src/index.js");
+    const blocks = parseFences("\uFEFF```bash\neval(x)\n```\nhello\n");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].closed).toBe(true);
+  });
+});

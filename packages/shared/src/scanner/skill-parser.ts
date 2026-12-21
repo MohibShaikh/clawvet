@@ -161,7 +161,9 @@ export function parseFences(content: string, precomputedLines?: string[]): (Code
   if (!content.includes("```") && !content.includes("~~~")) return [];
   const rawLines = precomputedLines ?? content.split("\n");
   const hasCR = content.includes("\r");
-  const lines = hasCR ? rawLines.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l)) : rawLines;
+  let lines = hasCR ? rawLines.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l)) : rawLines;
+  // A byte-order mark ahead of an opening fence on line 1 hid the fence.
+  if (lines[0]?.charCodeAt(0) === 0xfeff) lines = [lines[0].slice(1), ...lines.slice(1)];
   const blocks: (CodeBlock & { info: string; closed: boolean })[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];

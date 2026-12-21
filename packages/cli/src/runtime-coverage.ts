@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { lineIndex, onlyTrustedInstallers, parseFences } from "@clawvet/shared";
+import { lineIndex, onlyTrustedInstallers, parseFences, stripBom } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -347,6 +347,7 @@ function proseCommands(line: string, dataFile = false): string[] {
 
 /** Recognized runtime loading boundaries that static file assembly cannot inspect. */
 export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false): RuntimeCoverage {
+  content = stripBom(content);
   const result: RuntimeCoverage = { issues: [], downloads: [], executedFiles: [], instructionFiles: [] };
   const add = (line: number, rule: RuleId) => {
     const reason = RULES[rule].message;

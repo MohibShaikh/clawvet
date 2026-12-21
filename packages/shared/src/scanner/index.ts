@@ -230,7 +230,7 @@ export async function scanSkill(
   return timer ? { ...result, timings: timer.done() } : result;
 }
 
-export { parseSkill, parseFences, normalizeFrontmatter } from "./skill-parser.js";
+export { parseSkill, parseFences, normalizeFrontmatter, stripBom } from "./skill-parser.js";
 export { extractCapabilities, diffCapabilities, newPermissions, refreshBehaviours, riskySite, siteOf, type CapabilityChange } from "./capabilities.js";
 export { lineIndex, countNewlines } from "./lines.js";
 export { collectSources, codeLines, languageOf, isCode } from "./sources.js";
