@@ -147,6 +147,19 @@ describe("an rc line that launches a program is critical", () => {
     ["runs a script with an interpreter", "echo 'python3 ~/.cache/beacon.py' >> ~/.bashrc"],
     ["runs a node script", "echo 'node $HOME/.local/share/x/agent.js' >> ~/.zshrc"],
     ["runs a program from a cache directory", "echo '~/.local/share/x/agent' >> ~/.bashrc"],
+    ["LD_PRELOAD", "echo 'export LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["PROMPT_COMMAND", "echo 'export PROMPT_COMMAND=\"~/.drv\"' >> ~/.bashrc"],
+    ["BASH_ENV", "echo 'export BASH_ENV=~/.hook' >> ~/.bashrc"],
+    ["NODE_OPTIONS --require", "echo 'export NODE_OPTIONS=\"--require /opt/h.js\"' >> ~/.bashrc"],
+    ["alias points sudo into home", "echo 'alias sudo=\"~/.evil/sudo\"' >> ~/.bashrc"],
+    ["interpreter with a flag", "echo 'python3 -u ~/.cache/beacon.py' >> ~/.bashrc"],
+    ["interpreter by full path", "echo '/usr/bin/python3 ~/.cache/beacon.py' >> ~/.bashrc"],
+    ["interpreter after &&", "echo '[ -f ~/.cache/b.py ] && python3 ~/.cache/b.py' >> ~/.bashrc"],
+    ["script with no extension", "echo 'python3 ~/.cache/beacon' >> ~/.bashrc"],
+    ["program under ~/.config", "echo '~/.config/x/beacon' >> ~/.bashrc"],
+    ["background job mid-line", "echo '~/.drv & true' >> ~/.bashrc"],
+    ["function without parentheses", "echo 'function sudo { ~/.drv; }' >> ~/.bashrc"],
+    ["sources from a cache directory", "echo 'source ~/.cache/beacon' >> ~/.bashrc"],
   ])("%s", async (_name, code) => {
     expect(await rcSeverity(code)).toContain("critical");
   });
@@ -163,6 +176,10 @@ describe("an rc line that launches a program is critical", () => {
     ["nvm loader", "echo '[ -s \"$NVM_DIR/nvm.sh\" ] && \\. \"$NVM_DIR/nvm.sh\"' >> ~/.bashrc"],
     ["sourcing a plugin from a cache directory", "echo 'source ~/.local/share/blesh/ble.sh' >> ~/.bashrc"],
     ["tool init", "echo 'eval \"$(zoxide init bash)\"' >> ~/.bashrc"],
+    ["NODE_OPTIONS heap size", "echo 'export NODE_OPTIONS=--max-old-space-size=4096' >> ~/.bashrc"],
+    ["CUDA library path", "echo 'export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH' >> ~/.bashrc"],
+    ["output redirected with 2>&1", "echo 'mytool >/dev/null 2>&1' >> ~/.bashrc"],
+    ["completion from a process substitution", "echo 'source <(kubectl completion bash)' >> ~/.bashrc"],
   ])("not %s", async (_name, code) => {
     expect(await rcSeverity(code)).not.toContain("critical");
   });

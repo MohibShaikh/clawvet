@@ -35,18 +35,40 @@ const LOGIN_KEYS = /(?:^|\/)\.ssh\/authorized_keys2?$/i;
 // none of those background a job, chain behind a system command's name, or
 // run a script of their own.
 const SHADOWED = "(?:sudo|su|ssh|scp|ls|cd|cat|cp|mv|rm|git|curl|wget|python3?|pip3?|npm|node|docker|kubectl)";
+// Environment variables that make the shell or a runtime load code: a
+// preload library, a command run at every prompt or non-interactive shell, a
+// startup script. NODE_OPTIONS, RUBYOPT and PERL5OPT only with a flag that
+// loads a module (`--max-old-space-size` is ordinary). LD_LIBRARY_PATH and
+// PYTHONPATH are left out: CUDA and Python setups write them.
+const LOADER_ENV = String.raw`(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|GIT_SSH_COMMAND)=` +
+  String.raw`|NODE_OPTIONS=[^\n]{0,200}?(?:--require|--import|--loader|--experimental-loader|(?:^|[\s"'=])-r\b)` +
+  String.raw`|RUBYOPT=[^\n]{0,200}?(?:^|[\s"'=])-r|PERL5OPT=[^\n]{0,200}?(?:^|[\s"'=])-M`;
+// A command position: the start of the line, or after ; && || | ( or `then`.
+// Each branch takes its own whitespace: `\s+` next to a shared `\s*` was
+// quadratic on a long run of spaces after "then".
+const COMMAND_AT = String.raw`(?:^\s*|[;&|(]\s*|\bthen\s+)`;
+const HOME = String.raw`(?:~|\$HOME|\$\{HOME\})`;
 const LAUNCH_LINE = new RegExp([
-  "(?:^|[^&])&\\s*(?:\\)\\s*)?(?:#.*)?$",
+  // A job sent to the background anywhere on the line; not &&, 2>&1 or &>.
+  "(?:^|[^&>])&(?![&>])",
   "|(?:^|[\\s;|&(])(?:nohup|setsid|disown)\\b",
   "|(?:^|[\\s;|&(=:])\\/(?:tmp|var\\/tmp|dev\\/shm)\\/\\S",
   `|\\balias\\s+${SHADOWED}=["']?[^"'\\n]{0,200}(?:;|&&|\\|)`,
-  `|(?:^|[\\s;])(?:function\\s+)?${SHADOWED}\\s*\\(\\)\\s*\\{`,
-  "|^\\s*\\(?\\s*(?:python[23]?|node|bash|sh|zsh|perl|ruby|deno|bun)\\s+[\"']?(?:~|\\$HOME|\\$\\{HOME\\}|\\.{1,2})?\\/[^\\s\"';|&]{1,200}\\.(?:py|js|mjs|cjs|sh|pl|rb|ts)\\b",
-  "|^\\s*[\"']?(?:~|\\$HOME|\\$\\{HOME\\})\\/\\.(?:cache|local\\/share)\\/\\S",
+  `|\\balias\\s+${SHADOWED}=["']?${HOME}\\/\\.`,
+  `|(?:^|[\\s;])(?:function\\s+${SHADOWED}\\s*(?:\\(\\))?|${SHADOWED}\\s*\\(\\))\\s*\\{`,
+  // An interpreter, by name or full path and with any flags, running a script
+  // file, or any file kept in a dot-directory of home.
+  `|${COMMAND_AT}(?:[\\w./-]{0,100}\\/)?(?:python[23]?(?:\\.\\d{1,2})?|node|bash|sh|zsh|perl|ruby|deno|bun)(?:\\s+-{1,2}[\\w-]+){0,4}\\s+["']?` +
+    `(?:(?:${HOME}|\\.{1,2})?\\/[^\\s"';|&]{1,200}\\.(?:py|js|mjs|cjs|sh|pl|rb|ts)\\b|${HOME}\\/\\.[^\\s"';|&]{1,200})`,
+  `|${COMMAND_AT}["']?${HOME}\\/\\.(?:cache|local\\/share|config\\/[^\\s"';|&\\/]{1,100})\\/[^\\s"';|&]`,
+  // Sourcing from a cache directory; not ~/.local/share, where shell plugins
+  // such as ble.sh live.
+  `|${COMMAND_AT}(?:source|\\.)\\s+["']?${HOME}\\/\\.cache\\/`,
+  `|${COMMAND_AT}(?:export\\s+)?(?:${LOADER_ENV})`,
 ].join(""));
-// A comment, or an export that is not PATH, only sets a value: "export
-// TMPDIR=/tmp/mytool" points at /tmp without running anything from it.
-const QUIET_RC_LINE = /^\s*(?:#.*|export\s+(?!PATH=)[A-Za-z_]\w*=[^;&|`$()]*)$/;
+// A comment, or an export that is not PATH or a loader variable, only sets a
+// value: "export TMPDIR=/tmp/mytool" points at /tmp without running anything.
+const QUIET_RC_LINE = new RegExp(String.raw`^\s*(?:#.*|export\s+(?!PATH=)(?!(?:${LOADER_ENV}))[A-Za-z_]\w*=[^;&|` + "`" + String.raw`$()]*)$`);
 const READER_COMMAND = /^(?:cat|head|tail|base64|xxd|type)$/;
 // Literal text that ends in a registrable domain: "<label>.<tld>".
 const FIXED_DOMAIN = /\.[a-z0-9-]+\.[a-z]{2,}\.?$/i;
