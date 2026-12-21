@@ -2,7 +2,7 @@ import { checkApproval } from "../review.js";
 import { existsSync, lstatSync, statSync, realpathSync } from "node:fs";
 import { join, basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { diffCapabilities, newPermissions, rescore, scanSkill } from "@clawvet/shared";
+import { diffCapabilities, newPermissions, prepareFacts, rescore, scanSkill } from "@clawvet/shared";
 import type { Capability, Finding, Recommendation } from "@clawvet/shared";
 import { describePermission, locateCapabilities } from "../capabilities.js";
 import { ledgerDir, ledgerKey, pluginLedgerKey, readEntry, writeEntry } from "../ledger.js";
@@ -646,6 +646,8 @@ export async function evaluateSkill(
   let judgment: SemanticJudgment | undefined;
   try {
     if (lstatSync(skillDir).isSymbolicLink()) return block("ClawVet gate refuses a staged source that is a symlink.");
+    // Assembly reads bundled scripts with parsers that must be loaded first.
+    await prepareFacts();
     const assembling = Date.now();
     assembly = plugin ? assemblePlugin(skillDir) : assembleSkill(skillDir, undefined, options.entryFile ?? "SKILL.md");
     // The scan takes up to about 2.6 times as long as assembly (measured on

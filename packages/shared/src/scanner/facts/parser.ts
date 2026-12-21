@@ -1,42 +1,65 @@
 import type { Parser, Tree } from "web-tree-sitter";
 import { configGeneration, createParser } from "../dataflow/parser.js";
 
-// The facts layer parses text the dataflow engine has already resolved (a
-// string a script writes into a startup file, an alias body, an `sh -c`
-// argument). The engine is synchronous, so the bash parser is made ready
-// before the engine needs it: analyzeDataflow awaits prepareShellFacts().
-// Parsing is synchronous too, so nested parses run one after another and two
-// scans in one process never share the parser at the same moment.
+// The facts layer parses text that synchronous code needs read: a string the
+// dataflow engine saw written into a startup file, or a script the CLI's
+// coverage pass inspects while assembling a skill. Loading a grammar is
+// asynchronous, so callers prepare the grammars first (prepareFacts) and the
+// parse itself is synchronous. Two scans in one process never share a parser
+// at the same moment, and nested parses run one after another.
 
-let ready: { parser: Parser; generation: number } | undefined;
-let loading: { promise: Promise<void>; generation: number } | undefined;
+export type FactsGrammar = "bash" | "python" | "javascript" | "typescript";
+export const ALL_GRAMMARS: readonly FactsGrammar[] = ["bash", "python", "javascript", "typescript"];
 
-/** Thrown when the engine needs a parse and no one prepared the parser. */
+const ready = new Map<FactsGrammar, { parser: Parser; generation: number }>();
+const loading = new Map<FactsGrammar, { promise: Promise<void>; generation: number }>();
+
+/** Thrown when a parse is needed and no one prepared that grammar. */
 export class ShellFactsUnavailable extends Error {
-  constructor() { super("shell facts parser not prepared; await prepareShellFacts() first"); this.name = "ShellFactsUnavailable"; }
+  constructor(grammar: FactsGrammar = "bash") { super(`${grammar} facts parser not prepared; await prepareFacts() first`); this.name = "ShellFactsUnavailable"; }
+}
+
+function prepareOne(grammar: FactsGrammar): Promise<void> {
+  const generation = configGeneration();
+  if (ready.get(grammar)?.generation === generation) return Promise.resolve();
+  // Concurrent callers for one configuration share one load.
+  const pending = loading.get(grammar);
+  if (pending?.generation === generation) return pending.promise;
+  const promise = createParser(grammar).then((parser) => {
+    // configureDataflowParser ran while this loaded: the parser belongs to
+    // the old configuration, and the caller tries again under the new one.
+    if (configGeneration() !== generation) { parser.delete(); return prepareOne(grammar); }
+    const old = ready.get(grammar);
+    ready.set(grammar, { parser, generation });
+    try { old?.parser.delete(); } catch { /* an old configuration's parser may already be gone */ }
+  }).finally(() => { if (loading.get(grammar)?.promise === promise) loading.delete(grammar); });
+  loading.set(grammar, { promise, generation });
+  return promise;
+}
+
+/** Make the named grammars (all by default) ready for synchronous parsing. */
+export async function prepareFacts(grammars: readonly FactsGrammar[] = ALL_GRAMMARS): Promise<void> {
+  await Promise.all(grammars.map(prepareOne));
 }
 
 export function prepareShellFacts(): Promise<void> {
-  const generation = configGeneration();
-  if (ready?.generation === generation) return Promise.resolve();
-  // Concurrent callers for one configuration share one load.
-  if (loading?.generation === generation) return loading.promise;
-  const promise = createParser("bash").then((parser) => {
-    // configureDataflowParser ran while this loaded: the parser belongs to
-    // the old configuration, and the caller tries again under the new one.
-    if (configGeneration() !== generation) { parser.delete(); return prepareShellFacts(); }
-    const old = ready;
-    ready = { parser, generation };
-    try { old?.parser.delete(); } catch { /* an old configuration's parser may already be gone */ }
-  }).finally(() => { if (loading?.promise === promise) loading = undefined; });
-  loading = { promise, generation };
-  return promise;
+  return prepareFacts(["bash"]);
+}
+
+export function factsReady(grammar: FactsGrammar): boolean {
+  return ready.get(grammar)?.generation === configGeneration();
+}
+
+/** Parse `text` with a prepared grammar. The caller deletes the tree. */
+export function parseWith(grammar: FactsGrammar, text: string): Tree {
+  const entry = ready.get(grammar);
+  if (!entry || entry.generation !== configGeneration()) throw new ShellFactsUnavailable(grammar);
+  const tree = entry.parser.parse(text);
+  if (!tree) throw new Error(`${grammar} parse returned no tree`);
+  return tree;
 }
 
 /** Parse `text` as bash. The caller deletes the tree. */
 export function parseShell(text: string): Tree {
-  if (!ready || ready.generation !== configGeneration()) throw new ShellFactsUnavailable();
-  const tree = ready.parser.parse(text);
-  if (!tree) throw new Error("bash parse returned no tree");
-  return tree;
+  return parseWith("bash", text);
 }
