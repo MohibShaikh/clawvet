@@ -20,6 +20,28 @@ const frontends: Partial<Record<SourceFile["language"], DataflowFrontend>> = {
 const frontendFor = (source: SourceFile) =>
   source.language === "typescript" && /\.tsx$/i.test(source.path) ? tsxFrontend : frontends[source.language];
 
+// An unlabeled fence is read as the language whose grammar parses it with the
+// fewest errors, among those whose prefilter says it could hold a finding.
+// Ties go to shell, the most common unlabeled code in a skill.
+const GUESSES: DataflowFrontend[] = [shellFrontend, pythonFrontend, javascriptFrontend];
+async function guessFrontend(source: SourceFile): Promise<DataflowFrontend | undefined> {
+  const candidates = GUESSES.filter((f) => !f.mayFind || f.mayFind(source.text));
+  if (candidates.length <= 1) return candidates[0];
+  let best: { frontend: DataflowFrontend; errors: number } | undefined;
+  for (const frontend of candidates) {
+    const parser = await acquireParser(frontend.grammar);
+    try {
+      const tree = parser.parse(source.text);
+      const errors = tree ? tree.rootNode.descendantsOfType("ERROR").length + (tree.rootNode.hasError ? 1 : 0) : Infinity;
+      tree?.delete();
+      if (!best || errors < best.errors) best = { frontend, errors };
+    } finally {
+      releaseParser(frontend.grammar, parser);
+    }
+  }
+  return best?.frontend;
+}
+
 export const DATAFLOW_TRUNCATED_TITLE = "Dataflow analysis truncated";
 /** Every file was analysed, but a solver precision cap merged or dropped some flows. Large ordinary code hits this. */
 export const DATAFLOW_IMPRECISE_TITLE = "Dataflow analysis imprecise";
@@ -59,7 +81,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
   let redone: SourceFile | undefined;
   for (let index = 0; index < sources.length; index++) {
     const source = sources[index];
-    const frontend = frontendFor(source);
+    const frontend = source.unlabeled ? await guessFrontend(source) : frontendFor(source);
     if (!frontend) continue;
     // Shapes read from the shell facts (facts/rules.ts), ahead of the
     // prefilter: `rm -rf ~/` names no sink the dataflow engine knows.

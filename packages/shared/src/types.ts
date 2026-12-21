@@ -137,6 +137,8 @@ export interface SourceFile {
   endLine: number;
   /** A fenced block in a markdown file: text the agent reads, comments included. */
   fence?: boolean;
+  /** A fence with no language label; dataflow reads it as the language that parses it best. */
+  unlabeled?: boolean;
 }
 
 export interface CodeBlock {
