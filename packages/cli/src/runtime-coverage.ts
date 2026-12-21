@@ -763,6 +763,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
 // (apps/api/test/regex-safety.test.ts).
 export const REGEXES: Record<string, RegExp> = {
   INTERPRETERS,
+  SOURCE_ENV,
   DATA_EXTENSION,
   INSTALLER_EXTENSION,
   PIPE_TO_INTERPRETER,

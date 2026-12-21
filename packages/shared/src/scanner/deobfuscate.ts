@@ -569,6 +569,7 @@ export function analyzeDeobfuscatedStatic(
 // (apps/api/test/regex-safety.test.ts).
 export const REGEXES: Record<string, RegExp> = {
   SENSITIVE_DECODED_TOKEN,
+  MODULE_CALL_BEFORE,
   SHELL_B64_PIPE,
   SHELL_B64_HERESTR,
   JS_BUFFER_B64,
