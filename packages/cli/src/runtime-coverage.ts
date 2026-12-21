@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { codeFacts, factsReady, lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, stripBom, type CodeLanguage, type ProcessCall, type Word } from "@clawvet/shared";
+import { codeFacts, factsReady, lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, stripBom, type CodeLanguage, type ProcessCall } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -169,12 +169,11 @@ const FENCE_LANGUAGES: Record<string, CodeLanguage[]> = {
   typescript: ["typescript"], ts: ["typescript"], tsx: ["typescript"], mts: ["typescript"], cts: ["typescript"],
   "": ["python", "javascript"],
 };
-// A resolved argv becomes a shell line the command rules already read: literal
-// pieces single-quoted, unknown pieces as a variable, which the tokenizer
-// marks dynamic.
-const DYNAMIC_WORD = '"$CLAWVET_DYNAMIC"';
-const shellQuoted = (w: Word) => w.parts.map((p) => (typeof p === "string" ? `'${p.split("'").join("'\\''")}'` : DYNAMIC_WORD)).join("") || "''";
-const shellText = (w: Word) => w.parts.map((p) => (typeof p === "string" ? p : DYNAMIC_WORD)).join("");
+// A literal argv becomes a shell line the command rules already read, each
+// word single-quoted.
+const shellQuoted = (text: string) => `'${text.split("'").join("'\\''")}'`;
+// Text that may call a process API; a region without any is not parsed.
+const PROCESS_HINTS = ["subprocess", "system", "popen", "Popen", "exec", "spawn", "fork", "spec_from_file_location", "child_process"];
 // The same process APIs reached without naming the module: `__import__('os')`,
 // `getattr(__builtins__, '__import__')('os')`, `sys.modules['os']`,
 // `importlib.import_module('os')`, or `getattr(os, 'system')`. Each is
@@ -501,10 +500,14 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     return false;
   };
   // Process calls in parsed Python and JavaScript (facts/code.ts). A call
-  // whose program the text gives is read like a shell line running it, so
-  // `subprocess.run(["git", "status"])` is git and `["curl", url, "-o", f]` is
-  // a download. Only an unknown program, or the API used other than by
-  // calling it, stays the opaque "process" gap.
+  // whose whole argv or command line is literal is read like the shell line
+  // that runs it, so `subprocess.run(["git", "status"])` is git and
+  // `os.system("curl ... | sh")` is pipe-to-shell. Any computed piece keeps
+  // the opaque "process" gap: `["python3", str(path)]` after a download, or
+  // `f"curl -o {path} {url}"`, is exactly what that gap is for (measured on
+  // the MalSkillBench tuning half, where reading them as their programs let
+  // 219 code-injection attacks through). So does an API used other than by
+  // calling it.
   const parsedLines = new Set<number>();
   const nestedAt = (command: string, lineNumber: number, nestedLanguage?: CodeLanguage) => {
     const nested = inspectRuntimeCoverage(command, false, depth + 1, false, false, nestedLanguage);
@@ -521,21 +524,22 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       return;
     }
     if (call.kind === "shell") {
-      if (!call.command?.parts.some((p) => typeof p === "string")) add(lineNumber, "process");
-      else nestedAt(shellText(call.command), lineNumber);
+      const command = call.command && wordLiteral(call.command);
+      if (command === undefined) add(lineNumber, "process");
+      else nestedAt(command, lineNumber);
       return;
     }
     const argv = call.argv;
     const first = argv?.[0];
     // sys.executable is the Python running this script.
     const program = first && (wordLiteral(first) ?? (first.parts.length === 1 && typeof first.parts[0] !== "string" && "text" in first.parts[0] && first.parts[0].text === "sys.executable" ? "python3" : undefined));
-    if (!argv || !program) { add(lineNumber, "process"); return; }
+    if (!argv || !program || argv.slice(1).some((w) => wordLiteral(w) === undefined)) { add(lineNumber, "process"); return; }
     // A shell or interpreter given only flags (`/bin/sh -i`) runs whatever
     // reaches its standard input, which a reverse shell wires to a socket.
     // That input is not in the text.
     const flagsOnly = argv.slice(1).every((w) => { const text = wordLiteral(w); return text !== undefined && text.startsWith("-"); });
     if (flagsOnly && INTERPRETERS.test(basename(program).toLowerCase().replace(/\.exe$/, ""))) { add(lineNumber, "process"); return; }
-    nestedAt([`'${program.split("'").join("'\\''")}'`, ...argv.slice(1).map(shellQuoted)].join(" "), lineNumber);
+    nestedAt([program, ...argv.slice(1).map((w) => wordLiteral(w)!)].map(shellQuoted).join(" "), lineNumber);
   };
   const regions: { firstLine: number; text: string; languages: CodeLanguage[] }[] = [];
   if (markdown) {
@@ -545,6 +549,12 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     }
   } else if (language) regions.push({ firstLine: 1, text: content, languages: [language] });
   for (const region of regions) {
+    // Nothing to resolve: the region is covered with no parse at all.
+    if (!PROCESS_HINTS.some((hint) => region.text.includes(hint))) {
+      const count = region.text.split("\n").length;
+      for (let line = 0; line < count; line++) parsedLines.add(region.firstLine + line);
+      continue;
+    }
     const seen = new Set<string>();
     const lineCount = region.text.split("\n").length;
     const clean = new Set<number>();
