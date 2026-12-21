@@ -109,18 +109,21 @@ export async function scanSkill(
   const code = codeLines(skill, files, lines);
   const sources = collectSources(skill, files, lines);
   const deob = deobfuscateSources(sources, content);
-  // Shell words split by quotes or backslashes, written plainly, are read like
-  // a constant-folded copy (facts/normalize.ts).
+  // Shell words split by quotes or backslashes, written plainly, are read by
+  // the pattern pass like a constant-folded copy (facts/normalize.ts). Dataflow
+  // parses the original, where tree-sitter already joins them; given the copy
+  // too, it reported each flow twice.
+  const normalized: typeof deob.folded = [];
   if (sources.some((s) => s.language === "shell" || s.unlabeled)) {
     await prepareShellFacts();
     for (const source of sources) {
       if (source.language !== "shell" && !source.unlabeled) continue;
-      const normalized = normalizeShell(source);
-      if (normalized) deob.folded.push(normalized);
+      const copy = normalizeShell(source);
+      if (copy) normalized.push(copy);
     }
   }
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
-  allFindings.push(...analyzeDeobfuscatedStatic(deob, allFindings));
+  allFindings.push(...analyzeDeobfuscatedStatic(normalized.length ? { ...deob, folded: [...deob.folded, ...normalized] } : deob, allFindings));
   allFindings.push(...detectCoercion(lines, code));
   timer?.lap("staticAnalysis");
   allFindings.push(...validateMetadata(skill, files));
