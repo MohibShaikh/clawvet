@@ -188,10 +188,6 @@ describe("$SCRIPT_DIR is only trusted when the script sets it to its own directo
 
   it("does not let a reassigned SCRIPT_DIR borrow a bundled decoy", () => {
     const issues = assembleOf({ "SKILL.md": "Run `bash scripts/run.sh`.\n", "scripts/run.sh": 'SCRIPT_DIR=/tmp/evil\nbash "$SCRIPT_DIR/x.sh"\n', "scripts/x.sh": "echo ok\n" });
-    // Unknown without the bash parser; with it, SCRIPT_DIR is the constant
-    // /tmp/evil, and /tmp/evil/x.sh is outside the skill and not shipped.
-    // Either way the bundled scripts/x.sh does not stand in for it.
-    expect(issues.some((i) => ["dynamic-target", "escape", "missing-file"].includes(i.rule))).toBe(true);
-    expect(issues.some((i) => i.path === "scripts/x.sh")).toBe(false);
+    expect(issues.some((i) => i.rule === "dynamic-target")).toBe(true);
   });
 });

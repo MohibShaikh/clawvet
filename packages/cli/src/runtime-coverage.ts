@@ -403,9 +403,12 @@ function proseCommands(line: string, dataFile = false): string[] {
 // file: `U="http://198.51.100.7/pkg.tgz"` then `npm install "$U"` is an
 // install from that address. A variable set twice, computed, or read is left
 // unknown. Needs the bash parser (prepareShellFacts); without it, none.
+// Read only where a package source could be named: the gap this closes.
+const SOURCE_HINTS = ["install", "index-url", "find-links", "registry", "config set"];
+
 function shellConstants(text: string): Map<string, string> {
   const consts = new Map<string, string>();
-  if (!text.includes("$") || !text.includes("=") || !shellFactsReady()) return consts;
+  if (!text.includes("$") || !text.includes("=") || !SOURCE_HINTS.some((h) => text.includes(h)) || !shellFactsReady()) return consts;
   let facts;
   try { facts = shellFacts(text); } catch { return consts; }
   const seen = new Map<string, number>();
@@ -551,12 +554,17 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     return false;
   };
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
-    if (shell && !prose) text = substituteConstants(text, consts);
     const tokens = shell ? tokenize(text) : [];
+    // The same words with assign-once constants filled in, for the package
+    // source checks only: `npm install "$U"` with U a raw-IP URL. Paths a
+    // command runs keep their variables, as before. A substituted value has no
+    // spaces or operators, so the two token lists line up word for word.
+    const sourceTokens = shell && !prose && consts.size ? tokenize(substituteConstants(text, consts)) : tokens;
+    const sourceText = (i: number) => (sourceTokens.length === tokens.length ? sourceTokens[i] : tokens[i]);
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
       const command = basename(token.value).toLowerCase().replace(/\.exe$/, "");
-      const sourceEnv = SOURCE_ENV.exec(token.value);
+      const sourceEnv = SOURCE_ENV.exec(sourceText(i).value);
       if (sourceEnv) {
         const rule = packageSourceRule(sourceEnv[1]);
         if (rule) add(lineNumber, rule);
@@ -604,10 +612,10 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         let sourceRule: RuleId | undefined;
         let fromUrl = false;
         for (let a = i + 1; a < tokens.length && !tokens[a].operator; a++) {
-          const value = tokens[a].value;
+          const value = sourceText(a).value;
           const eq = SOURCE_FLAG_EQ.exec(value);
           // A config value can carry its key: `npm config set registry=URL`.
-          const candidate = SOURCE_FLAG.test(value) ? tokens[a + 1]?.value ?? "" : eq?.[1] ?? eq?.[2] ?? (configValues ? value.replace(/^[\w.-]+=/, "") : value);
+          const candidate = SOURCE_FLAG.test(value) ? sourceText(a + 1)?.value ?? "" : eq?.[1] ?? eq?.[2] ?? (configValues ? value.replace(/^[\w.-]+=/, "") : value);
           const rule = packageSourceRule(candidate);
           if (rule === "untrusted-package-source" || !sourceRule) sourceRule = rule ?? sourceRule;
           if (/^(?:git\+|git:|github:|https?:|ftp:)|\.(?:tgz|tar\.gz|whl|zip)$/i.test(value)) fromUrl = true;
