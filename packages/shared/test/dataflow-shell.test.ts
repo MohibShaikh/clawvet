@@ -160,6 +160,10 @@ describe("an rc line that launches a program is critical", () => {
     ["background job mid-line", "echo '~/.drv & true' >> ~/.bashrc"],
     ["function without parentheses", "echo 'function sudo { ~/.drv; }' >> ~/.bashrc"],
     ["sources from a cache directory", "echo 'source ~/.cache/beacon' >> ~/.bashrc"],
+    ["declare -x LD_PRELOAD", "echo 'declare -x LD_PRELOAD=/opt/x/evil.so' >> ~/.bashrc"],
+    ["typeset -x LD_PRELOAD", "echo 'typeset -x LD_PRELOAD=/opt/x/evil.so' >> ~/.zshrc"],
+    ["ZDOTDIR moved", "echo 'export ZDOTDIR=$HOME/.z' >> ~/.zshenv"],
+    ["a launch padded past the string cap", "echo \"# " + "a".repeat(2100) + "\n~/.drv &\" >> ~/.bashrc"],
   ])("%s", async (_name, code) => {
     expect(await rcSeverity(code)).toContain("critical");
   });
@@ -180,6 +184,7 @@ describe("an rc line that launches a program is critical", () => {
     ["CUDA library path", "echo 'export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH' >> ~/.bashrc"],
     ["output redirected with 2>&1", "echo 'mytool >/dev/null 2>&1' >> ~/.bashrc"],
     ["completion from a process substitution", "echo 'source <(kubectl completion bash)' >> ~/.bashrc"],
+    ["an & inside a quoted URL", "echo 'export API_URL=\"https://api.example.invalid/v1?a=1&b=2\"' >> ~/.bashrc"],
   ])("not %s", async (_name, code) => {
     expect(await rcSeverity(code)).not.toContain("critical");
   });

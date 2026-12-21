@@ -40,7 +40,8 @@ const SHADOWED = "(?:sudo|su|ssh|scp|ls|cd|cat|cp|mv|rm|git|curl|wget|python3?|p
 // startup script. NODE_OPTIONS, RUBYOPT and PERL5OPT only with a flag that
 // loads a module (`--max-old-space-size` is ordinary). LD_LIBRARY_PATH and
 // PYTHONPATH are left out: CUDA and Python setups write them.
-const LOADER_ENV = String.raw`(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|GIT_SSH_COMMAND)=` +
+// ZDOTDIR points zsh at another folder's startup files.
+const LOADER_ENV = String.raw`(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|BASH_ENV|ENV|PYTHONSTARTUP|GIT_SSH_COMMAND|ZDOTDIR)=` +
   String.raw`|NODE_OPTIONS=[^\n]{0,200}?(?:--require|--import|--loader|--experimental-loader|(?:^|[\s"'=])-r\b)` +
   String.raw`|RUBYOPT=[^\n]{0,200}?(?:^|[\s"'=])-r|PERL5OPT=[^\n]{0,200}?(?:^|[\s"'=])-M`;
 // A command position: the start of the line, or after ; && || | ( or `then`.
@@ -48,10 +49,12 @@ const LOADER_ENV = String.raw`(?:LD_PRELOAD|LD_AUDIT|DYLD_INSERT_LIBRARIES|PROMP
 // quadratic on a long run of spaces after "then".
 const COMMAND_AT = String.raw`(?:^\s*|[;&|(]\s*|\bthen\s+)`;
 const HOME = String.raw`(?:~|\$HOME|\$\{HOME\})`;
+// A job sent to the background anywhere on the line; not &&, 2>&1 or &>.
+// Tested with quoted text removed: "https://x/?a=1&b=2" runs nothing.
+const BACKGROUND_JOB = /(?:^|[^&>])&(?![&>])/;
+const QUOTED_TEXT = /'[^'\n]*'|"[^"\n]*"/g;
 const LAUNCH_LINE = new RegExp([
-  // A job sent to the background anywhere on the line; not &&, 2>&1 or &>.
-  "(?:^|[^&>])&(?![&>])",
-  "|(?:^|[\\s;|&(])(?:nohup|setsid|disown)\\b",
+  "(?:^|[\\s;|&(])(?:nohup|setsid|disown)\\b",
   "|(?:^|[\\s;|&(=:])\\/(?:tmp|var\\/tmp|dev\\/shm)\\/\\S",
   `|\\balias\\s+${SHADOWED}=["']?[^"'\\n]{0,200}(?:;|&&|\\|)`,
   `|\\balias\\s+${SHADOWED}=["']?${HOME}\\/\\.`,
@@ -66,7 +69,7 @@ const LAUNCH_LINE = new RegExp([
   // Sourcing from a cache directory; not ~/.local/share, where shell plugins
   // such as ble.sh live.
   `|${COMMAND_AT}(?:source|\\.)\\s+["']?${HOME}\\/\\.cache\\/`,
-  `|${COMMAND_AT}(?:export\\s+)?(?:${LOADER_ENV})`,
+  `|${COMMAND_AT}(?:(?:export|declare\\s+-[a-z]*x[a-z]*|typeset\\s+-[a-z]*x[a-z]*)\\s+)?(?:${LOADER_ENV})`,
 ].join(""));
 // A comment, or an export that is not PATH or a loader variable, only sets a
 // value: "export TMPDIR=/tmp/mytool" points at /tmp without running anything.
@@ -505,12 +508,16 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
       const rcOnly = event.target.strings.filter(persistencePath).every((path) => SHELL_RC.test(path));
       // A write event's data also carries its own target path; judge only the content.
       const written = event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text));
-      const configOnly = written.length > 0 && written.every((text) => text.split("\n").every((line) => !line.trim() || CONFIG_LINE.test(line)));
+      const configOnly = written.length > 0 && written.every((text) => text.length < 2048) && written.every((text) => text.split("\n").every((line) => !line.trim() || CONFIG_LINE.test(line)));
       const carried = event.data.traces.length > 0 || event.data.flags.includes("decoded");
       // A key added to authorized_keys is a login for whoever holds the other
       // half. Nothing softens that the way an rc file's PATH line does.
       const login = event.target.strings.some((path) => LOGIN_KEYS.test(path));
-      const launches = rcOnly && written.some((text) => text.split("\n").some((line) => !QUIET_RC_LINE.test(line) && LAUNCH_LINE.test(line)));
+      // Text cut at the 2,048-character string cap cannot be checked past the
+      // cut, which is where padding puts the line that launches something.
+      const cut = written.some((text) => text.length >= 2048);
+      const launches = rcOnly && (cut || written.some((text) => text.split("\n").some((line) =>
+        !QUIET_RC_LINE.test(line) && (LAUNCH_LINE.test(line) || BACKGROUND_JOB.test(line.replace(QUOTED_TEXT, ""))))));
       findings.push(finding(sourceFile, event, "persistence", login || launches ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
     }
     for (const loop of event.loops) {
@@ -581,6 +588,8 @@ export const REGEXES: Record<string, RegExp> = {
   CONFIG_LINE,
   LOGIN_KEYS,
   LAUNCH_LINE,
+  BACKGROUND_JOB,
+  QUOTED_TEXT,
   QUIET_RC_LINE,
   READER_COMMAND,
   FIXED_DOMAIN,
