@@ -57,7 +57,7 @@ Use `--ecosystem <name>` to audit one of them.
 
 | Agent | Where | Event |
 |---|---|---|
-| Claude Code | `~/.claude/settings.json` | `PostToolUse`, matcher `Write\|Edit` |
+| Claude Code | `~/.claude/settings.json` | `PostToolUse`, matcher `Write\|Edit\|MultiEdit` |
 | Codex | `$CODEX_HOME/hooks.json` (default `~/.codex`) | `PostToolUse`, matcher `apply_patch\|Edit\|Write` |
 | Cursor | `~/.cursor/hooks.json` | `afterFileEdit` |
 
@@ -65,13 +65,13 @@ Codex runs a new hook only after you trust it with `/hooks`. If your Codex `conf
 
 ### Claude Code install gate (opt-in)
 
-`clawvet init --install-gate` also adds a `PreToolUse` hook, matcher `Write|Edit|MultiEdit`. Before a write into a skill folder lands, ClawVet applies it to a copy of the skill and runs the install gate on that copy:
+`clawvet init --install-gate` also adds a `PreToolUse` hook, matcher `Write|Edit|MultiEdit|Bash`. Before a write into a skill folder lands, ClawVet applies it to a copy of the skill and runs the install gate on that copy:
 
 - allow: the write goes ahead and nothing is shown.
 - warn: Claude Code asks you, with the reason.
 - block: denied when the findings are malicious or the gap is an attack shape (pipe-to-shell, download-and-run, encoded code, a remote module). If ClawVet only could not read something, it asks instead.
 
-It also asks before an edit that removes ClawVet's own hook from the settings file. On the 945 cached ClawHub versions, all benign, the split was 74.1% allow, 21.8% ask and 4.1% deny (measured on 71aeb6c). Some of the denies are changelogs that quote `curl ... | sh`. Codex documents `deny` for `PreToolUse` but not `ask` yet, so the gate is written for Claude Code only.
+It asks about what it cannot judge: a write through a symlink inside the skill, a skill too large to copy, a Bash command that writes into a skill folder or an agent hook config, an edit that removes one of ClawVet's hooks or sets `disableAllHooks`, and any failure of its own. A script written before its SKILL.md is judged as code the skill runs. On the 945 cached ClawHub versions, all benign, the split was 74.1% allow, 21.8% ask and 4.1% deny (measured on 71aeb6c). Some of the denies are changelogs that quote `curl ... | sh`. Codex documents `deny` for `PreToolUse` but not `ask` yet, so the gate is written for Claude Code only.
 
 ## Install-time gate & update checks
 

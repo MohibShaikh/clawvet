@@ -212,13 +212,14 @@ export function patchClaudeSettings(
   preToolCommand?: string,
 ): { updated: Record<string, unknown>; changed: boolean } {
   const post = patchHookGroup(existing, "PostToolUse", {
-    matcher: "Write|Edit",
+    matcher: "Write|Edit|MultiEdit",
     hooks: [{ type: "command", command: hookCommand }],
   });
   if (!preToolCommand) return post;
   // The install gate: judged before the write lands (commands/pretool.ts).
   const pre = patchHookGroup(post.updated, "PreToolUse", {
-    matcher: "Write|Edit|MultiEdit",
+    // Bash too: a command that writes into a skill folder is asked about.
+    matcher: "Write|Edit|MultiEdit|Bash",
     hooks: [{ type: "command", command: preToolCommand }],
   });
   return { updated: pre.updated, changed: post.changed || pre.changed };
@@ -479,7 +480,8 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
         if (preToolCmd) console.log(chalk.dim(`  [dry-run] Would add PreToolUse (Write|Edit|MultiEdit) install gate for skill folders:\n    ${preToolCmd}\n`));
         summary.claude = "dry-run";
       } else {
-        const proceed = autoYes || await askYesNo(`  Add ClawVet PostToolUse guard hook to ${ccPath} (scans only skills, rules & MCP configs; backup created)?`, true);
+        const what = preToolCmd ? "PostToolUse guard hook and PreToolUse install gate" : "PostToolUse guard hook";
+        const proceed = autoYes || await askYesNo(`  Add ClawVet ${what} to ${ccPath} (scans only skills, rules & MCP configs; backup created)?`, true);
         if (proceed) {
           const backup = writeJsonAtomicWithBackup(ccPath, updated);
           if (backup) {
@@ -602,11 +604,12 @@ export function classifyWatchedFile(filePath: string, project?: string): AuditTa
   const normalized = filePath.replaceAll("\\", "/");
   const base = basename(filePath);
   const at = (t: Omit<AuditTarget, "path">): AuditTarget => ({ ...t, path: filePath, project: project ?? t.root });
-  const ecosystemOf = () => normalized.includes("/.claude/") ? "claude-code" : normalized.includes("/.codex/") ? "codex" : "openclaw";
+  const lower = normalized.toLowerCase();
+  const ecosystemOf = () => lower.includes("/.claude/") ? "claude-code" : lower.includes("/.codex/") ? "codex" : "openclaw";
   if (/^SKILL\.md$/i.test(base)) {
     return { ecosystem: ecosystemOf(), kind: "skill-dir", name: basename(dirname(filePath)), path: dirname(filePath) };
   }
-  if (normalized.includes("/skills/")) {
+  if (lower.includes("/skills/")) {
     const skill = enclosingSkill(filePath);
     if (skill) return { ecosystem: ecosystemOf(), kind: "skill-dir", name: basename(skill), path: skill };
   }
