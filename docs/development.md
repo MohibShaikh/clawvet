@@ -18,6 +18,8 @@ Seven passes turn a skill and its bundled scripts into permissions, findings, an
 
 ## Packages and development
 
+npm shows `packages/cli/README.md`, a copy of the main README. After editing `README.md`, run `cp README.md packages/cli/README.md`. A test fails if they differ.
+
 The published npm package `clawvet` contains only `packages/cli` and `packages/shared`, with zero database, Redis, or OAuth dependencies.
 
 | Package | Published | Description |

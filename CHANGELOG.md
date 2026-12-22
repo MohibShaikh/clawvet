@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.30.2
 
 **Command line**
 
@@ -12,6 +12,12 @@
   reason, such as `C, blocked: critical finding`. The grade itself, the JSON
   output and exit codes are the same.
 - The scan report no longer says "inspection incomplete" twice.
+
+**Detection**
+
+- `npm install -g` for the same package now counts once toward the score when
+  a sentence ends right after the name. "tool`." and "tool" used to count as
+  two packages.
 
 **Web page**
 
@@ -26,6 +32,7 @@
 
 - The README is shorter. The details moved to `docs/audit-and-init.md`,
   `docs/development.md`, `docs/ci.md` and `docs/benchmarks.md`.
+- The npm page shows the same README as GitHub.
 
 ## 0.30.1
 

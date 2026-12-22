@@ -40,6 +40,9 @@ and fix what it flags — do not summarize a FAIL away.
 1. Bump `packages/cli/package.json`, add a `## <version>` entry to `CHANGELOG.md`.
    Update the root `SKILL.md` frontmatter version too — that file is what a
    ClawHub re-import reads.
+   There are two READMEs: `README.md` is what GitHub shows, `packages/cli/README.md`
+   is what npm shows. Edit the first, then `cp README.md packages/cli/README.md`.
+   npm only updates its page when a new version is published.
 2. Commit, then `git tag v<version>` and `git push origin master && git push origin v<version>`.
    **The tag push is the trigger** — pushing master alone publishes nothing.
 3. Run this check and confirm npm and the GitHub Release both moved.
