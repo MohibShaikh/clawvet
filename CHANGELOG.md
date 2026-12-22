@@ -13,6 +13,15 @@
   output and exit codes are the same.
 - The scan report no longer says "inspection incomplete" twice.
 
+**Web page**
+
+- The page at clawvet.vercel.app opens with the answer: install it, read it
+  first, or don't, and why in plain words. One box takes a skill name, a link
+  or pasted text.
+- Warnings about the same line are grouped, and a pass now says that only one
+  file was read and how many warnings are left.
+- A failed fetch no longer leaves the previous skill's result on screen.
+
 **Docs**
 
 - The README is shorter. The details moved to `docs/audit-and-init.md`,

@@ -1,4 +1,6 @@
 import type { Capability, DataflowParserTimings, Finding, RiskGrade, ScanPass, ScanResult, Severity } from "@clawvet/shared";
+import { drawOwl } from "./owl.js";
+import { explain, groupFindings, headline, plainTitle, type FindingGroup } from "./plain.js";
 import { DEMO_SAMPLES } from "./samples.js";
 import { resolveClawHubSkill, resolveSkillFetchUrls } from "./github-url.js";
 import type { PlaygroundSource } from "./scan.js";
@@ -10,43 +12,20 @@ const REPO_URL = "https://github.com/MohibShaikh/clawvet";
 const CLI_COMMAND = "npm i -g clawvet && clawvet audit --summary";
 const MAX_BYTES = 256 * 1024;
 const THEME_KEY = "clawvet-theme";
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 const GRADE_COLORS: Record<RiskGrade, string> = { A: "brightgreen", B: "green", C: "yellow", D: "orange", F: "red" };
 const GRADE_LABELS: Record<RiskGrade, string> = { A: "safe", B: "safe", C: "review", D: "risky", F: "dangerous" };
-const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
-const SEV_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+const SEVERITY_WORD: Record<Severity, string> = { critical: "Very serious", high: "Serious", medium: "Worth a look", low: "Minor" };
+const REACH: [Capability["kind"], string][] = [
+  ["secret", "Files with secrets"],
+  ["env", "Keys in your environment"],
+  ["persistence", "Things that run later"],
+  ["network", "Websites"],
+];
 
-const CAP_ORDER: Capability["kind"][] = ["secret", "persistence", "behavior", "network", "env"];
-const CAP_LABELS: Record<Capability["kind"], string> = {
-  secret: "Secrets",
-  persistence: "Persistence",
-  behavior: "High-risk behaviours",
-  network: "Network sites",
-  env: "Secret env vars",
-};
-
-// Static icon geometry. Only these constants ever reach SVG attributes.
-const ICONS = {
-  secret: ["M14.5 9.5a4.5 4.5 0 1 1-1.3-3.2 4.5 4.5 0 0 1 1.3 3.2Z", "m13.2 12.7 7.3 7.3M17.5 17l2-2M15.5 15l2-2"],
-  persistence: ["M4 12a8 8 0 0 1 13.7-5.6L20 9", "M20 4v5h-5", "M20 12a8 8 0 0 1-13.7 5.6L4 15", "M4 20v-5h5"],
-  behavior: ["M12 3.5 2.5 20h19L12 3.5Z", "M12 10v4.5M12 17.2v.3"],
-  network: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3Z"],
-  env: ["M8 4H6.5A1.5 1.5 0 0 0 5 5.5V10l-2 2 2 2v4.5A1.5 1.5 0 0 0 6.5 20H8", "M16 4h1.5A1.5 1.5 0 0 1 19 5.5V10l2 2-2 2v4.5a1.5 1.5 0 0 1-1.5 1.5H16", "m9.5 9 5 6M14.5 9l-5 6"],
-  check: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "m8.5 12.2 2.4 2.4 4.6-4.8"],
-  wrench: ["M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-3-3 1.7-1.3a4 4 0 0 0-5-5L5 13 3 11l8-8 2 2-1.3 1.3Z"],
-  flow: ["M7 6h5a3 3 0 0 1 3 3v6a3 3 0 0 0 3 3", "M5 8.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM19 20.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z"],
-} as const;
-type IconName = keyof typeof ICONS;
-
-const PERM_VISIBLE = 5;
-const SAMPLE_TONE: Record<string, "safe" | "danger"> = { clean: "safe" };
+// Problems shown before "Show the rest".
+const FINDINGS_VISIBLE = 3;
 const ACCEPTED_FILE = /(?:^|\/)(?:SKILL\.md|AGENTS\.md|CLAUDE\.md|\.cursorrules|\.windsurfrules)$|\.(?:md|mdc|txt|sh|bash|zsh|py|js|mjs|cjs|ts)$/i;
-
-// Gauge geometry: a 270° arc of radius 50 centred in a 120×120 box.
-const GAUGE_R = 50;
-const GAUGE_C = 2 * Math.PI * GAUGE_R;
-const GAUGE_ARC = GAUGE_C * 0.75;
 
 interface WorkerScanOutcome {
   result: ScanResult;
@@ -183,25 +162,6 @@ function $<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
-function icon(name: IconName, size = 14): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("aria-hidden", "true");
-  for (const d of ICONS[name]) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    path.setAttribute("fill", "none");
-    path.setAttribute("stroke", "currentColor");
-    path.setAttribute("stroke-width", "1.8");
-    path.setAttribute("stroke-linecap", "round");
-    path.setAttribute("stroke-linejoin", "round");
-    svg.appendChild(path);
-  }
-  return svg;
-}
-
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
@@ -217,19 +177,14 @@ interface SourceState {
 }
 
 let source: SourceState = { kind: "pasted", fileName: "SKILL.md" };
-let scanning = false;
+// Bumped by every new request, so a slow older one can never replace a newer answer.
+let latestRequest = 0;
 let lastLineCount = -1;
 
 function setStatus(message: string, tone: "idle" | "busy" | "error" | "ok" = "idle"): void {
   const box = $<HTMLSpanElement>("status-bar");
   box.textContent = message;
   box.dataset.tone = tone;
-}
-
-function setEngine(state: "idle" | "loading" | "ready" | "flow" | "error", text: string): void {
-  const box = $<HTMLDivElement>("engine-status");
-  box.dataset.state = state;
-  $<HTMLSpanElement>("engine-text").textContent = text;
 }
 
 function loadedGrammars(): string[] {
@@ -249,23 +204,12 @@ function hostLabel(url: string | undefined): string {
 
 function setSource(next: SourceState): void {
   source = next;
-  const label =
-    next.kind === "sample" ? "sample"
-      : next.kind === "url" ? hostLabel(next.url)
-        : next.kind === "file" ? "local file"
-          : "pasted";
-  $<HTMLSpanElement>("source-label").textContent = label;
-  $<HTMLSpanElement>("editor-filename").textContent = next.fileName;
-  for (const btn of document.querySelectorAll<HTMLButtonElement>(".sample-pill")) {
+  $<HTMLSpanElement>("source-label").textContent =
+    next.kind === "url" ? `${next.fileName} from ${hostLabel(next.url)}` : next.fileName;
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(".samples button")) {
     btn.setAttribute("aria-pressed", String(next.kind === "sample" && btn.dataset.id === next.sampleId));
   }
-  if (next.kind !== "url") {
-    const here = new URL(window.location.href);
-    if (here.searchParams.has("url")) {
-      here.searchParams.delete("url");
-      window.history.replaceState(null, "", here.toString());
-    }
-  }
+  if (next.kind !== "url") forgetUrl();
 }
 
 /* ───────── Editor: gutter, counter, line highlight ───────── */
@@ -294,7 +238,7 @@ function refreshEditorMeta(): void {
   }
   const bytes = new TextEncoder().encode(value).length;
   $<HTMLSpanElement>("char-count").textContent =
-    `${lines} ${lines === 1 ? "line" : "lines"} · ${formatBytes(bytes)}${bytes > MAX_BYTES ? " · over 256 KB limit" : ""}`;
+    `${lines} ${lines === 1 ? "line" : "lines"}, ${formatBytes(bytes)}${bytes > MAX_BYTES ? ". Over the 256 KB limit" : ""}`;
   syncScroll();
 }
 
@@ -315,6 +259,7 @@ function clearHighlight(): void {
 }
 
 function jumpToLine(line: number): void {
+  $<HTMLDetailsElement>("code-details").open = true;
   const ta = editor();
   const total = ta.value.split("\n").length;
   if (line < 1 || line > total) return;
@@ -328,221 +273,102 @@ function jumpToLine(line: number): void {
   hl.style.animation = "";
   syncScroll();
 
-  // Scroll the page only when the highlighted line itself is off screen (stacked mobile layout).
+  // Scroll the page only when the highlighted line itself is off screen.
   const lineY = ta.getBoundingClientRect().top + padTop() + (line - 1) * lh - ta.scrollTop;
   if (lineY < 64 || lineY > window.innerHeight - lh) {
-    window.scrollBy({ top: lineY - window.innerHeight / 2, behavior: "smooth" });
+    window.scrollBy({ top: lineY - window.innerHeight / 2, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
-}
-
-function lineChip(line: number): HTMLButtonElement {
-  const chip = el("button", "line-chip", `L${line}`);
-  chip.type = "button";
-  chip.title = `Jump to line ${line}`;
-  chip.addEventListener("click", () => jumpToLine(line));
-  return chip;
 }
 
 /* ───────── Rendering ───────── */
 
-function buildGauge(): void {
-  const svg = document.getElementById("gauge");
-  if (!svg) return;
-  const mk = (cls: string): SVGCircleElement => {
-    const c = document.createElementNS(SVG_NS, "circle");
-    c.setAttribute("class", cls);
-    c.setAttribute("cx", "60");
-    c.setAttribute("cy", "60");
-    c.setAttribute("r", String(GAUGE_R));
-    c.setAttribute("fill", "none");
-    c.setAttribute("stroke-width", "9");
-    c.setAttribute("stroke-linecap", "round");
-    c.setAttribute("transform", "rotate(135 60 60)");
-    c.setAttribute("stroke-dasharray", `${GAUGE_ARC} ${GAUGE_C}`);
-    return c;
-  };
-  const track = mk("track");
-  const fill = mk("fill");
-  fill.id = "gauge-fill";
-  fill.setAttribute("stroke-dashoffset", String(GAUGE_ARC));
-  svg.append(track, fill);
+function sourceLine(line: number): HTMLButtonElement {
+  const btn = el("button", "source-line");
+  btn.type = "button";
+  btn.title = "Show this line in the code";
+  btn.append(el("span", "ln", `Line ${line}`), el("code", undefined, (editor().value.split("\n")[line - 1] ?? "").trim().slice(0, 300)));
+  btn.addEventListener("click", () => jumpToLine(line));
+  return btn;
 }
 
-function setGauge(score: number): void {
-  const fill = document.getElementById("gauge-fill");
-  if (!fill) return;
-  const pct = Math.min(100, Math.max(0, score)) / 100;
-  // A sliver stays visible at score 0 so the arc reads as a gauge, not a ring.
-  fill.setAttribute("stroke-dashoffset", String(GAUGE_ARC * (1 - Math.max(pct, 0.012))));
+function renderGroup(group: FindingGroup): HTMLLIElement {
+  const { lead, others, line, severity } = group;
+  const item = el("li", "finding");
+  item.dataset.sev = severity;
+  item.append(el("h4", undefined, plainTitle(lead.title)), el("span", "sev", SEVERITY_WORD[severity]));
+  if (line) item.append(sourceLine(line));
+  const more = el("details", "why");
+  more.append(el("summary", undefined, others.length ? `Details, and ${others.length} more ${others.length === 1 ? "warning" : "warnings"} about this line` : "Details"));
+  for (const f of [lead, ...others]) more.append(findingDetail(f));
+  item.append(more);
+  return item;
 }
 
-function renderSeverity(result: ScanResult): void {
-  const fc = result.findingsCount;
-  const bar = $<HTMLDivElement>("sev-bar");
-  bar.replaceChildren();
-  const total = fc.critical + fc.high + fc.medium + fc.low;
-  for (const sev of SEVERITIES) {
-    $<HTMLElement>(`count-${sev}`).textContent = String(fc[sev]);
-    const li = document.querySelector<HTMLLIElement>(`.sev-legend li[data-sev="${sev}"]`);
-    if (li) li.dataset.zero = String(fc[sev] === 0);
-    if (fc[sev] > 0) {
-      const seg = el("i");
-      seg.dataset.sev = sev;
-      seg.style.flexGrow = String(fc[sev]);
-      seg.title = `${fc[sev]} ${sev}`;
-      bar.appendChild(seg);
-    }
-  }
-  if (total === 0) {
-    const seg = el("i");
-    seg.dataset.sev = "none";
-    seg.style.flexGrow = "1";
-    bar.appendChild(seg);
-  }
-  bar.setAttribute("aria-label", `${fc.critical} critical, ${fc.high} high, ${fc.medium} medium, ${fc.low} low`);
-}
-
-function verdictSummary(result: ScanResult): string {
-  const fc = result.findingsCount;
-  const serious = fc.critical + fc.high;
-  const total = serious + fc.medium + fc.low;
-  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  switch (result.recommendation) {
-    case "block":
-      return `Do not install. ${plural(serious, "critical or high finding")} in this skill.`;
-    case "warn":
-      return `Review before installing. ${plural(total, "finding")} need a human look.`;
-    default:
-      return total === 0 ? "No findings. Nothing in this skill's code reaches for secrets or persistence." : `Safe to install. ${plural(total, "low-impact finding")}.`;
-  }
-}
-
-function capTone(c: Capability): "danger" | "warn" | "safe" | "neutral" {
-  if (c.kind === "secret" || c.kind === "persistence" || c.risky || c.severity === "critical") return "danger";
-  if (c.kind === "behavior") return "warn";
-  if (c.kind === "env") return c.declared ? "safe" : "warn";
-  return "neutral";
-}
-
-function renderPermissions(caps: Capability[] | undefined): void {
-  const container = $<HTMLDivElement>("permissions-grid");
-  container.replaceChildren();
-  const list = caps ?? [];
-
-  if (list.length === 0) {
-    const empty = el("div", "empty-ok");
-    empty.append(icon("check", 16), el("span", undefined, "No network sites, credential stores, secret env vars, persistence writes or high-risk behaviours found in code."));
-    container.appendChild(empty);
-    return;
-  }
-
-  for (const kind of CAP_ORDER) {
-    const items = list.filter((c) => c.kind === kind);
-    if (items.length === 0) continue;
-    const tones = items.map(capTone);
-    const group = el("div", "perm-group");
-    group.dataset.tone = tones.includes("danger") ? "danger" : tones.includes("warn") ? "warn" : "neutral";
-
-    const label = el("div", "perm-label");
-    label.append(icon(kind, 15), el("span", undefined, CAP_LABELS[kind]), el("span", "n", String(items.length)));
-
-    if (kind === "behavior") items.sort((a, b) => (SEV_RANK[a.severity ?? "low"] ?? 9) - (SEV_RANK[b.severity ?? "low"] ?? 9));
-
-    const chips = el("div", "perm-items");
-    const extra: HTMLElement[] = [];
-    for (const [i, c] of items.entries()) {
-      const item = el("span", "perm-item");
-      if (items.length > PERM_VISIBLE + 1 && i >= PERM_VISIBLE) {
-        item.hidden = true;
-        extra.push(item);
-      }
-      item.dataset.tone = capTone(c);
-      item.appendChild(el("span", "v", c.value));
-      if (c.kind === "network" && c.risky) item.appendChild(el("span", "tag tag-risky", "risky host"));
-      if (c.kind === "env") {
-        item.appendChild(c.declared ? el("span", "tag tag-declared", "declared") : el("span", "tag tag-undeclared", "undeclared"));
-      }
-      if (c.line) item.appendChild(lineChip(c.line));
-      chips.appendChild(item);
-    }
-    if (extra.length) {
-      const more = el("button", "perm-more", `+${extra.length} more`);
-      more.type = "button";
-      more.addEventListener("click", () => {
-        for (const item of extra) item.hidden = false;
-        more.remove();
-      });
-      chips.appendChild(more);
-    }
-    group.append(label, chips);
-    container.appendChild(group);
-  }
+function findingDetail(f: Finding): HTMLElement {
+  const box = el("div", "detail");
+  box.append(el("strong", undefined, f.title));
+  if (f.description && f.description.trim() !== f.title.trim()) box.append(el("p", undefined, f.description));
+  if (f.evidence) box.append(el("pre", undefined, f.evidence.trim()));
+  if (f.fix) box.append(el("p", undefined, `For the author: ${f.fix}`));
+  const notes = [`${f.severity} severity`, f.analysisPass === "dataflow" ? "traced through the code" : f.analysisPass, f.confidence == null ? "" : `${Math.round(f.confidence * 100)}% confidence`];
+  box.append(el("p", "hint", notes.filter(Boolean).join(", ")));
+  return box;
 }
 
 function renderFindings(findings: Finding[]): void {
-  const container = $<HTMLDivElement>("findings-list");
-  container.replaceChildren();
-  const sorted = [...findings].sort(
-    // Within a severity, AST-proven flows lead, then higher confidence.
-    (a, b) =>
-      (SEV_RANK[a.severity] ?? 9) - (SEV_RANK[b.severity] ?? 9) ||
-      Number(b.analysisPass === "dataflow") - Number(a.analysisPass === "dataflow") ||
-      (b.confidence ?? 0) - (a.confidence ?? 0),
-  );
-  $<HTMLSpanElement>("findings-heading-count").textContent = String(sorted.length);
+  const container = $<HTMLOListElement>("findings-list");
+  const groups = groupFindings(findings);
+  container.replaceChildren(...groups.map(renderGroup));
+  if (!groups.length) container.append(el("li", "none", "No problems in the text we checked."));
 
-  if (sorted.length === 0) {
-    const empty = el("div", "empty-ok");
-    empty.append(icon("check", 16), el("span", undefined, "No security findings in the scanned content."));
-    container.appendChild(empty);
-    return;
-  }
+  // Minor notes never crowd the first view unless there is nothing worse.
+  const serious = groups.filter((g) => g.severity !== "low").length;
+  const visible = Math.min(FINDINGS_VISIBLE, serious || groups.length);
+  const rest = [...container.children].slice(groups.length ? visible : 1) as HTMLElement[];
+  for (const node of rest) node.hidden = true;
+  const more = $<HTMLButtonElement>("findings-more");
+  more.hidden = rest.length === 0;
+  more.textContent = `Show ${rest.length} more`;
+  more.onclick = () => {
+    for (const node of rest) node.hidden = false;
+    more.hidden = true;
+    const first = rest[0];
+    first.tabIndex = -1;
+    first.focus({ preventScroll: true });
+  };
+}
 
-  for (const f of sorted) {
-    const card = el("article", "finding");
-    card.dataset.sev = f.severity;
-
-    const head = el("div", "finding-head");
-    head.append(el("span", "sev-badge", f.severity.toUpperCase()), el("span", "finding-title", f.title));
-
-    const meta = el("span", "finding-meta");
-    if (f.analysisPass) {
-      const pass = el("span", "pass-badge");
-      pass.dataset.pass = f.analysisPass;
-      if (f.analysisPass === "dataflow") {
-        pass.title = "Tree-sitter AST taint tracking traced this source to a sink";
-        pass.append(icon("flow", 11), document.createTextNode("dataflow"));
-      } else {
-        pass.textContent = f.analysisPass;
-      }
-      meta.appendChild(pass);
+function renderReach(caps: Capability[] = []): void {
+  const box = $<HTMLElement>("permissions-grid");
+  box.replaceChildren();
+  for (const [kind, label] of REACH) {
+    const items = caps.filter((c) => c.kind === kind);
+    if (!items.length) continue;
+    const dd = el("dd");
+    for (const c of items) {
+      const value = el("span", "reach-item");
+      value.append(el("code", undefined, c.value));
+      const note = c.kind === "network" && c.risky ? "risky address" : c.kind === "env" && !c.declared ? "not mentioned by the skill" : "";
+      if (note) value.append(el("span", "flag", note));
+      dd.append(value);
     }
-    if (f.confidence != null) meta.appendChild(el("span", "conf", `${Math.round(f.confidence * 100)}%`));
-    if (f.lineNumber) meta.appendChild(lineChip(f.lineNumber));
-    head.appendChild(meta);
-    card.appendChild(head);
-
-    if (f.description && f.description.trim() !== f.title.trim()) card.appendChild(el("p", "finding-desc", f.description));
-    if (f.evidence) card.appendChild(el("pre", "finding-evidence", f.evidence.trim()));
-    if (f.fix) {
-      const fix = el("div", "finding-fix");
-      const text = el("span");
-      text.append(el("b", undefined, "Fix "), document.createTextNode(f.fix));
-      fix.append(icon("wrench", 13), text);
-      card.appendChild(fix);
-    }
-    container.appendChild(card);
+    box.append(el("dt", undefined, label), dd);
   }
+  if (!box.children.length) box.append(el("dd", "none", "No websites, secrets or startup files in its code."));
 }
 
 function renderShare(result: ScanResult): void {
   const grade = result.riskGrade;
   const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${GRADE_LABELS[grade]}-${GRADE_COLORS[grade]}`;
   const img = $<HTMLImageElement>("badge-preview-img");
-  img.hidden = false;
-  img.onerror = () => { img.hidden = true; };
-  img.src = badgeUrl;
+  img.hidden = true;
+  img.onload = () => { img.hidden = false; };
   img.alt = `ClawVet ${grade} ${GRADE_LABELS[grade]}`;
+  // shields.io is contacted only once someone opens "Share this result".
+  const share = $<HTMLDetailsElement>("share-details");
+  const loadBadge = () => { if (share.open) img.src = badgeUrl; };
+  share.ontoggle = loadBadge;
+  loadBadge();
   $<HTMLInputElement>("badge-markdown").value = `[![ClawVet ${grade}](${badgeUrl})](${REPO_URL})`;
 
   const shareable = source.kind === "url" && source.url;
@@ -579,7 +405,7 @@ function perfRow(list: HTMLElement, label: string, value: string, note?: string)
 
 function perfGroup(body: HTMLElement, title: string): HTMLElement {
   const list = el("dl", "perf-list");
-  body.append(el("h4", "perf-title", title), list);
+  body.append(el("h5", "perf-title", title), list);
   return list;
 }
 
@@ -625,42 +451,48 @@ function renderPerf(): void {
 }
 
 function renderResult(result: ScanResult, elapsedMs: number): void {
-  $<HTMLDivElement>("empty-state").hidden = true;
-  const panel = $<HTMLDivElement>("results-panel");
-  panel.hidden = false;
-  panel.classList.remove("is-fresh");
-  void panel.offsetWidth;
-  panel.classList.add("is-fresh");
+  $<HTMLDivElement>("results-panel").hidden = false;
+  $<HTMLElement>("answer").dataset.verdict = result.recommendation ?? "approve";
+  $<HTMLElement>("result-name").textContent = `${source.kind === "sample" ? "Example skill: " : ""}${result.skillName && result.skillName !== "unknown" ? result.skillName : "This skill"}`;
+  $<HTMLElement>("result-headline").textContent = headline(result);
+  $<HTMLElement>("result-summary").textContent = explain(result);
+  $<HTMLElement>("result-grade").textContent = `Grade ${result.riskGrade}, risk ${Math.round(result.riskScore)}/100`;
 
-  const card = panel.querySelector<HTMLElement>(".verdict-card");
-  if (card) card.dataset.grade = result.riskGrade;
-  $<HTMLSpanElement>("grade-letter").textContent = result.riskGrade;
-  setGauge(result.riskScore);
-
-  const score = $<HTMLSpanElement>("result-score");
-  score.replaceChildren(document.createTextNode(String(Math.round(result.riskScore))), el("span", undefined, "/100 risk"));
-
-  const rec = result.recommendation ?? "approve";
-  const verdict = $<HTMLSpanElement>("result-verdict");
-  verdict.textContent = rec.toUpperCase();
-  verdict.dataset.verdict = rec;
-
-  $<HTMLHeadingElement>("result-name").textContent = result.skillName || "unknown";
-  $<HTMLParagraphElement>("result-summary").textContent = verdictSummary(result);
-  renderSeverity(result);
-
-  const dataflowHit = result.findings.some((f) => f.analysisPass === "dataflow");
   const grammars = loadedGrammars();
-  $<HTMLSpanElement>("result-timing").textContent =
-    `${Math.max(1, Math.round(elapsedMs))} ms · in-browser${grammars.length ? ` · AST: ${grammars.join(", ")}` : ""}`;
-  $<HTMLSpanElement>("result-dataflow").hidden = !dataflowHit;
-  if (dataflowHit) setEngine("flow", "AST taint flow found");
-  else if (grammars.length) setEngine("ready", `Tree-sitter ready · ${grammars.length} grammar${grammars.length === 1 ? "" : "s"}`);
-  else setEngine("ready", "No code to parse");
+  $<HTMLElement>("result-timing").textContent =
+    `Checked in ${Math.max(1, Math.round(elapsedMs))} ms in your browser.${grammars.length ? ` Code parsers loaded: ${grammars.join(", ")}.` : ""}`;
 
-  renderPermissions(result.capabilities);
+  // The page cannot see bundled scripts, so a pass here is a pass for one file only.
+  $<HTMLElement>("one-file-note").hidden = result.recommendation === "block";
+
   renderFindings(result.findings);
+  renderReach(result.capabilities);
   renderShare(result);
+  renderPerf();
+}
+
+function showBusy(message = "Reading the skill…"): void {
+  $<HTMLElement>("one-file-note").hidden = true;
+  setStatus("");
+  $<HTMLDivElement>("results-panel").hidden = true;
+  $<HTMLElement>("answer").dataset.verdict = "busy";
+  $<HTMLElement>("result-headline").textContent = message;
+  $<HTMLElement>("result-summary").textContent = "";
+  $<HTMLElement>("result-grade").textContent = "";
+  $<HTMLElement>("result-name").textContent = "";
+}
+
+function showFailure(message: string): void {
+  forgetUrl();
+  $<HTMLElement>("one-file-note").hidden = true;
+  setStatus("");
+  for (const btn of document.querySelectorAll(".samples button")) btn.setAttribute("aria-pressed", "false");
+  $<HTMLDivElement>("results-panel").hidden = true;
+  $<HTMLElement>("answer").dataset.verdict = "error";
+  $<HTMLElement>("result-name").textContent = "";
+  $<HTMLElement>("result-grade").textContent = "";
+  $<HTMLElement>("result-headline").textContent = "Not checked.";
+  $<HTMLElement>("result-summary").textContent = message;
 }
 
 /* ───────── Scanning & loading ───────── */
@@ -670,33 +502,25 @@ function fallbackName(): string | undefined {
 }
 
 async function runScan(content: string, skillName?: string): Promise<void> {
-  if (scanning) return;
   if (!content.trim()) {
-    setStatus("Paste a skill, drop a file or fetch a URL first.", "error");
+    setStatus("Paste a skill, or type its name or link.", "error");
     return;
   }
   if (new TextEncoder().encode(content).length > MAX_BYTES) {
-    setStatus("Content exceeds the 256 KB in-browser scan limit. Use the CLI for large bundles.", "error");
+    showFailure("That is over this page's 256 KB limit. Use the ClawVet command for large skills.");
     return;
   }
-  scanning = true;
-  const btn = $<HTMLButtonElement>("scan-btn");
-  btn.disabled = true;
-  setStatus("Scanning in your browser…", "busy");
-  if (loadedGrammars().length === 0) setEngine("loading", "Loading Tree-sitter…");
+  const request = ++latestRequest;
+  showBusy();
   const start = performance.now();
   try {
     const { result, parserTimings, resources } = await scanOffThread(content, { fileName: source.fileName, skillName: skillName ?? fallbackName() });
+    if (request !== latestRequest) return;
     const elapsed = performance.now() - start;
     recordScan(elapsed, result.timings, parserTimings, resources);
     renderResult(result, elapsed);
-    setStatus(`Scanned in ${Math.max(1, Math.round(elapsed))} ms. Nothing left your browser.`, "ok");
   } catch (err) {
-    setEngine("error", "Scan error");
-    setStatus(`Scan failed: ${err instanceof Error ? err.message : String(err)}`, "error");
-  } finally {
-    scanning = false;
-    btn.disabled = false;
+    if (request === latestRequest) showFailure(`The check stopped before it finished. ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -710,6 +534,14 @@ function loadContent(text: string, next: SourceState): void {
   refreshEditorMeta();
 }
 
+// Keeps the address bar from pointing at a skill that is no longer on screen.
+function forgetUrl(): void {
+  const here = new URL(window.location.href);
+  if (!here.searchParams.has("url")) return;
+  here.searchParams.delete("url");
+  window.history.replaceState(null, "", here.toString());
+}
+
 function rememberUrl(value: string): void {
   const here = new URL(window.location.href);
   here.searchParams.set("url", value);
@@ -719,20 +551,23 @@ function rememberUrl(value: string): void {
 // ClawHub's catalog API returns the published SKILL.md as `skill.description`.
 // Only that file is scanned: the playground does not unpack bundles.
 async function fetchFromClawHub(input: string, apiUrl: string, skillName: string): Promise<void> {
-  setStatus(`Fetching ${skillName} from ClawHub…`, "busy");
+  const request = ++latestRequest;
+  showBusy(`Getting ${skillName} from ClawHub…`);
   try {
     const res = await fetch(apiUrl, { credentials: "omit", referrerPolicy: "no-referrer" });
-    if (res.status === 404) { setStatus(`No ClawHub skill named "${input}".`, "error"); return; }
-    if (!res.ok) { setStatus(`ClawHub answered ${res.status}. Try again later.`, "error"); return; }
+    if (request !== latestRequest) return;
+    if (res.status === 404) { showFailure(`No ClawHub skill named "${input}".`); return; }
+    if (!res.ok) { showFailure(`ClawHub answered ${res.status}. Try again later.`); return; }
     const text = await res.text();
-    if (new TextEncoder().encode(text).length > MAX_BYTES * 2) { setStatus("ClawHub reply exceeds the in-browser scan limit.", "error"); return; }
+    if (request !== latestRequest) return;
+    if (new TextEncoder().encode(text).length > MAX_BYTES * 2) { showFailure("That skill is over this page's size limit. Use the ClawVet command instead."); return; }
     const content = (JSON.parse(text) as { skill?: { description?: unknown } })?.skill?.description;
-    if (typeof content !== "string" || !content.trim()) { setStatus("ClawHub returned no SKILL.md for that skill.", "error"); return; }
+    if (typeof content !== "string" || !content.trim()) { showFailure("ClawHub returned no SKILL.md for that skill."); return; }
     loadContent(content, { kind: "url", url: input, fileName: "SKILL.md" });
     rememberUrl(input);
     await runScan(content, skillName);
   } catch {
-    setStatus("Couldn't reach ClawHub. Check the name or your connection.", "error");
+    if (request === latestRequest) showFailure("We couldn't reach ClawHub. Check your connection and try again.");
   }
 }
 
@@ -741,17 +576,20 @@ async function fetchFromUrl(rawUrl: string): Promise<void> {
   if (clawhub) return fetchFromClawHub(rawUrl.trim(), clawhub.apiUrl, clawhub.skillName);
   const resolved = resolveSkillFetchUrls(rawUrl);
   if (resolved.error || resolved.urls.length === 0) {
-    setStatus(resolved.error ?? "Invalid URL.", "error");
+    showFailure(resolved.error ?? "Invalid URL.");
     return;
   }
-  setStatus(`Fetching ${new URL(resolved.urls[0]).hostname}…`, "busy");
+  const request = ++latestRequest;
+  showBusy(`Getting it from ${new URL(resolved.urls[0]).hostname}…`);
   for (const url of resolved.urls) {
     try {
       const res = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+      if (request !== latestRequest) return;
       if (!res.ok) continue;
       const text = await res.text();
+      if (request !== latestRequest) return;
       if (new TextEncoder().encode(text).length > MAX_BYTES) {
-        setStatus("Remote file exceeds the 256 KB in-browser scan limit.", "error");
+        showFailure("That file is over this page's 256 KB limit. Use the ClawVet command for large skills.");
         return;
       }
       const trimmedUrl = rawUrl.trim();
@@ -764,21 +602,21 @@ async function fetchFromUrl(rawUrl: string): Promise<void> {
       // Try the next candidate URL.
     }
   }
-  setStatus("Couldn't fetch that URL. Check the path or CORS, or paste the file contents instead.", "error");
+  if (request === latestRequest) showFailure("We couldn't open that link. Check it, or paste the text instead.");
 }
 
 async function loadFile(file: File): Promise<void> {
   if (!ACCEPTED_FILE.test(file.name)) {
-    setStatus(`Unsupported file "${file.name}". Use SKILL.md, .cursorrules, AGENTS.md, .sh, .py or .js.`, "error");
+    showFailure(`We can't read "${file.name}". Use SKILL.md, AGENTS.md, .cursorrules, or a .sh, .py or .js file.`);
     return;
   }
   if (file.size > MAX_BYTES) {
-    setStatus("File exceeds the 256 KB in-browser scan limit. Use the CLI for large bundles.", "error");
+    showFailure("That file is over this page's 256 KB limit. Use the ClawVet command for large skills.");
     return;
   }
   const text = await file.text();
   if (text.includes("\u0000")) {
-    setStatus("That looks like a binary file. Drop a text skill or script.", "error");
+    showFailure("That looks like a binary file. Drop a text skill or script.");
     return;
   }
   loadContent(text, { kind: "file", fileName: file.name });
@@ -805,7 +643,9 @@ function wireCopy(buttonId: string, getText: () => string): void {
 
 function applyTheme(theme: "light" | "dark", persist: boolean): void {
   document.documentElement.dataset.theme = theme;
-  $<HTMLButtonElement>("theme-toggle").setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
+  const other = theme === "dark" ? "light" : "dark";
+  const toggle = $<HTMLButtonElement>("theme-toggle");
+  toggle.textContent = other === "light" ? "Light mode" : "Dark mode";
   if (persist) {
     try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage blocked */ }
   }
@@ -842,36 +682,52 @@ function wireDragAndDrop(): void {
   });
 }
 
+// One box takes a name, a link or the text itself. Anything with a line break is text.
+function submitInput(): void {
+  const input = $<HTMLTextAreaElement>("ask-input");
+  const value = input.value;
+  if (!value.trim()) {
+    setStatus("Paste a skill, or type its name or link.", "error");
+    input.focus();
+  } else if (value.trim().includes("\n")) {
+    loadContent(value, { kind: "pasted", fileName: "SKILL.md" });
+    void runScan(value);
+  } else void fetchFromUrl(value.trim());
+}
+
 function init(): void {
   const ta = editor();
-  const urlInput = $<HTMLInputElement>("url-input");
+  const input = $<HTMLTextAreaElement>("ask-input");
 
-  buildGauge();
+  for (const svg of document.querySelectorAll("[data-owl]")) drawOwl(svg);
   applyTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark", false);
 
-  const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-  $<HTMLElement>("scan-kbd").textContent = isMac ? "⌘ ↵" : "Ctrl ↵";
-
-  const sampleBar = $<HTMLDivElement>("sample-buttons");
+  const sampleBar = $<HTMLElement>("sample-buttons");
   for (const sample of DEMO_SAMPLES) {
-    const btn = el("button", "sample-pill");
+    const btn = el("button", "btn", sample.label);
     btn.type = "button";
     btn.dataset.id = sample.id;
-    btn.dataset.tone = SAMPLE_TONE[sample.id] ?? "danger";
     btn.title = sample.description;
     btn.setAttribute("aria-pressed", "false");
-    btn.append(
-      el("span", "dot"),
-      el("span", "name", sample.label.replace(/\s*\(Grade [A-F]\)\s*$/, "")),
-      el("span", "intent", sample.description),
-    );
     btn.addEventListener("click", () => {
       loadContent(sample.content, { kind: "sample", sampleId: sample.id, fileName: "SKILL.md" });
-      urlInput.value = "";
+      input.value = "";
       void runScan(sample.content);
     });
     sampleBar.appendChild(btn);
   }
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      submitInput();
+    }
+  });
+  input.addEventListener("paste", () => {
+    // Pasted text needs no second step; a pasted name or link waits for the button.
+    setTimeout(() => { if (input.value.trim().includes("\n")) submitInput(); });
+  });
+  $<HTMLFormElement>("ask-form").addEventListener("submit", (e) => { e.preventDefault(); submitInput(); });
 
   ta.addEventListener("input", () => {
     clearHighlight();
@@ -880,30 +736,14 @@ function init(): void {
   });
   ta.addEventListener("scroll", syncScroll, { passive: true });
   ta.addEventListener("keydown", (e) => {
-    if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault();
-      ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end");
-      ta.dispatchEvent(new Event("input"));
-    }
-  });
-
-  document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
-      if (document.activeElement === urlInput && urlInput.value.trim()) void fetchFromUrl(urlInput.value);
-      else void runScan(ta.value);
+      void runScan(ta.value);
     }
   });
-
-  $<HTMLButtonElement>("scan-btn").addEventListener("click", () => void runScan(ta.value));
-  $<HTMLFormElement>("url-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    void fetchFromUrl(urlInput.value);
-  });
-  $<HTMLButtonElement>("clear-btn").addEventListener("click", () => {
-    loadContent("", { kind: "pasted", fileName: "SKILL.md" });
-    setStatus("Cleared.", "idle");
-    ta.focus();
+  $<HTMLButtonElement>("rescan-btn").addEventListener("click", () => {
+    void runScan(ta.value);
+    $<HTMLElement>("answer").scrollIntoView({ block: "center" });
   });
 
   const fileInput = $<HTMLInputElement>("file-input");
@@ -934,10 +774,10 @@ function init(): void {
 
   const initialUrl = new URLSearchParams(window.location.search).get("url");
   if (initialUrl) {
-    urlInput.value = initialUrl;
+    input.value = initialUrl;
     void fetchFromUrl(initialUrl);
   } else {
-    // Open on the rug-pull sample so a first visit shows AST dataflow and Permissions.
+    // Open on the key thief, so a first visit shows what an answer looks like.
     const sample = DEMO_SAMPLES[1];
     loadContent(sample.content, { kind: "sample", sampleId: sample.id, fileName: "SKILL.md" });
     void runScan(sample.content);

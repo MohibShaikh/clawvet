@@ -13,7 +13,7 @@ export function resolveSkillFetchUrls(rawInput: string): { urls: string[]; skill
   try {
     parsed = new URL(input);
   } catch {
-    return { urls: [], error: "Invalid URL. Enter a full https:// URL." };
+    return { urls: [], error: "That isn't a skill name or a link. Type a ClawHub name, use a full https:// link, or paste the skill's text." };
   }
 
   if (parsed.protocol !== "https:") {
