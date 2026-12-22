@@ -50,6 +50,7 @@ class Lowerer {
         const old = this.expr(base);
         const container = this.fn.nodes[old];
         (container.mutations ??= []).push(value);
+        if (target.type === "attribute") (container.fields ??= []).push({ name: field(target, "attribute")?.text, value });
       }
       return;
     }

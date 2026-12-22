@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.30.1
+
+**Detection**
+
+- Python, JavaScript and TypeScript code that connects a network socket to a
+  shell is now reported as "Reverse shell" (critical). It covers `dup2`, a
+  socket passed as the child's input, and a socket piped or copied into the
+  shell, including listeners that wait for a connection. Before, most of these
+  scored 0 and were stopped only because ClawVet could not read the process
+  call, so a judge could clear them. One that used `os.exec` was allowed.
+
+**Fixes**
+
+- The judge no longer runs out of time on skills with tens of thousands of
+  findings. Grouping 48,812 findings took 9 s, longer than its 8 s limit.
+
 ## 0.30.0
 
 Fewer false alarms and more prompt injection caught by the static scanner, plus

@@ -13,6 +13,8 @@ export interface IRNode {
   inputs: ValueId[];
   /** Coarse writes taint every alias of this value. */
   mutations?: ValueId[];
+  /** Named attribute writes (`self.sock = s`), kept beside `mutations` by the Python frontend. */
+  fields?: Argument[];
   line: number;
   loops: readonly number[];
   text?: string;

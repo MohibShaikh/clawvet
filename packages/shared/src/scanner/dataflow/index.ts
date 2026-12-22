@@ -2,6 +2,7 @@ import type { Finding, SourceFile } from "../../types.js";
 import type { Tree } from "web-tree-sitter";
 import { DataflowBudget, DataflowDeadline, type DataflowFrontend, type DataflowState } from "./ir.js";
 import { analyzeProgram } from "./engine.js";
+import { reverseShells } from "./reverse-shell.js";
 import { acquireParser, releaseParser } from "./parser.js";
 import { pythonFrontend } from "./frontends/python.js";
 import { javascriptFrontend, typescriptFrontend, tsxFrontend } from "./frontends/javascript.js";
@@ -123,7 +124,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       guessedTree = undefined;
       if (!tree) { truncated = true; truncatedSource ??= source; break; }
       const program = frontend.lower(tree.rootNode, source, budget, state);
-      findings.push(...analyzeProgram(program, frontend.specs, budget, state));
+      findings.push(...analyzeProgram(program, frontend.specs, budget, state), ...reverseShells(program, frontend.specs, budget));
     } catch (err) {
       // Out of budget mid-file: report truncation. Anything else is an
       // unexpected partial-tree shape and must not stop the rest of the scan,
