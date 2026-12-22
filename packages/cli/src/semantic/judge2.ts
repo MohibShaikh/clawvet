@@ -29,7 +29,10 @@ export interface JudgmentV2 { verdict: Verdict; confidence: number; findings: Fi
 const MAX_EVIDENCE = 30;
 // Lines kept per item. A rule that matched more often is judged on these.
 const MAX_LINES = 40;
-const clip = (text: string | undefined, n: number) => (text ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+// The largest cut at or before `n` that does not halve an emoji: half of one is
+// not valid text, and the request that carries it fails.
+const whole = (text: string, n: number) => (n > 0 && n < text.length && (text.charCodeAt(n - 1) & 0xfc00) === 0xd800 ? n - 1 : n);
+const clip = (text: string | undefined, n: number) => { const flat = (text ?? "").replace(/\s+/g, " ").trim(); return flat.slice(0, whole(flat, n)); };
 
 /** The packet the judge reviews: blocking gaps and critical/high findings first (never truncated), then other gaps and medium/low findings. */
 export function buildEvidence(result: ScanResult, gaps: AssemblyIssue[], bundle?: { content: string; files?: AssemblyResult["coverage"]["files"] }): EvidenceItem[] {
@@ -127,7 +130,7 @@ const MORE = "\n[clawvet: the bundle continues in another part]";
  */
 export function splitBundle(content: string, maxChars: number, evidence: EvidenceItem[]): { parts: BundlePart[]; truncated: boolean } {
   if (content.length <= maxChars) return { parts: [{ content, evidence }], truncated: false };
-  const head = content.slice(0, Math.min(HEAD_CHARS, maxChars >> 2));
+  const head = content.slice(0, whole(content, Math.min(HEAD_CHARS, maxChars >> 2)));
   const starts = [0];
   for (let i = content.indexOf("\n"); i >= 0; i = content.indexOf("\n", i + 1)) starts.push(i + 1);
   const lineAt = (offset: number) => {
@@ -142,13 +145,13 @@ export function splitBundle(content: string, maxChars: number, evidence: Evidenc
     let to = Math.min(content.length, from + Math.max(1, maxChars - intro.length - MORE.length));
     if (to < content.length) {
       const line = content.lastIndexOf("\n", to - 1) + 1;
-      if (line > from + (to - from) / 2) to = line; // A line longer than that is cut.
+      to = line > from + (to - from) / 2 ? line : Math.max(from + 1, whole(content, to)); // A line longer than that is cut.
     }
     spans.push({ from, to, intro });
     if (to >= content.length) break;
     const back = Math.max(from + 1, to - Math.min(OVERLAP_CHARS, maxChars >> 3));
     const line = content.indexOf("\n", back) + 1;
-    from = line > 0 && line <= to ? line : back;
+    from = line > 0 && line <= to ? line : Math.max(from + 1, whole(content, back));
   }
   const last = spans[spans.length - 1];
   const inside = (span: { from: number; to: number }, n: number) => starts[n - 1] < span.to && (starts[n] ?? content.length + 1) > span.from;
@@ -334,12 +337,21 @@ export function createJudgeV2(config: SemanticConfig): (content: string, evidenc
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const requested = performance.now();
-      const replies = await Promise.all(parts.flatMap((part) => Array.from({ length: runs }, () =>
-        requestVerdictWithMetrics(config, buildPromptV2(part.content, truncated, part.evidence), controller.signal))));
+      // A garbled reply is asked for once more. The skill's text can provoke one
+      // (shell quotes the model has to escape), and giving up there would leave
+      // the static decision standing for a skill the judge called malicious.
+      const ask = async (part: BundlePart) => {
+        const request = () => requestVerdictWithMetrics(config, buildPromptV2(part.content, truncated, part.evidence), controller.signal);
+        const reply = await request();
+        try { parseVerdictV2(reply.text, part.content, part.evidence, config.apiKey, content); return [reply]; }
+        catch { return [await request(), reply]; }
+      };
+      const asked = await Promise.all(parts.flatMap((part) => Array.from({ length: runs }, () => ask(part))));
+      const replies = asked.map(([used]) => used);
       const rawTexts = replies.map((r) => r.text);
       const judgment = judge(rawTexts);
       if (path) await writeCache(path, rawTexts);
-      return { judgment, truncated, metrics: combineMetrics(config, replies.map((r) => r.metrics), performance.now() - requested) };
+      return { judgment, truncated, metrics: combineMetrics(config, asked.flat().map((r) => r.metrics), performance.now() - requested) };
     } finally { clearTimeout(timer); }
   };
 }

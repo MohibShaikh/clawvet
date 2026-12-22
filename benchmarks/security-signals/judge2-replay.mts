@@ -41,8 +41,9 @@ for (const id of readdirSync(dir).sort()) {
     catch (err) { error = String(err).slice(0, 120); }
   } else error = "no reply";
   const findingsBlock = result.riskScore >= 76 || result.findings.some((f) => f.severity === "critical");
+  // Without a judgment the gate asks where the static decision would allow.
   const c = classifyV2({ judgment, truncated, staticAction, disqualified, gaps, evidence, findingsBlock });
-  rows.push(JSON.stringify({ id, verdict: c.verdict, action: c.action, why: c.why, raw: judgment?.verdict, staticAction,
+  rows.push(JSON.stringify({ id, verdict: c.verdict, action: !judgment && c.action === "allow" ? "warn" : c.action, why: c.why, raw: judgment?.verdict, staticAction,
     evidence: evidence.length, reviews: judgment?.reviews.length, cleared: judgment?.reviews.filter((r) => r.expected && r.grounded).length,
     grounded: judgment?.grounded, truncated, parts: parts.length, error }));
 }
