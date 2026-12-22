@@ -265,10 +265,10 @@ export async function scanCommand(
     // The judge weighs the static evidence and decides the recommendation, with
     // the gate's floors. Inspection that was incomplete still fails the scan.
     const gaps = assembly ? [...assembly.coverage.issues, ...assembly.coverage.warnings] : [];
-    const evidence = buildEvidence(finished.result, gaps);
+    const evidence = buildEvidence(finished.result, gaps, { content, files: assembly?.coverage.files });
     const staticAction = asAction(covered.recommendation); // decided in applyCoverage
     const { disqualified, findingsBlock } = judgeFloors(finished.result, gaps);
-    const offline = semanticCascade ? canSettleOffline({ content, result: finished.result, gaps, staticAction }) : { settled: false as const };
+    const offline = semanticCascade ? canSettleOffline({ result: finished.result, gaps }) : { settled: false as const };
     if (offline.settled) {
       console.error(`Semantic judge: ${offline.classified.verdict} (${offline.classified.why}).`);
       covered = { ...covered, recommendation: RECOMMENDATION[offline.classified.action],

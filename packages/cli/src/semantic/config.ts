@@ -27,7 +27,7 @@ export interface SemanticConfig {
   cache?: boolean;
   /** "v2" (default single-stage) or "contract" (two-stage Stage A contract + Stage B verifier + Stage C escalation). */
   mode?: "v2" | "contract";
-  /** Stage C: settle clearly benign/malicious skills offline before invoking the LLM. */
+  /** Stage C: settle what no judgment could change offline, before invoking the LLM. */
   cascade?: boolean;
   /** Stage C: escalate static-vs-judge disagreements or gray-zone calls to a 3-way majority vote. */
   escalate?: boolean;

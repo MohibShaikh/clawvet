@@ -196,7 +196,7 @@ export interface SemanticGate {
   judge?: (content: string, timeoutMs?: number) => Promise<SemanticJudgment>;
   /** The v2 or two-stage contract judge, which decides the class from the skill and ClawVet's evidence. */
   judgeV2?: (content: string, evidence: EvidenceItem[], timeoutMs?: number, context?: ContractContext) => Promise<JudgedV2>;
-  /** Stage C offline fast-path: settle unambiguous benign/malicious skills without calling an LLM. */
+  /** Block what no judgment could change without calling an LLM. */
   cascade?: boolean;
   /** Milliseconds left for the judge, from the gate's absolute deadline. */
   timeoutMs?: number;
@@ -791,17 +791,14 @@ async function evaluateWithJudge(
   coverage = applyProfile(assembly.coverage, options.profile);
   const evaluated: Omit<Evaluation, "response"> = { coverage: assembly.coverage, content: assembly.content };
   const gaps = [...assembly.coverage.issues, ...assembly.coverage.warnings];
-  const evidence = buildEvidence(result, gaps);
+  const evidence = buildEvidence(result, gaps, { content: assembly.content, files: assembly.coverage.files });
   evaluated.capabilities = locateCapabilities(result.capabilities, assembly.coverage.files);
   const { action: staticAction } = decide({ result, coverage, blockAt });
   const { disqualified, findingsBlock, settled } = judgeFloors(result, gaps, blockAt);
   if (semantic.cascade) {
-    const offline = canSettleOffline({ content: assembly.content, result, gaps, staticAction });
+    const offline = canSettleOffline({ result, gaps });
     if (offline.settled) {
       const findings = policyFindings(result.findings, assembly);
-      if (offline.classified.action === "allow") {
-        return { ...evaluated, response: { protocolVersion: PROTOCOL_VERSION, decision: "allow", findings } };
-      }
       const reason = `ClawVet: ${offline.classified.verdict} (${offline.classified.why}).`;
       return { ...evaluated, response: { protocolVersion: PROTOCOL_VERSION, decision: offline.classified.action, reason: reason.slice(0, REASON_MAX), findings } };
     }

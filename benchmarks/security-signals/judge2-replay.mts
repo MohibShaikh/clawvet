@@ -9,8 +9,7 @@ import { basename, join } from "node:path";
 import { scanSkill } from "@clawvet/shared";
 import { assembleSkill } from "../../packages/cli/src/assemble.js";
 import { evaluateSkill } from "../../packages/cli/src/commands/gate.js";
-import { budgetContent } from "../../packages/cli/src/semantic/prompt.js";
-import { buildEvidence, buildPromptV2, classifyV2, parseVerdictV2, type Action } from "../../packages/cli/src/semantic/judge2.js";
+import { buildEvidence, buildPromptV2, classifyV2, combineParts, parseVerdictV2, splitBundle, type Action } from "../../packages/cli/src/semantic/judge2.js";
 
 const [mode, dir, out] = process.argv.slice(2);
 process.env.CLAWVET_TELEMETRY = "off";
@@ -22,25 +21,29 @@ for (const id of readdirSync(dir).sort()) {
   const assembly = assembleSkill(path);
   const result = await scanSkill(assembly.content, { skillName: basename(path), files: assembly.coverage.files });
   const gaps = [...assembly.coverage.issues, ...assembly.coverage.warnings];
-  const evidence = buildEvidence(result, gaps);
-  const budget = budgetContent(assembly.content, 60_000);
+  const evidence = buildEvidence(result, gaps, { content: assembly.content, files: assembly.coverage.files });
+  const { parts, truncated } = splitBundle(assembly.content, 60_000, evidence);
+  // One prompt and one reply per part; a skill in one part keeps the plain name.
+  const file = (i: number) => (parts.length === 1 ? `${id}.json` : `${id}.part${i + 1}.json`);
   if (mode === "capture") {
-    const prompt = buildPromptV2(budget.content, budget.truncated, evidence);
-    writeFileSync(join(out, "prompts", `${id}.json`), JSON.stringify({ id, key: key(prompt.user), system: prompt.system, user: prompt.user }));
+    parts.forEach((part, i) => {
+      const prompt = buildPromptV2(part.content, truncated, part.evidence);
+      writeFileSync(join(out, "prompts", file(i)), JSON.stringify({ id, key: key(prompt.user), system: prompt.system, user: prompt.user }));
+    });
     continue;
   }
   const staticAction = (await evaluateSkill(path)).response.decision as Action;
   const disqualified = result.findings.some((f) => f.disqualifying);
   let judgment, error: string | undefined;
-  const reply = join(out, "replies", `${id}.json`);
-  if (existsSync(reply)) {
-    try { judgment = parseVerdictV2(JSON.parse(readFileSync(reply, "utf8")).text, budget.content, evidence); }
+  const replies = parts.map((_, i) => join(out, "replies", file(i)));
+  if (replies.every((r) => existsSync(r))) {
+    try { judgment = combineParts(parts.map((part, i) => parseVerdictV2(JSON.parse(readFileSync(replies[i], "utf8")).text, part.content, part.evidence, undefined, assembly.content))); }
     catch (err) { error = String(err).slice(0, 120); }
   } else error = "no reply";
   const findingsBlock = result.riskScore >= 76 || result.findings.some((f) => f.severity === "critical");
-  const c = classifyV2({ judgment, truncated: budget.truncated, staticAction, disqualified, gaps, evidence, findingsBlock });
+  const c = classifyV2({ judgment, truncated, staticAction, disqualified, gaps, evidence, findingsBlock });
   rows.push(JSON.stringify({ id, verdict: c.verdict, action: c.action, why: c.why, raw: judgment?.verdict, staticAction,
     evidence: evidence.length, reviews: judgment?.reviews.length, cleared: judgment?.reviews.filter((r) => r.expected && r.grounded).length,
-    grounded: judgment?.grounded, truncated: budget.truncated, error }));
+    grounded: judgment?.grounded, truncated, parts: parts.length, error }));
 }
 if (mode === "replay") writeFileSync(join(out, "replay.jsonl"), rows.join("\n") + "\n");
