@@ -31,7 +31,7 @@ To check a skill from ClawHub before you install it, run `clawvet scan weather-f
 | C or D | 26 to 75 | Stops and asks you |
 | F | 76 to 100 | Blocks it |
 
-Some findings, such as a reverse shell, block a skill whatever its grade. The gate also asks or blocks when it can't read part of a skill. A good grade means ClawVet found nothing, which is not proof that a skill is safe.
+Some findings, such as a reverse shell, block a skill whatever its grade. The gate also asks or blocks when it can't read part of a skill. A good grade means a low score. A B can still carry a serious finding, so read what the scan lists. Even an A with no findings is not proof that a skill is safe.
 
 ## Check new skills automatically
 
@@ -40,7 +40,7 @@ clawvet init --dry-run        # see what it would change
 clawvet init                  # set it up
 ```
 
-For OpenClaw, this checks every skill and plugin before it installs. If an update asks for new access, such as reading a secret, it asks you first. For Claude Code, Codex and Cursor, it warns you when the agent writes a risky skill, rule or config file.
+For OpenClaw, this checks every skill and plugin before it installs. If an update asks for new access, such as reading a secret, it asks you first. For Claude Code, Codex and Cursor, it warns you when the agent writes a risky skill, rule or config file. Codex won't run the new hook until you approve it with `/hooks`.
 
 Claude Code can also stop a risky skill before it is written. Add `--install-gate` to turn that on.
 
@@ -51,7 +51,7 @@ Claude Code can also stop a risky skill before it is written. Add `--install-gat
 
 ## How well it works
 
-Version 0.30.0 with the offline scan only, measured once on skills we did not tune on:
+The 0.30.0 install gate with the offline scan only, measured once on skills we did not tune on. The run used commit `7b8c591`, so fixes made between that commit and the release are not in these numbers.
 
 | Test | Result |
 |---|---|
