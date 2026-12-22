@@ -86,11 +86,15 @@ describe("regex safety — catastrophic backtracking", () => {
       if (ms > worst) { worst = ms; worstShape = shape; }
     }
     if (!worstShape) return slow;
-    if (worst > 400) slow.push(`${name}: ${Math.round(worst)} ms on ${JSON.stringify(worstShape.label)}`);
     if (worst < 10) return slow;
-    // Best of three: other suites share the CPU, and one stall would read as growth.
-    const best = (size: number) => Math.min(...[0, 1, 2].map(() => timeAll(pattern, [worstShape!.build(size)])));
-    const small = best(10_000), large = best(40_000);
+    // Best of five, sizes taken in turn: other suites share the CPU, and one
+    // stall would read as a slow regex or as growth.
+    const best = [Infinity, Infinity, Infinity];
+    for (let round = 0; round < 5; round++) {
+      [10_000, 20_000, 40_000].forEach((size, i) => { best[i] = Math.min(best[i], timeAll(pattern, [worstShape!.build(size)])); });
+    }
+    const [small, middle, large] = best;
+    if (middle > 400) slow.push(`${name}: ${Math.round(middle)} ms on ${JSON.stringify(worstShape.label)}`);
     if (large > Math.max(small, 5) * 10) slow.push(`${name}: x${(large / small).toFixed(1)} from 10 KB to 40 KB`);
     return slow;
   }
@@ -109,6 +113,10 @@ describe("regex safety — catastrophic backtracking", () => {
     ] as [string, Record<string, RegExp>][]).flatMap(([group, regexes]) =>
       Object.entries(regexes).map(([name, re]): [string, RegExp] => [`${group} ${name}`, re])),
   ];
+  it("catches a quadratic regex", () => {
+    expect(slowOnRepeats("quadratic", /curl.*\|\s*bash/)).not.toEqual([]);
+  }, 20_000);
+
   it.each(named)("%s is not slow on its own words repeated or before a whitespace run", (name, pattern) => {
     expect(slowOnRepeats(name, pattern)).toEqual([]);
   }, 20_000);
