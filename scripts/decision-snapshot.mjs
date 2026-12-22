@@ -4,7 +4,7 @@
 // here each one shows. Use it to prove a refactor changes nothing.
 //
 //   node scripts/decision-snapshot.mjs record [--every N] [--jobs N]
-//   node scripts/decision-snapshot.mjs diff <before> <after>    (commit or path)
+//   node scripts/decision-snapshot.mjs diff <before> <after>    (commit, commit-every40, or path)
 //
 // Recordings stay in ~/.cache/clawvet-bench/runs, never in the repo: the
 // datasets' licenses do not allow publishing per-case results. Only tuning data
@@ -43,7 +43,7 @@ function cases() {
 
 async function record() {
   const git = (...args) => execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).trim();
-  const dirty = git("status", "--porcelain", "--", "packages") !== "";
+  const dirty = git("status", "--porcelain", "--", "packages", "benchmarks/decision-snapshot", "scripts/decision-snapshot.mjs") !== "";
   const every = option("--every", 1), jobs = option("--jobs", 4);
   const dir = join(RUNS, `decisions-${git("rev-parse", "HEAD").slice(0, 12)}${dirty ? "-dirty" : ""}${every > 1 ? `-every${every}` : ""}`);
   mkdirSync(dir, { recursive: true });
@@ -67,7 +67,9 @@ async function record() {
 }
 
 async function load(ref) {
-  const path = existsSync(ref) ? ref : join(RUNS, `decisions-${ref.slice(0, 12)}`);
+  // <commit>, or <commit> with the suffix record gave it: abc123-every40, abc123-dirty.
+  const [, sha, suffix] = ref.match(/^([0-9a-f]{12,40})(-.+)?$/) ?? [];
+  const path = existsSync(ref) || !sha ? ref : join(RUNS, `decisions-${sha.slice(0, 12)}${suffix ?? ""}`);
   const file = path.endsWith(".jsonl") ? path : join(path, "decisions.jsonl");
   if (!existsSync(file)) die(`no recording at ${file}`);
   const rows = new Map();

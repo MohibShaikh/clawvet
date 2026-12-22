@@ -57,7 +57,7 @@ with `UPDATE_DECISION_SURFACES=1` and read the diff.
 reason text. `record` before and after a change, then `diff` the two commits. It
 lists each case that moved, where the scorecard only compares totals. It needs
 the licensed data, and its recordings stay in `~/.cache/clawvet-bench/runs`.
-Add `--every 40` for a quick sample.
+Add `--every 40` for a quick sample, and diff it as `<commit>-every40`.
 
 `scorecard-baseline.json` holds aggregate numbers from the tuning sets
 (SkillTrustBench tune, MalSkillBench tune half, ClawHub updates and rug pulls,

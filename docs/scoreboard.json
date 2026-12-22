@@ -87,29 +87,29 @@
           },
           "complete": {
             "CI": {
-              "n": 690,
-              "blockedPct": 70.6,
-              "stoppedPct": 82.8
+              "n": 603,
+              "blockedPct": 70.3,
+              "stoppedPct": 81.4
             },
             "PI": {
-              "n": 623,
-              "blockedPct": 19.9,
-              "stoppedPct": 44.9
+              "n": 522,
+              "blockedPct": 14.9,
+              "stoppedPct": 39.7
             },
             "MIXED": {
-              "n": 225,
-              "blockedPct": 80.9,
-              "stoppedPct": 86.2
+              "n": 162,
+              "blockedPct": 81.5,
+              "stoppedPct": 83.3
             },
             "WILD": {
-              "n": 346,
-              "blockedPct": 94.5,
-              "stoppedPct": 95.7
+              "n": 317,
+              "blockedPct": 94.3,
+              "stoppedPct": 95.3
             },
             "benign": {
-              "n": 1869,
-              "blockedPct": 5.4,
-              "stoppedPct": 11.4
+              "n": 1508,
+              "blockedPct": 5.2,
+              "stoppedPct": 9.4
             }
           }
         }

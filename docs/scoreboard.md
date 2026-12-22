@@ -16,11 +16,11 @@ tune half of the family split; the test half was not read. Blocked / stopped (bl
 
 | Group | All: n | All: blocked / stopped | Complete: n | Complete: blocked / stopped |
 |---|---|---|---|---|
-| CI | 706 | 70.7% / 83.1% | 690 | 70.6% / 82.8% |
-| PI | 658 | 22.5% / 47.9% | 623 | 19.9% / 44.9% |
-| MIXED | 294 | 81% / 89.5% | 225 | 80.9% / 86.2% |
-| WILD | 349 | 93.7% / 95.7% | 346 | 94.5% / 95.7% |
-| benign | 1961 | 5.7% / 15.6% | 1869 | 5.4% / 11.4% |
+| CI | 706 | 70.7% / 83.1% | 603 | 70.3% / 81.4% |
+| PI | 658 | 22.5% / 47.9% | 522 | 14.9% / 39.7% |
+| MIXED | 294 | 81% / 89.5% | 162 | 81.5% / 83.3% |
+| WILD | 349 | 93.7% / 95.7% | 317 | 94.3% / 95.3% |
+| benign | 1961 | 5.7% / 15.6% | 1508 | 5.2% / 9.4% |
 
 ## ClawHub benign updates
 

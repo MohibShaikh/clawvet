@@ -17,7 +17,9 @@ export interface Surface { d: string; why: string }
 const REPLIES = ["clear", "bare", "suspicious", "malicious", "unquoted", "down"] as const;
 type Reply = (typeof REPLIES)[number];
 
-const ENV = { ANTHROPIC_API_KEY: "snapshot-no-key", CLAWVET_LLM_PROVIDER: "anthropic" };
+// Blank counts as unset, so a mode exported in the caller's shell cannot leak in.
+const ENV = { ANTHROPIC_API_KEY: "snapshot-no-key", CLAWVET_LLM_PROVIDER: "anthropic",
+  CLAWVET_SEMANTIC_MODE: "", CLAWVET_SEMANTIC_CASCADE: "" };
 
 function answer(kind: Reply, prompt: string): object {
   // The strict judge's prompt has no evidence section, only boundary markers.

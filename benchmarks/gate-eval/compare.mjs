@@ -23,7 +23,7 @@ const json = flags.includes("--json");
 const decontaminated = flags.includes("--decontaminated");
 // missing-file by rule ID (older result files carry only the old message text).
 // Under the default profile it is a warning since 0.15.1, so check both lists.
-const missing = (issue) => issue.rule === "missing-file" || /missing or unsupported/.test(issue.reason);
+const missing = (issue) => ["missing-file", "missing-script", "downloaded-missing-script"].includes(issue.rule) || /missing or unsupported/.test(issue.reason);
 const complete = (row) => row.issues.length < 20 && ![...row.issues, ...(row.warnings ?? [])].some(missing);
 
 const lines = readFileSync(evalFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
