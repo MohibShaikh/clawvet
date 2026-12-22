@@ -12,7 +12,7 @@ From the repository root (after `npm install`):
 node web-demo/build.mjs
 ```
 
-This emits a static bundle in `web-demo/dist/` (`index.html`, `style.css`, `app.js`, `wasm/web-tree-sitter.wasm`, and `grammars/tree-sitter-*.wasm`).
+This emits a static bundle in `web-demo/dist/` (`index.html`, `style.css`, `app.js`, `fonts/`, `wasm/web-tree-sitter.wasm`, and `grammars/tree-sitter-*.wasm`).
 
 Preview locally with any static file server (note: WASM requires HTTP, not `file://`):
 
@@ -28,7 +28,7 @@ npx serve web-demo/dist
 
 ## What it scans
 
-The playground scans one file's text with the same `@clawvet/shared` engine as the CLI. Type a ClawHub skill name (`clawvet`, or `owner/clawvet`) in the URL bar to fetch its published `SKILL.md` from ClawHub's catalog API, which allows browser reads (`Access-Control-Allow-Origin: *`).
+The playground scans one file's text with the same `@clawvet/shared` engine as the CLI. Type a ClawHub skill name (`clawvet`, or `owner/clawvet`) in the box at the top to fetch its published `SKILL.md` from ClawHub's catalog API, which allows browser reads (`Access-Control-Allow-Origin: *`).
 
 Two differences from `clawvet scan`, both checked in CI by `apps/api/test/web-demo-parity.test.ts`:
 

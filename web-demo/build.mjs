@@ -58,6 +58,7 @@ await Promise.all([
 
 await cp(resolve(here, "src/index.html"), resolve(dist, "index.html"));
 await cp(resolve(here, "src/style.css"), resolve(dist, "style.css"));
+await cp(resolve(here, "src/fonts"), resolve(dist, "fonts"), { recursive: true });
 await cp(
   resolve(root, "node_modules/web-tree-sitter/web-tree-sitter.wasm"),
   resolve(dist, "wasm/web-tree-sitter.wasm"),
