@@ -86,7 +86,7 @@ Seven passes run across `SKILL.md` and every referenced script (Passes 1-6 are s
 GitHub Action (with optional sticky PR **Permissions Diff** comment and SARIF upload):
 
 ```yaml
-- uses: MohibShaikh/clawvet@v0.30.0
+- uses: MohibShaikh/clawvet@v0.30.1
   with:
     path: skills/my-skill
     fail-on: high
