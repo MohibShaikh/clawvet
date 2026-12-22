@@ -13,6 +13,45 @@ All untrusted skill evaluations run inside the no-network Docker sandbox ([bench
 
 The second row maps gate verdicts (`allow` / `warn` / `block`) to `normal` / `suspicious` / `malicious` with the gate floors active. The floor ensuring that static findings which would block always at least ask was added after the run and applied to saved verdicts without new model calls; it changed one decision (the frozen run scored `0.831` / `0.767`). For comparison, the published leaderboard lists Cisco Skill Scanner at `0.775` / `0.614`, NVIDIA SkillSpector at `0.712` / `0.511`, and Tencent A.I.G at `0.874` / `0.832` with the same Haiku model. Reproduction steps are in [benchmarks/security-signals/README.md](../benchmarks/security-signals/README.md).
 
+## False alarms and prompt injection (`0.30.0`)
+
+Developed as 0.21, which was never released.
+
+### Held-out data (read once)
+
+Static gate, default profile, in the same sandbox. Measured once on commit `7b8c591`, with 0.20.1 run on the same data; nothing was tuned on these sets.
+
+| Metric (held-out) | `v0.20.1` | `v0.30.0` |
+|---|---|---|
+| SkillTrustBench 556-case subset: accuracy / macro F1 | 0.691 / 0.528 | **0.764** / **0.631** |
+| SkillTrustBench 556: malicious recall | 0.788 | **0.845** |
+| SkillTrustBench 556: normal skills flagged | 21.1% | **13.9%** |
+| MalSkillBench test half: benign skills stopped (2,039) | 30.7% | **16.1%** |
+| MalSkillBench test half: prompt-injection / code-injection / mixed attacks stopped | 38.8% / **84.5%** / **89.4%** | **43.6%** / 82.2% / 85.4% |
+| Rug-pull test half, gate + diff: code-injection / prompt-injection pairs caught | **93.5%** / 45.5% | 91.9% / **48.5%** |
+
+After that run, two re-audits found ways round the new missing-script note and other gaps. The fixes since then are measured on the tuning sets below, where they stopped 18 more benign MalSkillBench skills (1.0 point) and 15 more attacks. The prompt-injection gain is less than half the tuning-set gain: one rule matched the tuning set's wording, and dropping the missing-script stop cost more prompt-injection catches here.
+
+### Tuning sets
+
+Measured with `scripts/bench-scoreboard.mjs` in the same sandbox, against 0.20.1 on the same data, on commit `253854c`, the last code change in the release. These are the sets the rules were tuned on, so they show the direction of each change, not how it carries to unseen skills.
+
+| Metric (tuning sets, default profile) | `v0.20.1` | `v0.30.0` |
+|---|---|---|
+| SkillTrustBench (3,564 cases): malicious recall | 0.831 | **0.899** |
+| SkillTrustBench: accuracy | 0.689 | **0.733** |
+| SkillTrustBench: normal skills flagged | 20.6% | **15.1%** |
+| MalSkillBench tune half: benign skills stopped (1,961) | 30.4% | **15.6%** |
+| MalSkillBench: prompt-injection attacks stopped | 36.6% | **47.9%** |
+| MalSkillBench: code-injection attacks stopped | **84.1%** | 83.1% |
+| MalSkillBench: mixed attacks stopped | **90.8%** | 89.5% |
+| MalSkillBench: code-injection attacks blocked | 70.3% | **70.7%** |
+| ClawHub (941 benign versions): stopped / blocked | 31.5% / 15.7% | **25.8%** / 15.7% |
+
+Most of the drop in benign skills stopped comes from no longer asking about a script a skill names but does not ship, unless the skill also fetches something. The attacks this lets through were stopped only by that missing script; their payload went undetected either way. No block rate went down, and `--strict` still blocks a missing script.
+
+The tuning-set numbers by group, with ClawHub updates and rug-pull pairs, are in [scoreboard.md](scoreboard.md).
+
 ## Precision and prompt-injection rules (`0.19.0`)
 
 All numbers measured in the no-network sandbox. "Before" is commit `8f2b689`, "after" is commit `d963379`. Tuning used only the SkillTrustBench tuning set (3,564 cases outside the 556-case subset and its skill names), the MalSkillBench tune half and the capability-diff tune half. The held-out halves were run once, after the rules were frozen at `d963379`.
