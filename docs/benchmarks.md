@@ -103,6 +103,10 @@ Measured in the no-network sandbox on 748 benign ClawHub update pairs, 219 MalSk
 - **Speed (212 unique ClawHub skills):** total scan time dropped **40.6 s -> 27.1 s** (**1.50x faster**; 2 MiB skills such as `byungkyu/api-gateway` dropped **4.46 s -> 1.98 s**; `extractCapabilities` is **8.4x faster**).
 - **MalSkillBench static gate (tune half, vs `v0.16.2`):** benign hard blocks dropped **152 -> 124** (-28, **0** benign regressions) and benign clean allows rose **1,295 -> 1,331** (+36). Malware hard blocks rose **1,184 -> 1,215** (+31, including +34 CI hard blocks) while total stopped stayed at **1,435 / 2,023** (9 newly caught CI attacks offsetting 9 skills, mostly prompt injection, that moved `warn -> allow` because they had been stopped only by coverage false positives such as missing `./references/*.md`; `--semantic` is the check for prompt injection).
 
+| Metric | `v0.16.2` | `v0.17.0` |
+|---|---|---|
+| ClawHub unique skills hard-blocked / cleanly allowed (212 skills) | 37.3% / 41.0% | **17.5%** / **65.6%** (0 regressions) |
+
 ## Earlier corpora (`0.9.0` to `0.15.0`)
 
 For the install gate across earlier releases, see [benchmarks/gate-eval/README.md](../benchmarks/gate-eval/README.md). Its one held-out run, on `0.13.2` and the MalSkillBench test half, blocked 45.7% of malicious skills and 9.5% of benign ones (12.5% of the prompt-injection group). `0.14.0` and `0.15.0` were measured on the tune half only (`0.14.0` stopped 63.1% of malicious skills and 12.0% of benign ones; `0.15.0` changed no malicious decisions and moved four benign skills from block to allow).
@@ -160,3 +164,11 @@ Related systems and measurement studies (numbers are not reproduced head-to-head
 - Empirical study of malicious agent skills in the wild: [arXiv:2602.06547](https://arxiv.org/abs/2602.06547).
 - SkillFortify, formal analysis and supply chain security for agent skills: [arXiv:2603.00195](https://arxiv.org/abs/2603.00195).
 - ClawHub security signals across multiple scanners: [arXiv:2606.01494](https://arxiv.org/abs/2606.01494) and [OpenClaw/clawhub-security-signals](https://huggingface.co/datasets/OpenClaw/clawhub-security-signals) (note: this dataset strips newlines from `skill_md_content`, which breaks frontmatter and code-fence parsing for structure-aware scanners).
+
+## Papers that cite ClawVet
+
+- Yinghan Hou and Zongyou Yang. [SkillSieve: A Hierarchical Triage Framework for Detecting Malicious AI Agent Skills](https://arxiv.org/abs/2604.06550). arXiv:2604.06550, 2026. ClawVet 0.6.3 is one of four baselines in the main results. That release reports its own version as 0.6.0, so the paper labels it 0.6.0.
+- Ismail Hossain et al. [Benchmarking Security Risk Detection and Verification in Open Agentic Skill Ecosystems](https://arxiv.org/abs/2606.00925). arXiv:2606.00925, 2026. ClawVet is a baseline in the per-category results.
+- Tobias Kaiser and Aritra Dhar. [Pretext: Defeating Malicious Skill Detection Frameworks for AI Agents](https://arxiv.org/abs/2609.39607). arXiv:2609.39607, 2026. Cites ClawVet in related work.
+
+The two baseline measurements describe older releases: SkillSieve ran 0.6.3, and SkillVetBench does not name a version. [benchmarks/skillsieve-replication](../benchmarks/skillsieve-replication/README.md) reruns SkillSieve's setup on later versions. The rules have changed a great deal since, so read their ClawVet numbers as numbers for that release.

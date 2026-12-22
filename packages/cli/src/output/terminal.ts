@@ -77,7 +77,7 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
   console.log();
 
   if (result.status === "failed") {
-    console.log(chalk.red(`  Inspection incomplete: ${sanitizeTerminal(String(result.summary || "Could not inspect all referenced files."))}`));
+    console.log(chalk.red(`  Inspection incomplete: ${sanitizeTerminal(String(result.summary || "Could not inspect all referenced files.")).replace("ClawVet inspection incomplete: ", "")}`));
     console.log(chalk.red("  Partial results below cannot clear this skill for installation."));
     console.log();
   } else if (result.summary) {
@@ -88,9 +88,13 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
   }
 
   // Risk score
-  const gradeColor = GRADE_COLORS[result.riskGrade] || chalk.white;
+  // A blocked skill can score low: one critical finding is 30, grade C. Yellow
+  // beside BLOCK reads as "probably fine", so show it in red with the reason.
+  const blocked = result.recommendation === "block" && result.riskGrade !== "F";
+  const gradeColor = blocked ? chalk.red.bold : GRADE_COLORS[result.riskGrade] || chalk.white;
+  const why = !blocked ? "" : result.findings.some((f) => f.severity === "critical") ? ", blocked: critical finding" : ", blocked";
   console.log(
-    `  Risk Score: ${gradeColor(`${Math.round(result.riskScore)}/100`)}  Grade: ${gradeColor(result.riskGrade)}`
+    `  Risk Score: ${gradeColor(`${Math.round(result.riskScore)}/100`)}  Grade: ${gradeColor(`${result.riskGrade}${why}`)}`
   );
   console.log();
 
