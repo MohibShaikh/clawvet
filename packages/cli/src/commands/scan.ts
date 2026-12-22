@@ -9,9 +9,10 @@ import { printSarifResult } from "../output/sarif.js";
 import { assembleSkill, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
+import { asAction, classifyV2, judgeFloors, RECOMMENDATION } from "../decide.js";
 import { withDataflowGap } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, type SemanticMetrics } from "../semantic/judge.js";
-import { buildEvidence, classifyV2, createJudgeV2, type JudgedV2 } from "../semantic/judge2.js";
+import { buildEvidence, createJudgeV2, type JudgedV2 } from "../semantic/judge2.js";
 import { canSettleOffline, createContractJudge, type ContractContext } from "../semantic/contract-judge.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { createBaseline, loadBaselines, type SuppressedItem } from "../suppress.js";
@@ -265,14 +266,12 @@ export async function scanCommand(
     // the gate's floors. Inspection that was incomplete still fails the scan.
     const gaps = assembly ? [...assembly.coverage.issues, ...assembly.coverage.warnings] : [];
     const evidence = buildEvidence(finished.result, gaps);
-    const toAction = { approve: "allow", warn: "warn", block: "block" } as const;
-    const staticAction = toAction[covered.recommendation ?? "warn"];
-    const disqualified = finished.result.findings.some((f) => f.disqualifying);
-    const findingsBlock = finished.result.riskScore >= 76 || finished.result.findings.some((f) => f.severity === "critical");
+    const staticAction = asAction(covered.recommendation); // decided in applyCoverage
+    const { disqualified, findingsBlock } = judgeFloors(finished.result, gaps);
     const offline = semanticCascade ? canSettleOffline({ content, result: finished.result, gaps, staticAction }) : { settled: false as const };
     if (offline.settled) {
       console.error(`Semantic judge: ${offline.classified.verdict} (${offline.classified.why}).`);
-      covered = { ...covered, recommendation: ({ allow: "approve", warn: "warn", block: "block" } as const)[offline.classified.action],
+      covered = { ...covered, recommendation: RECOMMENDATION[offline.classified.action],
         semantic: { verdict: offline.classified.verdict, why: offline.classified.why } } as typeof covered;
     } else {
       let judged: JudgedV2;
@@ -293,7 +292,7 @@ export async function scanCommand(
       const c = classifyV2({ judgment: judged.judgment, truncated: judged.truncated, staticAction, disqualified, gaps, evidence, findingsBlock });
       console.error(`Semantic judge: ${c.verdict} (${c.why}).`);
       const withFindings = judged.judgment.findings.length ? rescore(covered, [...covered.findings, ...judged.judgment.findings]) : covered;
-      covered = { ...withFindings, status: covered.status, recommendation: ({ allow: "approve", warn: "warn", block: "block" } as const)[c.action],
+      covered = { ...withFindings, status: covered.status, recommendation: RECOMMENDATION[c.action],
         semantic: { verdict: c.verdict, why: c.why, ...(judged.metrics ? { metrics: judged.metrics } : {}) } } as typeof covered;
     }
   }

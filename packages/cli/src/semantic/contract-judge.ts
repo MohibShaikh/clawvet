@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { parseSkill, type Capability, type Finding, type ScanResult } from "@clawvet/shared";
 import type { AssemblyIssue } from "../assemble.js";
+import { judgeFloors } from "../decide.js";
 import { cachePath, readCache, writeCache } from "./cache.js";
 import { SemanticUnavailableError, validateConfig, type SemanticConfig } from "./config.js";
 import { extractJson } from "./parse.js";
@@ -10,7 +11,6 @@ import {
   classifyV2,
   combineJudgmentsV2,
   parseVerdictV2,
-  UNINSPECTABLE,
   type Action,
   type ClassifiedV2,
   type EvidenceItem,
@@ -326,9 +326,8 @@ export function canSettleOffline(input: {
   staticAction: Action;
 }): { settled: false } | { settled: true; classified: ClassifiedV2; judgment: JudgmentV2 } {
   const { content, result, gaps, staticAction } = input;
-  const disqualified = result.findings.some((f) => f.disqualifying);
-  const uninspectable = gaps.some((g) => UNINSPECTABLE.has(g.rule));
-  if (disqualified || uninspectable) {
+  const { disqualified, settled } = judgeFloors(result, gaps);
+  if (settled) {
     const why = disqualified ? "offline cascade: disqualifying indicator" : "offline cascade: uninspectable content";
     return {
       settled: true,
