@@ -1,5 +1,5 @@
 import type { Finding } from "../../types.js";
-import { DataflowDeadline, type DataflowBudget, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type ValueId } from "./ir.js";
+import { DataflowDeadline, type DataflowBudget, type DataflowState, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type ValueId } from "./ir.js";
 
 // A shell whose input is a network socket: whoever holds the other end types
 // the commands. No tainted text reaches a sink here, only a file descriptor or
@@ -15,21 +15,32 @@ const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "fish", "cmd"
 const STARTS = new Set(["pty.spawn", "os.execl", "os.execle", "os.execlp", "os.execlpe", "os.execv", "os.execve", "os.execvp", "os.execvpe", "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnv", "os.spawnve", "os.spawnvp", "os.posix_spawn", "os.posix_spawnp"]);
 // Sockets the specs do not list: these only ever listen, or wrap another one.
 const SOCKETS = new Set(["net.createServer", "socket.create_server", "socket.fromfd"]);
-const STDIO = new Set(["0", "1", "2"]);
+// Programs that run the one named after them.
+const WRAPPERS = new Set(["sudo", "doas", "env", "exec", "setsid", "nohup", "script", "busybox", "stdbuf", "timeout", "nice", "chroot", "nsenter", "unshare", "docker", "podman", "kubectl"]);
+// Keywords that carry the command of a process call; the others are options.
+const COMMAND_ARGS = new Set(["args", "executable", "file", "path", "argv", "cmd", "command"]);
+// Methods whose result is still the connection, or bytes the peer sent. The
+// peer's address is neither.
+const CARRIES = new Set(["fileno", "accept", "makefile", "dup", "detach", "recv", "recvfrom", "recvmsg", "read", "readline", "read1", "decode", "encode", "strip", "rstrip", "toString",
+  "connect", "on", "once", "setEncoding", "setTimeout", "setNoDelay", "setKeepAlive"]);
 
 const SOCKET = 1;
 const SHELL = 2;
 const MAX_ROUNDS = 12;
 const MAX_WORDS = 64;
 
-// The program a command word starts: /bin/bash -i and C:\Windows\cmd.exe.
-function startsShell(text: string): boolean {
-  const program = text.trim().split(" ")[0];
-  const base = program.slice(Math.max(program.lastIndexOf("/"), program.lastIndexOf("\\")) + 1);
-  return SHELLS.has(base.endsWith(".exe") ? base.slice(0, -4) : base);
-}
+const programOf = (word: string): string => {
+  const base = word.slice(Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\")) + 1);
+  return base.endsWith(".exe") ? base.slice(0, -4) : base;
+};
+// Whether these words run a shell: /bin/bash -i, C:\\Windows\\cmd.exe, sudo -n sh.
+const isShell = ([first, ...rest]: string[]): boolean =>
+  first !== undefined && (SHELLS.has(programOf(first)) || (WRAPPERS.has(programOf(first)) && rest.some((word) => SHELLS.has(programOf(word)))));
+// One string may be a whole command line: `cd /tmp; exec /bin/sh -i`.
+const startsShell = (text: string): boolean =>
+  text.split(";").flatMap((part) => part.split("&")).flatMap((part) => part.split("|")).some((part) => isShell(part.split(" ").filter(Boolean)));
 
-export function reverseShells(program: IRProgram, specs: LanguageSpecs, budget: DataflowBudget): Finding[] {
+export function reverseShells(program: IRProgram, specs: LanguageSpecs, budget: DataflowBudget, state: DataflowState = { incomplete: false }): Finding[] {
   const functions = [program.module, ...program.functions];
   const byName = new Map(program.functions.map((fn) => [fn.name, fn]));
   const globalOf = (node: IRNode): IRNode | undefined => {
@@ -60,18 +71,43 @@ export function reverseShells(program: IRProgram, specs: LanguageSpecs, budget: 
     return name;
   };
 
-  const runsShell = (fn: IRFunction, ids: ValueId[]): boolean => {
-    const work = ids.map((id) => ({ fn, node: fn.nodes[id] })), seen = new Set<IRNode>();
-    for (let head = 0; head < work.length && head < MAX_WORDS; head++) {
-      const { fn: owner, node } = work[head];
-      if (seen.has(node)) continue;
-      seen.add(node);
-      if (node.op === "literal" ? startsShell(node.text ?? "") : node.op === "attribute" && node.name === "SHELL") return true;
+  // Every text a value may hold, in order.
+  const textsIn = (fn: IRFunction, node: IRNode): string[] => {
+    const out: string[] = [], seen = new Set<IRNode>();
+    const visit = (owner: IRFunction, at: IRNode): void => {
+      if (seen.has(at) || seen.size >= MAX_WORDS) return;
+      seen.add(at);
+      if (at.op === "literal") out.push(at.text ?? "");
+      else if (at.op === "attribute" && at.name === "SHELL") out.push("SHELL");
+      const global = globalOf(at);
+      if (global) visit(program.module, global);
+      for (const id of at.inputs) visit(owner, owner.nodes[id]);
+    };
+    visit(fn, node);
+    return out;
+  };
+  // ["cat", "bash"] runs cat. The first entry of a list is the program, in any
+  // of the forms it may take; the rest count only after a wrapper such as sudo.
+  const runsShell = (fn: IRFunction, id: ValueId): boolean => {
+    let owner = fn, node = fn.nodes[id];
+    for (let hop = 0; hop < 8; hop++) {
       const global = globalOf(node);
-      if (global) work.push({ fn: program.module, node: global });
-      for (const id of node.inputs) work.push({ fn: owner, node: owner.nodes[id] });
+      if (global && global !== node) { owner = program.module; node = global; }
+      else if (node.inputs.length && ((node.op === "merge" && node.inputs.length === 1) || (node.op === "concat" && owner.nodes[node.inputs[0]].op === "merge"))) node = owner.nodes[node.inputs[0]];
+      else break;
     }
-    return false;
+    if (node.op !== "merge" || !node.inputs.length) {
+      const texts = textsIn(owner, node);
+      return texts.some(startsShell) || (node.op === "concat" && startsShell(texts.join("")));
+    }
+    const [first, ...rest] = node.inputs.map((input) => textsIn(owner, owner.nodes[input]));
+    return first.some(startsShell) || first.some((program) => isShell([program, ...rest.flat()]));
+  };
+
+  // The command is the first argument. os.execl(path, arg0, ...) names it there too.
+  const commandOf = (node: IRNode): ValueId[] => {
+    const args = node.args ?? [];
+    return [...args.filter((arg) => !arg.name).slice(0, 1), ...args.filter((arg) => arg.name && COMMAND_ARGS.has(arg.name))].map((arg) => arg.value);
   };
 
   // Most programs have no socket or start no shell, and stop here.
@@ -84,7 +120,7 @@ export function reverseShells(program: IRProgram, specs: LanguageSpecs, budget: 
     calls.push({ fn, node, callee });
     const socket = SOCKETS.has(callee) || specs.calls.some((rule) => rule.resultApi === "socket" && rule.names.test(callee));
     const start = !socket && (STARTS.has(callee) || specs.calls.some((rule) => rule.effects.includes("command") && rule.names.test(callee)));
-    const kind = socket ? SOCKET : start && runsShell(fn, (node.args ?? []).filter((arg) => !arg.name).map((arg) => arg.value)) ? SHELL : 0;
+    const kind = socket ? SOCKET : start && commandOf(node).some((id) => runsShell(fn, id)) ? SHELL : 0;
     if (kind) { made.set(node, kind); kinds |= kind; }
   }
   if (kinds !== (SOCKET | SHELL)) return [];
@@ -115,7 +151,7 @@ export function reverseShells(program: IRProgram, specs: LanguageSpecs, budget: 
       else if (node.op === "call") {
         const callee = calleeOf.get(node)!, target = byName.get(callee);
         // s.fileno(), s.accept(), s.recv(1024).decode()
-        label |= labelOf(fn, node.receiver) & SOCKET;
+        if (CARRIES.has(fn.nodes[node.inputs[0]].name ?? "")) label |= labelOf(fn, node.receiver) & SOCKET;
         if (callee.endsWith(".wrap_socket")) for (const arg of node.args ?? []) label |= labelOf(fn, arg.value) & SOCKET;
         if (target) {
           const offset = target.parameters[0] === "self" ? 1 : 0;
@@ -137,6 +173,26 @@ export function reverseShells(program: IRProgram, specs: LanguageSpecs, budget: 
     }
   }
 
+  // A socket handed on through more helpers than the rounds allow was not followed.
+  if (changed) state.incomplete = true;
+
+  // Whether dup2's target may be descriptor 0. Only that one feeds the shell:
+  // 1 and 2 send its output away, and 3 or more hands a listener to a child.
+  const mayBeStdin = (fn: IRFunction, id: ValueId): boolean => {
+    let node = fn.nodes[id];
+    if (node.op === "call" && node.receiver !== undefined) node = fn.nodes[node.receiver]; // sys.stdout.fileno()
+    if (node.op === "attribute") return node.name !== "stdout" && node.name !== "stderr";
+    const items = node.op === "merge" ? node.inputs.map((input) => fn.nodes[input]) : [node];
+    return items.some((item) => item.op !== "literal" || item.text === "0");
+  };
+  // A shell started before the dup2 kept its own input. Order across functions is not known.
+  const startsAfter = (fn: IRFunction, node: IRNode): boolean => calls.some((call) => made.get(call.node) === SHELL &&
+    (call.fn !== fn || call.node.id > node.id || call.node.loops.some((loop) => node.loops.includes(loop))));
+  // stdio is one value for all three, or a list that starts with stdin.
+  const stdinOf = (fn: IRFunction, id: ValueId): ValueId => {
+    const node = fn.nodes[id];
+    return node.op === "merge" && node.inputs.length > 1 ? node.inputs[0] : id;
+  };
   const shellInput = (fn: IRFunction, id: ValueId | undefined): boolean => {
     let node = id === undefined ? undefined : fn.nodes[id];
     for (let hop = 0; node?.op === "merge" && node.inputs.length && hop < 8; hop++) node = fn.nodes[node.inputs[0]];
@@ -148,10 +204,8 @@ export function reverseShells(program: IRProgram, specs: LanguageSpecs, budget: 
     const method = fn.nodes[node.inputs[0]].op === "attribute" ? fn.nodes[node.inputs[0]].name : undefined;
     let how: string | undefined;
     if (callee === "os.dup2") {
-      // A literal descriptor above 2 is a listener handed to a child, not its stdio.
-      const to = args[1] && fn.nodes[args[1].value];
-      if (to && !(to.op === "literal" && !STDIO.has(to.text ?? "")) && isSocket(fn, first)) how = "a socket replaces this process's standard streams and a shell is started";
-    } else if (made.get(node) === SHELL && args.some((arg) => (arg.name === "stdin" || arg.name === "stdio") && isSocket(fn, arg.value))) how = "a shell is started with a socket as its input";
+      if (args[1] && mayBeStdin(fn, args[1].value) && isSocket(fn, first) && startsAfter(fn, node)) how = "a socket replaces this process's standard input and a shell is started";
+    } else if (made.get(node) === SHELL && args.some((arg) => (arg.name === "stdin" && isSocket(fn, arg.value)) || (arg.name === "stdio" && isSocket(fn, stdinOf(fn, arg.value))))) how = "a shell is started with a socket as its input";
     else if (method === "pipe" && isSocket(fn, node.receiver) && shellInput(fn, first)) how = "a socket is piped into a shell";
     else if (method === "write" && shellInput(fn, node.receiver) && isSocket(fn, first)) how = "what a socket receives is written to a shell";
     // One shell is one fact, however many descriptors it takes.

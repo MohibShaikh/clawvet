@@ -124,7 +124,9 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
       guessedTree = undefined;
       if (!tree) { truncated = true; truncatedSource ??= source; break; }
       const program = frontend.lower(tree.rootNode, source, budget, state);
-      findings.push(...analyzeProgram(program, frontend.specs, budget, state), ...reverseShells(program, frontend.specs, budget));
+      findings.push(...analyzeProgram(program, frontend.specs, budget, state));
+      // Pushed apart: running out of steps in here must not lose the flows above.
+      findings.push(...reverseShells(program, frontend.specs, budget, state));
     } catch (err) {
       // Out of budget mid-file: report truncation. Anything else is an
       // unexpected partial-tree shape and must not stop the rest of the scan,
