@@ -136,6 +136,15 @@ describe("gate with judge v2", () => {
     expect(evidence.some((e) => e.kind === "gap" && e.label.startsWith("eval:"))).toBe(true);
   });
 
+  it("groups a very large number of findings in linear time", () => {
+    const findings = Array.from({ length: 50_000 }, (_, i) => ({ title: "Repeated rule", severity: "medium", category: "network", evidence: "x", lineNumber: i + 1 }));
+    const started = performance.now();
+    const evidence = buildEvidence({ findings } as unknown as ScanResult, []);
+    // Copying the group for every finding took about 9 s.
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(evidence).toEqual([{ id: "F1", kind: "finding", label: "Repeated rule (x50000)", severity: "medium", where: "line 1, 2, 3, 4", excerpt: "x" }]);
+  });
+
   it("honors config.runs with majority vote in createJudgeV2", async () => {
     let call = 0;
     const replies = [

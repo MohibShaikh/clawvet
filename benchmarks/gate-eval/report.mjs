@@ -19,7 +19,7 @@ const skills = rows.filter((row) => row.half === half);
 
 // missing-file by rule ID (older result files carry only the old message text).
 // Under the default profile it is a warning since 0.15.1, so check both lists.
-const missing = (issue) => issue.rule === "missing-file" || /missing or unsupported/.test(issue.reason);
+const missing = (issue) => ["missing-file", "missing-script", "downloaded-missing-script"].includes(issue.rule) || /missing or unsupported/.test(issue.reason);
 // Assembly reports at most 20 issues, so a capped list cannot prove that every
 // referenced file was present.
 const complete = (row) => row.issues.length < 20 && ![...row.issues, ...(row.warnings ?? [])].some(missing);

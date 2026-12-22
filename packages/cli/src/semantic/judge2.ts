@@ -43,7 +43,12 @@ export function buildEvidence(result: ScanResult, gaps: AssemblyIssue[]): Eviden
   const findings = result.findings.filter((f) => f.category !== "metadata").sort((a, b) => rank[a.severity] - rank[b.severity]);
   // One item per rule, so a pattern that matched ten times is reviewed once.
   const byTitle = new Map<string, typeof findings>();
-  for (const f of findings) byTitle.set(f.title, [...(byTitle.get(f.title) ?? []), f]);
+  // Appended in place: copying the group per finding took 9 s on 48,812 findings.
+  for (const f of findings) {
+    const group = byTitle.get(f.title);
+    if (group) group.push(f);
+    else byTitle.set(f.title, [f]);
+  }
   const findingItems: EvidenceItem[] = [...byTitle.values()].map((group, i) => {
     const lines = group.map((f) => f.lineNumber).filter((n): n is number => !!n).slice(0, 4);
     return { id: `F${i + 1}`, kind: "finding" as const, label: clip(group[0].title, 80) + (group.length > 1 ? ` (x${group.length})` : ""),

@@ -46,6 +46,19 @@ allowed and a safe one should be. The ones that miss are the known-gap ledger,
 printed on every run. Fixing one fails `variant-matrix.test.ts` until you
 regenerate with `UPDATE_VARIANT_DECISIONS=1`.
 
+`decision-surfaces.json` pins every decision on every fixture: the gate and
+`scan`, both profiles, `--block-at`, and the LLM judge with canned replies (no
+request is sent). `apps/api/test/decision-surfaces.test.ts` fails if any of them
+moves. The other pins say whether a change is better or worse. This one catches a
+refactor that was meant to change nothing. After an intended change, regenerate
+with `UPDATE_DECISION_SURFACES=1` and read the diff.
+
+`scripts/decision-snapshot.mjs` does the same on the tuning corpora, with the
+reason text. `record` before and after a change, then `diff` the two commits. It
+lists each case that moved, where the scorecard only compares totals. It needs
+the licensed data, and its recordings stay in `~/.cache/clawvet-bench/runs`.
+Add `--every 40` for a quick sample, and diff it as `<commit>-every40`.
+
 `scorecard-baseline.json` holds aggregate numbers from the tuning sets
 (SkillTrustBench tune, MalSkillBench tune half, ClawHub updates and rug pulls,
 stage runtimes). It needs the licensed data, so it runs locally, not in CI.
