@@ -327,6 +327,8 @@ class Lowerer {
         const response = this.add(node, "call", [this.symbol(node, "fetch")], { args: [] }); this.api.set(response, "response");
         callbackResults.push(this.inline(arg, [response]));
       } else if (/\.on$/.test(name) && receiver !== undefined && syntaxArgs[0]?.text.match(/^["']data["']$/)) callbackResults.push(this.inline(arg, [receiver]));
+      // The connection a server accepts. Not "socket" to the taint engine: replying to a local client is not a send.
+      else if (name === "net.createServer") this.inline(arg, [result]);
       else this.inline(arg, []);
     });
     if ((/\.then$/.test(name) || apis.iteration.test(name)) && callbackResults.length) return this.add(node, "merge", callbackResults);
@@ -411,7 +413,8 @@ function compact(program: IRProgram, api: Map<IRFunction, Map<ValueId, string>>,
     const entries = fn.nodes.filter((node) => node.op === "call").map((node) => ({ node, name: api.get(fn)?.get(node.inputs[0]) ?? "" }));
     calls.set(fn, entries); roots.set(fn, []);
     for (const { node, name } of entries) {
-      if (!name || name.startsWith(".") || javascriptSpecs.calls.some((rule) => rule.names.test(name) && rule.effects.some((effect) => ["network", "dns", "execute", "command", "write", "mutate"].includes(effect)))) {
+      // Sockets and their pipes carry no taint, but reverse-shell.ts follows them.
+      if (!name || name.startsWith(".") || name === "socket.pipe" || javascriptSpecs.calls.some((rule) => rule.resultApi === "socket" && rule.names.test(name)) || javascriptSpecs.calls.some((rule) => rule.names.test(name) && rule.effects.some((effect) => ["network", "dns", "execute", "command", "write", "mutate"].includes(effect)))) {
         roots.get(fn)!.push(node.id); effectful.add(fn.name);
       }
     }

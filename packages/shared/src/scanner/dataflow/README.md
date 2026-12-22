@@ -45,6 +45,11 @@ summary cap before all flows are discovered. The time budget stops subsequent
 files and emits a low-severity truncation finding; parsing and lowering of the
 current file can finish after its deadline.
 
+`reverse-shell.ts` is a second pass over the same graph. It follows sockets and
+shell processes instead of taint, and reports a shell whose input is a socket.
+It reads `fields` (named attribute writes) from the Python frontend, and stops
+early in a program that lacks either half.
+
 Authentication exceptions suppress only single-variable environment taint in
 headers or `api_key`; credential-file and whole-environment flows stay visible.
 A single secret environment variable sent in a body to a literal host is medium.
