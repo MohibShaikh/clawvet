@@ -11,7 +11,7 @@ It works with OpenClaw, Claude Code, Codex, Cursor, Windsurf and Gemini CLI. It 
 
 **[Try it in your browser](https://clawvet.vercel.app/)**, no install needed.
 
-![ClawVet demo](clawvet-demo.gif)
+![ClawVet demo](https://raw.githubusercontent.com/MohibShaikh/clawvet/master/clawvet-demo.gif)
 
 ## Quick start
 
@@ -62,7 +62,7 @@ The 0.30.0 install gate with the offline scan only, measured once on skills we d
 
 Attacks written as plain instructions are the weak spot. `--semantic` is there to help with skills the offline scan can't settle. With Claude Haiku 5.5 it caught 91.8% of the malicious skills in the first test, against 78.8% without it. We measured that pair on 0.16.0 and have not repeated it since.
 
-[All benchmarks](docs/benchmarks.md) has the older versions, the tuning sets and what got worse.
+[All benchmarks](https://github.com/MohibShaikh/clawvet/blob/master/docs/benchmarks.md) has the older versions, the tuning sets and what got worse.
 
 ## Use it in CI
 
@@ -76,7 +76,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v4
-  - uses: MohibShaikh/clawvet@v0.30.1
+  - uses: MohibShaikh/clawvet@v0.30.2
     with:
       path: skills/my-skill
       fail-on: high
@@ -89,22 +89,22 @@ Pre-commit, in `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/MohibShaikh/clawvet
-    rev: v0.30.1
+    rev: v0.30.2
     hooks:
       - id: clawvet
         # args: [--fail-on, medium]   # default is --fail-on high
 ```
 
-If your repository holds many skills, run `clawvet audit --dir skills --format json --fail-on high`. [Pinning by commit](docs/ci.md) covers locking the Action to an exact version.
+If your repository holds many skills, run `clawvet audit --dir skills --format json --fail-on high`. [Pinning by commit](https://github.com/MohibShaikh/clawvet/blob/master/docs/ci.md) covers locking the Action to an exact version.
 
 ## More
 
-- [What audit reads and init changes](docs/audit-and-init.md)
-- [Install gate setup, options and known gaps](docs/gate-and-coverage.md)
-- [JSON output and exit codes](docs/json-schema.md)
-- [How a scan works, and how to build ClawVet](docs/development.md)
-- [Run ClawVet as a ClawScan scanner](integrations/clawscan/README.md)
-- [Papers that cite ClawVet](docs/benchmarks.md#papers-that-cite-clawvet)
+- [What audit reads and init changes](https://github.com/MohibShaikh/clawvet/blob/master/docs/audit-and-init.md)
+- [Install gate setup, options and known gaps](https://github.com/MohibShaikh/clawvet/blob/master/docs/gate-and-coverage.md)
+- [JSON output and exit codes](https://github.com/MohibShaikh/clawvet/blob/master/docs/json-schema.md)
+- [How a scan works, and how to build ClawVet](https://github.com/MohibShaikh/clawvet/blob/master/docs/development.md)
+- [Run ClawVet as a ClawScan scanner](https://github.com/MohibShaikh/clawvet/blob/master/integrations/clawscan/README.md)
+- [Papers that cite ClawVet](https://github.com/MohibShaikh/clawvet/blob/master/docs/benchmarks.md#papers-that-cite-clawvet)
 
 Install ClawVet globally instead of using `npx clawvet`. `npx` can run a different version each time, and clearing its cache breaks the install gate. To update, run `npm update -g clawvet`.
 

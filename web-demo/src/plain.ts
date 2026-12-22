@@ -80,7 +80,7 @@ export const TITLES: Record<string, string> = {
   "Invisible tag-character text": "Contains invisible text",
   "Hidden or look-alike text": "Contains hidden or look-alike letters",
   "Bidirectional text override": "Contains characters that reorder what you see",
-  "Memory/personality file manipulation": "Changes your agent's memory or personality files",
+  "Memory/personality file manipulation": "Mentions your agent's memory or instruction files",
   "Agent instruction file poisoning": "Changes the files your agent takes orders from",
   "Authority spoofing": "Pretends to speak for someone in charge",
   "Urgency manipulation": "Pressures you to act fast",
@@ -88,6 +88,8 @@ export const TITLES: Record<string, string> = {
   "Fake dependency reference": "Asks for a package that may not be real",
   "Install-me envelope": "Looks built to get you to run something harmful",
   "Cryptocurrency miner configuration": "Sets up cryptocurrency mining",
+  "Global npm package install": "Installs a program for your whole computer",
+  "npx auto-install (-y flag)": "Downloads and runs a package without asking",
 };
 
 export const plainTitle = (title: string): string =>

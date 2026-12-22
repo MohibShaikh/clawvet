@@ -59,6 +59,15 @@ describe("0.16.2 shared regressions", () => {
     expect(hit!.lineNumber).toBe(7);
   });
 
+  it("counts one npm package once, however the sentence around it is punctuated", async () => {
+    const scan = (body: string) => scanSkill(["---", "name: t", "description: t", "---", "", body].join("\n"), { skipCache: true });
+    const same = await scan("Run `npm install -g tool`. Later, npm install -g tool again.");
+    const evidence = same.findings.filter((f) => f.title === "Global npm package install").map((f) => f.evidence);
+    expect(evidence).toEqual(["npm install -g tool", "npm install -g tool"]);
+    const different = await scan("Run `npm install -g tool`. Later, npm install -g other again.");
+    expect(same.riskScore).toBeLessThan(different.riskScore);
+  });
+
   it("isolates dataflow incomplete state across concurrent analyzeDataflow calls", async () => {
     const nested: SourceFile = {
       path: "scripts/deep.py",

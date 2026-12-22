@@ -1,6 +1,6 @@
 ---
 name: clawvet
-version: 0.30.1
+version: 0.30.2
 description: Scan a third-party AI agent skill, rule, hook, or MCP config with ClawVet and act on its A to F grade before installing or trusting it. Use when the user says "scan this skill", "is this skill safe", "vet/check this skill", "should I install this", "audit my skills", or "clawvet", or hands you a SKILL.md from ClawHub or another untrusted source.
 author: MohibShaikh
 license: MIT
@@ -147,8 +147,8 @@ then run `npm uninstall -g clawvet`.
 - **Verdict.** The grade and the call: install, review, or block.
 - **Why.** The findings that drove it, each with its severity and the file and
   line it hit. Skip low-severity noise unless nothing else fired.
-- **Next move.** Install, review these specific lines first, or do not
-  install.
+- **Next move.** Install, do not install, or have the user review the
+  lines you list.
 
 Report the grade the scanner returned. Do not soften an F or talk the user into
 a skill the tool flagged.

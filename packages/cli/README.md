@@ -1,107 +1,114 @@
-# clawvet
+# ClawVet
 
-Static and install-time security scanner for AI agent skills, rules, hooks, plugins, and MCP configs (**OpenClaw, Claude Code, Cursor, Codex, Windsurf, Gemini CLI**). ClawVet vets `SKILL.md` and every bundled script it references for prompt injection, credential theft, remote code execution, typosquatting, and rug-pull updates. Offline by default, with optional LLM (`--semantic`) and OSV.dev (`--osv`) passes.
+[![CI](https://github.com/MohibShaikh/clawvet/actions/workflows/ci.yml/badge.svg)](https://github.com/MohibShaikh/clawvet/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/clawvet)](https://www.npmjs.com/package/clawvet)
+[![npm downloads](https://img.shields.io/npm/dw/clawvet)](https://www.npmjs.com/package/clawvet)
+[![Live Playground](https://img.shields.io/badge/playground-clawvet.vercel.app-09090b)](https://clawvet.vercel.app/)
 
-**Try in your browser (zero install, 100% client-side WASM):** [clawvet.vercel.app](https://clawvet.vercel.app/)
+ClawVet checks AI agent skills before you install them. It reads the skill and its scripts, looks for password theft, hidden instructions, code that takes over your machine and similar tricks, and gives you a grade.
 
-![ClawVet CLI demo](https://raw.githubusercontent.com/MohibShaikh/clawvet/master/clawvet-demo.gif)
+It works with OpenClaw, Claude Code, Codex, Cursor, Windsurf and Gemini CLI. It runs on your computer and uploads nothing unless you turn on an online check.
 
-## Install
+**[Try it in your browser](https://clawvet.vercel.app/)**, no install needed.
 
-```bash
-npm install -g clawvet
-```
+![ClawVet demo](https://raw.githubusercontent.com/MohibShaikh/clawvet/master/clawvet-demo.gif)
 
-Releases are published with signed npm provenance. Check `npm view clawvet dist.attestations` before installing, and update deliberately with `npm update -g clawvet` rather than running `npx clawvet`. Requires Node `>=22.0.0`.
-
-## Usage
-
-```bash
-# Audit all installed skills, rules, hooks, plugins & MCP configs on your machine (prints Machine Permissions Summary)
-clawvet audit --summary
-clawvet audit --dir ./skills --format json --fail-on high
-
-# One-command setup: OpenClaw installPolicy plus edit guards for Claude Code, Codex and Cursor (supports --dry-run)
-clawvet init
-
-# Scan a local skill (grade, Permissions summary, and findings)
-clawvet scan ./my-skill/
-
-# JSON output + CI failure threshold
-clawvet scan ./my-skill/ --format json --fail-on high
-
-# Download and scan the whole bundle from ClawHub or GitHub
-clawvet scan weather-forecast --remote
-clawvet scan https://github.com/owner/repo/tree/main/skills/weather --remote
-
-# Watch skill directories for new installs
-clawvet watch --threshold 50
-```
-
-## Claude Code install gate (opt-in)
+## Quick start
 
 ```bash
-clawvet init --install-gate
+npm install -g clawvet        # install
+clawvet scan ./my-skill/      # check one skill
+clawvet audit --summary       # check everything already on your machine
 ```
 
-This adds a `PreToolUse` hook that judges a write into a skill folder before it lands. It allows, asks, or denies. Claude Code's docs do not say what a hook's `ask` does outside `default` permission mode, so in the other modes it denies where it would have asked. Details are in the [repository README](https://github.com/MohibShaikh/clawvet#claude-code-install-gate-opt-in).
+To check a skill from ClawHub before you install it, run `clawvet scan weather-forecast --remote`.
 
-## Install-time gate (`clawvet gate`)
+## What the result means
 
-`clawvet gate` hooks into OpenClaw's [`security.installPolicy`](https://docs.openclaw.ai/tools/skills-config) so every staged skill install and update is checked before commit.
+| Grade | Risk score | What the install gate does |
+|---|---|---|
+| A or B | 0 to 25 | Allows it |
+| C or D | 26 to 75 | Stops and asks you |
+| F | 76 to 100 | Blocks it |
+
+Some findings, such as a reverse shell, block a skill whatever its grade. The gate also asks or blocks when it can't read part of a skill. A good grade means a low score. A B can still carry a serious finding, so read what the scan lists. Even an A with no findings is not proof that a skill is safe.
+
+## Check new skills automatically
 
 ```bash
-clawvet gate --print-config
+clawvet init --dry-run        # see what it would change
+clawvet init                  # set it up
 ```
 
-Paste the printed JSON block into your OpenClaw config. `--print-config` resolves through npm's symlink to the real `dist/index.js` and `node` path, sets `source: "exec"`, and prints any needed `chmod go-w` fixes to stderr.
+For OpenClaw, this checks every skill and plugin before it installs. If an update asks for new access, such as reading a secret, it asks you first. For Claude Code, Codex and Cursor, it warns you when the agent writes a risky skill, rule or config file. Codex won't run the new hook until you approve it with `/hooks`.
 
-| Risk score | Grade | `scan` | `gate` (`installPolicy`) |
-|---|---|---|---|
-| 0-25 | A / B | `approve` | `allow` |
-| 26-75 | C / D | `warn` | `warn` (stops install and prompts) |
-| 76-100 | F | `block` | `block` |
+Claude Code can also stop a risky skill before it is written. Add `--install-gate` to turn that on.
 
-- **Permissions & update checks (on by default):** every scan extracts connected sites, credential stores, secret env vars, persistence locations, and proved high-risk behaviours (printed under Permissions and included as `capabilities` in JSON). `clawvet gate` records each allowed install under `~/.local/state/clawvet/installed` (using `XDG_STATE_HOME` or `os.homedir()`, so existing `--print-config` blocks work without changes). On updates for the same owner and slug, it asks if the new version adds a secret read, persistence, a high-risk behaviour, or a risky site (exempting the publisher's own GitHub/GitLab account). `--strict` asks about every new site on updates; `--no-update-check` disables comparison.
-- **Options:** `--block-at <score>` (default `76`), `--strict` (block all inspection gaps), `--semantic` (opt-in LLM judge on your own key), `--osv` (opt-in OSV.dev dependency lookup), and `--baseline <file-or-dir>` (hash-pinned review acceptances via `clawvet scan --write-baseline`).
+## Optional online checks
 
-See [gate-and-coverage.md](https://github.com/MohibShaikh/clawvet/blob/master/docs/gate-and-coverage.md) for troubleshooting (`chmod g-w,o-w`), coverage profiles, limits, and known gaps, and [benchmarks.md](https://github.com/MohibShaikh/clawvet/blob/master/docs/benchmarks.md) for held-out benchmark results.
+- `--semantic` asks an AI model to review what the scan found. You bring your own key, or point it at a local model.
+- `--osv` looks up the skill's pinned dependencies on [OSV.dev](https://osv.dev).
 
-## What it checks
+## How well it works
 
-Seven passes run across `SKILL.md` and every referenced script (Passes 1-6 are static and offline; Pass 7 is opt-in):
+The 0.30.0 install gate with the offline scan only, measured once on skills we did not tune on. The run used commit `7b8c591`, so fixes made between that commit and the release are not in these numbers.
 
-| Pass | What it checks |
+| Test | Result |
 |---|---|
-| **Skill Parser & Assembly** | Frontmatter, per-file CommonMark code fences, recursive local reference resolution, coverage rules |
-| **Static Analysis** | RCE, reverse shells, credential theft, OAST canaries, crypto miners, obfuscation, exfiltration |
-| **AST Dataflow** | Tree-sitter taint tracking for Python, JS/TS, and shell (never executed): secret exfil, decoded/remote exec, persistence writes, ransomware loops |
-| **Metadata Validator** | Undeclared binaries/env vars, missing descriptions, invalid semver (hygiene only, zero score weight) |
-| **Dependency Checker** | `npx -y`, global installs, and pinned dependency checks with `--osv` |
-| **Typosquat Detector** | Levenshtein distance against popular ClawHub skills |
-| **Semantic Judge** | Opt-in (`--semantic`) LLM review of static evidence and coverage gaps |
+| Malicious skills caught (SkillTrustBench, 556 skills) | 84.5% |
+| Normal skills flagged by mistake (same test) | 13.9% |
+| Attacks hidden in code stopped (MalSkillBench) | 82.2% |
+| Attacks hidden in plain instructions stopped (MalSkillBench) | 43.6% |
 
-## CI/CD
+Attacks written as plain instructions are the weak spot. `--semantic` is there to help with skills the offline scan can't settle. With Claude Haiku 5.5 it caught 91.8% of the malicious skills in the first test, against 78.8% without it. We measured that pair on 0.16.0 and have not repeated it since.
 
-GitHub Action (with optional sticky PR **Permissions Diff** comment and SARIF upload):
+[All benchmarks](https://github.com/MohibShaikh/clawvet/blob/master/docs/benchmarks.md) has the older versions, the tuning sets and what got worse.
 
-```yaml
-- uses: MohibShaikh/clawvet@v0.30.1
-  with:
-    path: skills/my-skill
-    fail-on: high
-    comment-pr: true     # needs pull-requests: write
-    upload-sarif: true   # needs security-events: write
-```
+## Use it in CI
 
-Or pin `clawvet` as a devDependency (`npm install --save-dev clawvet`) and run:
+GitHub Action:
 
 ```yaml
-- name: Vet skills
-  run: npx --no-install clawvet audit --dir skills --format json --fail-on high
+permissions:
+  contents: read
+  pull-requests: write     # only for comment-pr
+  security-events: write   # only for upload-sarif
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: MohibShaikh/clawvet@v0.30.2
+    with:
+      path: skills/my-skill
+      fail-on: high
+      comment-pr: true
+      upload-sarif: true
 ```
 
-Pre-commit hook (`id: clawvet`) details are in the [repository README](https://github.com/MohibShaikh/clawvet#ci--pre-commit).
+Pre-commit, in `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/MohibShaikh/clawvet
+    rev: v0.30.2
+    hooks:
+      - id: clawvet
+        # args: [--fail-on, medium]   # default is --fail-on high
+```
+
+If your repository holds many skills, run `clawvet audit --dir skills --format json --fail-on high`. [Pinning by commit](https://github.com/MohibShaikh/clawvet/blob/master/docs/ci.md) covers locking the Action to an exact version.
+
+## More
+
+- [What audit reads and init changes](https://github.com/MohibShaikh/clawvet/blob/master/docs/audit-and-init.md)
+- [Install gate setup, options and known gaps](https://github.com/MohibShaikh/clawvet/blob/master/docs/gate-and-coverage.md)
+- [JSON output and exit codes](https://github.com/MohibShaikh/clawvet/blob/master/docs/json-schema.md)
+- [How a scan works, and how to build ClawVet](https://github.com/MohibShaikh/clawvet/blob/master/docs/development.md)
+- [Run ClawVet as a ClawScan scanner](https://github.com/MohibShaikh/clawvet/blob/master/integrations/clawscan/README.md)
+- [Papers that cite ClawVet](https://github.com/MohibShaikh/clawvet/blob/master/docs/benchmarks.md#papers-that-cite-clawvet)
+
+Install ClawVet globally instead of using `npx clawvet`. `npx` can run a different version each time, and clearing its cache breaks the install gate. To update, run `npm update -g clawvet`.
+
+ClawVet is an independent project. It is not affiliated with Anthropic, OpenClaw or ClawHub.
 
 ## License
 
