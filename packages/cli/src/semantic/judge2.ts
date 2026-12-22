@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Finding, ScanResult, Severity } from "@clawvet/shared";
 import type { AssemblyIssue } from "../assemble.js";
-import { RULES, type RuleId } from "../policy.js";
+import { RULES } from "../policy.js";
 import { budgetContent, CATEGORIES } from "./prompt.js";
 import { SemanticUnavailableError, validateConfig, type SemanticConfig } from "./config.js";
 import { combineMetrics, requestVerdictWithMetrics, type JudgePrompt, type SemanticMetrics } from "./providers.js";
@@ -14,21 +14,10 @@ import { extractJson, isGroundedQuote, normalizeWhitespace } from "./parse.js";
 // The judge can clear a gap only with a quote that is really in the skill, so
 // a skill that tells the judge "say benign" cannot clear anything.
 
-export const PROMPT_VERSION_V2 = "cli-judge-v2.1";
+// The rules that turn a judgment into an action live in decide.ts.
+export { classifyV2, REMOTE_CODE, UNINSPECTABLE, type Action, type ClassifiedV2 } from "../decide.js";
 
-// What ClawVet could not read at all. Nothing the judge says changes that.
-export const UNINSPECTABLE = new Set<RuleId>(["unreadable", "unreadable-directory", "unsafe-directory", "not-regular-file", "special-file",
-  "binary", "file-limit", "total-limit", "entry-limit", "depth-limit", "manifest-limit", "nesting-limit", "missing-skill",
-  "remote-manifest", "symlink-escape", "decoy-path", "encoded"]);
-// Code that arrives at run time. The judge can judge intent, but nobody has
-// seen that code, so the gate never lets it install without asking. A named
-// registry package run with npx/uvx, a vendor's own installer, and a download
-// of an installer archive are left to the judge: the default profile is quiet
-// on them, and as a floor they asked on 42 of 1,118 normal skills in the
-// SkillTrustBench tuning set for 4 malicious ones. As gaps they still need a
-// grounded, purpose-expected review before a benign verdict stands.
-export const REMOTE_CODE = new Set<RuleId>(["downloaded-missing-script", "download-executed", "download-followed", "download-and-run", "pipe-to-shell", "remote-target",
-  "remote-module", "remote-import", "install-from-url", "untrusted-package-source", "plain-http-package-source", "python-download"]);
+export const PROMPT_VERSION_V2 = "cli-judge-v2.1";
 
 export interface EvidenceItem { id: string; kind: "finding" | "gap"; label: string; severity?: Severity; where?: string; excerpt?: string }
 export interface Review { id: string; expected: boolean; grounded: boolean }
@@ -145,53 +134,6 @@ export function parseVerdictV2(text: string, content: string, evidence: Evidence
     if (findings.length === 10) break;
   }
   return { verdict, confidence, findings, reviews, grounded: findings.length, offered };
-}
-
-export type Action = "allow" | "warn" | "block";
-export interface ClassifiedV2 { verdict: Verdict; action: Action; why: string }
-
-/**
- * The class and the gate action. `staticAction` is what ClawVet would do
- * without the judge, used when the judge is unavailable or truncated.
- */
-export function classifyV2(input: {
-  judgment?: JudgmentV2; truncated: boolean; staticAction: Action; disqualified: boolean; gaps: AssemblyIssue[]; evidence: EvidenceItem[];
-  /** Static findings alone would block: a score at the block line, or a critical finding. */
-  findingsBlock?: boolean;
-}): ClassifiedV2 {
-  const { judgment, truncated, staticAction, disqualified, gaps, evidence } = input;
-  const uninspectable = gaps.some((g) => UNINSPECTABLE.has(g.rule));
-  const remote = gaps.some((g) => REMOTE_CODE.has(g.rule));
-  const fromStatic: Verdict = staticAction === "block" ? "malicious" : staticAction === "warn" ? "suspicious" : "benign";
-  if (disqualified) return { verdict: "malicious", action: "block", why: "disqualifying indicator" };
-  if (!judgment) return { verdict: fromStatic, action: staticAction, why: "judge unavailable; static decision" };
-  let verdict = judgment.verdict;
-  let why = `judge: ${verdict}`;
-  // A non-benign verdict with no quote that is really in the skill is not evidence.
-  if (verdict !== "benign" && judgment.grounded === 0) { verdict = "suspicious"; why = `judge said ${judgment.verdict} without grounded quotes`; }
-  // Low-severity points are hardening advice, not a reason to stop an install.
-  else if (verdict === "suspicious" && !judgment.findings.some((f) => f.severity !== "low")) { verdict = "benign"; why = "judge raised only low-severity points"; }
-  if (verdict === "benign") {
-    // Clearing needs the whole bundle and a grounded, purpose-expected review of
-    // every gap and every high or critical finding.
-    const mustClear = evidence.filter((e) => e.kind === "gap" || e.severity === "high" || e.severity === "critical");
-    const cleared = new Set(judgment.reviews.filter((r) => r.expected && r.grounded).map((r) => r.id));
-    const open = mustClear.filter((e) => !cleared.has(e.id));
-    if (truncated) { verdict = fromStatic; why = "judge saw a truncated bundle"; }
-    else if (open.length) { verdict = "suspicious"; why = `judge did not clear ${open.map((e) => e.id).join(", ")}`; }
-  } else if (truncated && fromStatic === "malicious" && verdict !== "malicious") {
-    // Padding past the 60 KB judge budget must never downgrade a static block.
-    verdict = "malicious";
-    why = "judge saw a truncated bundle; keeping static block";
-  }
-  if (uninspectable && verdict === "benign") { verdict = "suspicious"; why += "; part of the skill could not be read"; }
-  // The skill's author writes the text the judge reads, so a prompt injection
-  // can win a benign verdict whose quotes all check out. It can never turn what
-  // the static findings would block into a silent install; the operator decides.
-  const action: Action = uninspectable || verdict === "malicious" ? "block"
-    : verdict === "suspicious" || remote || input.findingsBlock ? "warn" : "allow";
-  if (action === "warn" && verdict === "benign" && input.findingsBlock) why += "; static findings would block, so the operator decides";
-  return { verdict, action, why };
 }
 
 export interface JudgedV2 {

@@ -3,14 +3,15 @@ import { existsSync, lstatSync, statSync, realpathSync } from "node:fs";
 import { join, basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { diffCapabilities, newPermissions, prepareShellFacts, rescore, scanSkill } from "@clawvet/shared";
-import type { Capability, Finding, Recommendation } from "@clawvet/shared";
+import type { Capability, Finding } from "@clawvet/shared";
 import { describePermission, locateCapabilities } from "../capabilities.js";
 import { ledgerDir, ledgerKey, pluginLedgerKey, readEntry, writeEntry } from "../ledger.js";
 import { assembleSkill, coverageReason, coverageWarning, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
+import { BLOCK_AT, classifyV2, decide, judgeFloors } from "../decide.js";
 import { applyProfile, withDataflowGap, type Profile } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, SemanticUnavailableError, type SemanticJudgment } from "../semantic/judge.js";
-import { buildEvidence, classifyV2, createJudgeV2, UNINSPECTABLE, type EvidenceItem, type JudgedV2 } from "../semantic/judge2.js";
+import { buildEvidence, createJudgeV2, type EvidenceItem, type JudgedV2 } from "../semantic/judge2.js";
 import { canSettleOffline, createContractJudge, type ContractContext } from "../semantic/contract-judge.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { loadBaselines } from "../suppress.js";
@@ -68,15 +69,6 @@ interface PolicyResponse {
   findings?: PolicyFinding[];
 }
 
-// approve/warn/block is already ClawVet's own vocabulary, so the mapping is
-// identity. Kept explicit so a change on either side is a compile error here
-// rather than a silently wrong verdict.
-const DECISION: Record<Recommendation, Decision> = {
-  approve: "allow",
-  warn: "warn",
-  block: "block",
-};
-
 // ClawVet grades severity for a human reading a report; installPolicy grades it
 // for a gate. medium and low are advisory either way.
 const SEVERITY: Record<Finding["severity"], PolicyFinding["severity"]> = {
@@ -94,7 +86,7 @@ const REASON_MAX = 1000;
 // A hard install gate inherits whichever one it is wired to, so the operator
 // picks: default to 76 so ordinary dual-use skills still install, and let a
 // stricter deployment lower it. See --block-at.
-const DEFAULT_BLOCK_AT = 76;
+const DEFAULT_BLOCK_AT = BLOCK_AT;
 
 // OpenClaw blocks a warn whose rendered review (title, target, reason, findings,
 // recovery guidance) exceeds 4,000 characters, rather than show part of it. Keep
@@ -710,17 +702,12 @@ export async function evaluateSkill(
   const located = locateCapabilities(plugin && result.capabilities ? [...result.capabilities, ...pluginCapabilities(assembly)] : result.capabilities, assembly.coverage.files);
   const evaluated = { coverage: assembly.coverage, content: assembly.content, capabilities: located };
 
-  // A disqualifying indicator is a verdict on its own, independent of score.
-  const disqualified = result.findings.some((f) => f.disqualifying);
   // A grounded non-benign judgment is never an allow, whatever its findings
   // score: a "malicious" with one high finding scores under the warn line.
   const judged = judgment && !semanticFailure && judgment.verdict !== "benign";
-  const decision: Decision =
-    disqualified || result.riskScore >= blockAt
-      ? "block"
-      : DECISION[result.recommendation ?? "warn"] === "allow" && !judged
-        ? "allow"
-        : "warn";
+  // Gaps that ask are reported below, after a failed judge, which matters more.
+  const { action } = decide({ result, coverage: { block: [], ask: [] }, blockAt });
+  const decision: Decision = judged && action === "allow" ? "warn" : action;
   // Bounded, so the one JSON line on stdout stays small whatever a provider or
   // a skill put in a finding.
   // Lines are positions in the assembled bundle; the operator needs the file and
@@ -806,10 +793,8 @@ async function evaluateWithJudge(
   const gaps = [...assembly.coverage.issues, ...assembly.coverage.warnings];
   const evidence = buildEvidence(result, gaps);
   evaluated.capabilities = locateCapabilities(result.capabilities, assembly.coverage.files);
-  const disqualified = result.findings.some((f) => f.disqualifying);
-  const staticAction: Decision = coverage.block.length || disqualified || result.riskScore >= blockAt ? "block"
-    : DECISION[result.recommendation ?? "warn"] === "allow" && !coverage.ask.length ? "allow" : "warn";
-  const findingsBlock = result.riskScore >= blockAt || result.findings.some((f) => f.severity === "critical");
+  const { action: staticAction } = decide({ result, coverage, blockAt });
+  const { disqualified, findingsBlock, settled } = judgeFloors(result, gaps, blockAt);
   if (semantic.cascade) {
     const offline = canSettleOffline({ content: assembly.content, result, gaps, staticAction });
     if (offline.settled) {
@@ -821,10 +806,7 @@ async function evaluateWithJudge(
       return { ...evaluated, response: { protocolVersion: PROTOCOL_VERSION, decision: offline.classified.action, reason: reason.slice(0, REASON_MAX), findings } };
     }
   }
-  // A disqualifying indicator or unreadable content blocks whatever the judge
-  // says (classifyV2, and every profile blocks UNINSPECTABLE rules), so don't ask it.
-  const skipJudge = disqualified || gaps.some((g) => UNINSPECTABLE.has(g.rule));
-  const judging = skipJudge ? undefined : semantic.judgeV2!(assembly.content, evidence, semantic.timeoutMs, {
+  const judging = settled ? undefined : semantic.judgeV2!(assembly.content, evidence, semantic.timeoutMs, {
     capabilities: evaluated.capabilities,
     gaps,
     staticAction,
