@@ -2,6 +2,7 @@ import { Command, type CommanderError, InvalidArgumentError, Option } from "comm
 import { execFile } from "node:child_process";
 import { FEEDBACK_URL, FEEDBACK_DISPLAY_URL } from "./feedback.js";
 import { EXIT_ERROR } from "./exit-codes.js";
+import { playWelcome, welcome } from "./owl.js";
 
 // Open a URL in the user's browser without going through a shell. Using
 // execFile (not exec) means the URL is passed as an argument, never
@@ -58,12 +59,19 @@ function scanCrashed(err: unknown): void {
 }
 
 export function runCli(version: string): void {
+  // Only for a person at a terminal. Piped, `clawvet` alone still prints the usage and exits 1.
+  if (process.argv.length <= 2 && process.stdout.isTTY) {
+    void playWelcome(version, { starters: true });
+    return;
+  }
+
   const program = new Command();
 
   program
     .name("clawvet")
     .description("Security scanner & install gate for AI agent skills, rules, hooks & MCP configs (OpenClaw, Claude Code, Cursor, Codex, Windsurf)")
-    .version(version);
+    .version(version)
+    .addHelpText("before", ({ error }) => (!error && process.stdout.isTTY ? welcome(version, { columns: process.stdout.columns }) : ""));
 
   program
     .command("init")
@@ -86,6 +94,7 @@ export function runCli(version: string): void {
     .option("--no-audit", "Skip the immediate audit at the end of init")
     .action(async (opts) => {
       const { initCommand } = await import("./commands/init.js");
+      if (process.stdout.isTTY) await playWelcome(version);
       await initCommand({
         dryRun: opts.dryRun,
         yes: opts.yes,

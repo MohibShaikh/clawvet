@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+**Command line**
+
+- `clawvet` with no arguments shows a start screen with the owl and four
+  commands to begin with. The owl is also at the top of `clawvet init` and
+  `clawvet --help`. Scans, audits, the install gate and piped output have no
+  owl.
+- A blocked skill whose score is below F now shows its grade in red with the
+  reason, such as `C, blocked: critical finding`. The grade itself, the JSON
+  output and exit codes are the same.
+- The scan report no longer says "inspection incomplete" twice.
+
+**Docs**
+
+- The README is shorter. The details moved to `docs/audit-and-init.md`,
+  `docs/development.md`, `docs/ci.md` and `docs/benchmarks.md`.
+
 ## 0.30.1
 
 **Detection**
