@@ -16,6 +16,9 @@ import { auditCommand } from "./audit.js";
 import { scanAuditTarget } from "../audit-scanners.js";
 import { sanitizeTerminal } from "../output/terminal.js";
 import { readConfigFile, type AuditTarget } from "../skill-dirs.js";
+import { editedFiles, isWatchedAgentFile, readClaudeHookStdin, watchedEditedFiles, type HookAgent } from "../hook-filter.js";
+
+export { editedFiles, isWatchedAgentFile, type HookAgent };
 
 export interface InitOptions {
   dryRun?: boolean;
@@ -147,16 +150,26 @@ function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, "'\\''")}'`;
 }
 
-export type HookAgent = "claude" | "codex" | "cursor";
+/**
+ * Claude Code's hooks go through hook.sh, which answers most calls without
+ * starting Node. `test -r` first: when clawvet is uninstalled and the file is
+ * gone, `sh` can exit 2, which Claude Code reads as "block this call".
+ */
+function throughShell(self: string, command: string): string {
+  const script = join(dirname(self), "hook.sh");
+  if (process.platform === "win32" || !existsSync(script)) return command;
+  return `test -r ${shellQuote(script)} && exec sh ${shellQuote(script)} ${command}`;
+}
 
 export function buildClaudeHookCommand(command: string, self: string, agent: HookAgent = "claude"): string {
-  return `${shellQuote(command)} ${shellQuote(self)} claude-hook${agent === "claude" ? "" : ` --agent ${agent}`}`;
+  const direct = `${shellQuote(command)} ${shellQuote(self)} claude-hook`;
+  return agent === "claude" ? throughShell(self, direct) : `${direct} --agent ${agent}`;
 }
 
 const CLAWVET_HOOK_MARKER = /\b(?:claude-hook|pretool-hook)\b/;
 
 export function buildPreToolHookCommand(command: string, self: string): string {
-  return `${shellQuote(command)} ${shellQuote(self)} pretool-hook`;
+  return throughShell(self, `${shellQuote(command)} ${shellQuote(self)} pretool-hook`);
 }
 
 const hasClawvetCommand = (h: unknown): boolean =>
@@ -563,30 +576,6 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
   return summary;
 }
 
-const AGENT_FILE_PATTERNS = [
-  /(?:^|\/)SKILL\.md$/i,
-  /(?:^|\/)\.claude\/(?:skills|commands|agents)\//i,
-  /(?:^|\/)\.cursor\/rules\//i,
-  /(?:^|\/)\.cursorrules$/i,
-  /(?:^|\/)\.codex\/skills\//i,
-  /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/,
-  /(?:^|\/)\.windsurfrules$/i,
-  /(?:^|\/)\.windsurf\/rules\//i,
-  /(?:^|\/)(?:\.?mcp|mcp_config|mcp-config|claude_desktop_config)\.json$/i,
-  /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i,
-  // Hooks and MCP servers for Codex, Cursor, Gemini CLI, and plugins.
-  /(?:^|\/)\.codex\/(?:hooks\.json|config\.toml)$/i,
-  /(?:^|\/)\.cursor\/hooks\.json$/i,
-  /(?:^|\/)\.gemini\/settings\.json$/i,
-  /(?:^|\/)\.claude-plugin\/(?:plugin|marketplace)\.json$/i,
-  /(?:^|\/)hooks\/hooks\.json$/i,
-];
-
-export function isWatchedAgentFile(filePath: string): boolean {
-  const normalized = filePath.replaceAll("\\", "/");
-  return AGENT_FILE_PATTERNS.some((re) => re.test(normalized));
-}
-
 /** The directory above a config folder such as .codex or .claude-plugin. */
 const aboveConfigDir = (filePath: string) => dirname(dirname(filePath));
 
@@ -644,38 +633,6 @@ export function classifyWatchedFile(filePath: string, project?: string): AuditTa
 }
 
 /**
- * The files an edit hook payload names, per agent.
- * - claude: tool_input.file_path (https://code.claude.com/docs/en/hooks, PostToolUse).
- * - codex: PostToolUse for apply_patch carries the patch text in
- *   tool_input.command (https://learn.chatgpt.com/docs/hooks); the paths are
- *   its "*** Add File: ", "*** Update File: " and "*** Move to: " headers,
- *   relative to the session cwd (openai/codex codex-rs/apply-patch/src/parser.rs
- *   at 065e18b, lines 37-43). Deleted files are not scanned.
- * - cursor: afterFileEdit carries the absolute file_path at the top level
- *   (https://cursor.com/docs/agent/hooks, afterFileEdit).
- */
-export function editedFiles(payload: unknown, agent: HookAgent = "claude"): string[] {
-  if (!payload || typeof payload !== "object") return [];
-  const p = payload as { tool_input?: unknown; file_path?: unknown; cwd?: unknown };
-  const input = p.tool_input && typeof p.tool_input === "object" ? (p.tool_input as Record<string, unknown>) : {};
-  const cwd = typeof p.cwd === "string" ? p.cwd : process.cwd();
-  const out: string[] = [];
-  const add = (value: unknown) => {
-    if (typeof value === "string" && value.trim() && out.length < 32) out.push(resolve(cwd, value.trim()));
-  };
-  if (agent === "cursor") add(p.file_path);
-  add(input.file_path);
-  add(input.path);
-  if (agent === "codex" && typeof input.command === "string") {
-    for (const line of input.command.split("\n")) {
-      const m = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/.exec(line.trimEnd());
-      if (m) add(m[1]);
-    }
-  }
-  return [...new Set(out)];
-}
-
-/**
  * Lightweight edit hook for Claude Code, Codex and Cursor. Reads hook JSON
  * from stdin, returns immediately for normal source files, and warns if a
  * written or edited skill, rule, hook or MCP config has security risks:
@@ -684,24 +641,10 @@ export function editedFiles(payload: unknown, agent: HookAgent = "claude"): stri
  * documented for PostToolUse; Cursor's afterFileEdit has no output fields, so the warning
  * goes to stderr, which Cursor shows in its Hooks output channel.
  */
-export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Promise<void> {
+export async function claudeHookCommand(options: { agent?: HookAgent; preread?: string } = {}): Promise<void> {
   const agent = options.agent ?? "claude";
-  let raw = "";
-  try {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    const deadline = setTimeout(() => process.exit(0), 2000);
-    try {
-      for await (const chunk of process.stdin) {
-        size += (chunk as Buffer).length;
-        if (size > 512 * 1024) return;
-        chunks.push(chunk as Buffer);
-      }
-    } finally { clearTimeout(deadline); }
-    raw = Buffer.concat(chunks).toString("utf-8").trim();
-  } catch {
-    return;
-  }
+  // `preread` is stdin already read by the fast path in index.ts.
+  const raw = options.preread ?? await readClaudeHookStdin();
   if (!raw) return;
 
   let payload: unknown;
@@ -711,7 +654,7 @@ export async function claudeHookCommand(options: { agent?: HookAgent } = {}): Pr
     return;
   }
   const cwd = typeof (payload as { cwd?: unknown })?.cwd === "string" ? (payload as { cwd: string }).cwd : undefined;
-  const files = editedFiles(payload, agent).filter((f) => isWatchedAgentFile(f) && existsSync(f));
+  const files = watchedEditedFiles(payload, agent);
   if (!files.length) return;
 
   const messages: string[] = [];

@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.30.3
+
+**Run `clawvet init` again after you update.** From 0.20.1 to 0.30.2, `clawvet init`
+and `clawvet gate --print-config` wrote a path to an internal file that does
+nothing when run. The Claude Code, Codex and Cursor hooks looked installed but
+checked nothing, and the OpenClaw install policy got no answer. Update, then:
+
+```bash
+clawvet init                  # add --install-gate if you use the install gate
+```
+
+If you pasted the `--print-config` block into OpenClaw by hand, print it again
+and replace it. Scans you run yourself with `clawvet scan`, `gate` or `audit`
+were not affected.
+
+**Detection**
+
+- A `node -e` program longer than 4,000 characters is now read to its end. It
+  was always reported as hidden code. It still is when any part of it cannot be
+  accounted for, such as a shell substitution or a module name built from
+  pieces.
+- A skill that reads its own folder under `~/.openclaw`, such as a stock list
+  in `~/.openclaw/stock_watcher/`, is no longer reported for reading
+  credentials. The folder must carry the name the skill is installed under.
+  OpenClaw's own folders and files that look like secrets are still protected.
+
+**Agent hooks**
+
+- `clawvet init` and `gate --print-config` write the right path again. Every
+  release now installs the package and runs the hooks before it is published.
+- The Claude Code hooks are about 16 times faster on ordinary edits and shell
+  commands: 94 to 99 ms before, 6 to 7 ms now (measured on one Linux laptop,
+  median of 25 runs). A short shell script answers them, and Node starts only
+  for a call that may touch a skill or an agent config. Run `clawvet init`
+  again to switch to it, with `--install-gate` if you use the install gate.
+- Codex, Cursor and Windows hooks still start Node, but no longer load the
+  scanner for ordinary calls. That took Node hooks from 117 to 123 ms down to
+  63 to 64 ms on the same laptop.
+- Edits to skills take about as long as before.
+- A hook that cannot check a call, for example because the working folder was
+  deleted, asks you.
+- `clawvet audit` recognises ClawVet's own `PreToolUse` hook. It no longer skips
+  a hook whose quoted path runs a command, or whose `clawvet` folder is a
+  relative path or part of the project being audited.
+
 ## 0.30.2
 
 **Command line**

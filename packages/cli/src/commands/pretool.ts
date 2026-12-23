@@ -1,10 +1,13 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { prepareShellFacts, render, shellFacts, unwrap } from "@clawvet/shared";
 import { applyProfile } from "../policy.js";
 import { sanitizeTerminal } from "../output/terminal.js";
 import { evaluateSkill, type Evaluation } from "./gate.js";
+import { canonical, editTarget, isHookConfig, mayNameWatched, readPreToolStdin, skillRootOf, type PreToolInput } from "../hook-filter.js";
+
+export { canonical, isHookConfig, skillRootOf };
 
 // A PreToolUse hook that judges a write into a skill folder before it lands.
 // The edit is applied to a copy of the skill and the install gate judges the
@@ -37,55 +40,8 @@ const OWN_HOOK = ["claude-hook", "pretool-hook"];
 const REASON_MAX = 900;
 // The copy of a skill is bounded like assembly: a skill past these is asked about.
 const COPY_LIMITS = { entries: 2000, bytes: 32 * 1024 * 1024, depth: 16, fileBytes: 4 * 1024 * 1024 };
-const STDIN_LIMIT = 8 * 1024 * 1024;
-const STDIN_DEADLINE_MS = 3000;
 
 const ask = (reason: string): PreToolDecision => ({ permissionDecision: "ask", reason: sanitizeTerminal(reason).slice(0, REASON_MAX) });
-
-// Path segments compare case-insensitively: macOS and Windows file systems do.
-const segments = (path: string) => path.split(sep).map((s) => s.toLowerCase());
-
-/** Where Claude Code and Codex keep skills, as lowercase segment pairs, plus CLAUDE_CONFIG_DIR. */
-function skillParents(env: NodeJS.ProcessEnv = process.env): string[][] {
-  const out = [[".claude", "skills"], [".codex", "skills"], [".agents", "skills"]];
-  if (env.CLAUDE_CONFIG_DIR) out.push([...segments(resolve(env.CLAUDE_CONFIG_DIR)).filter(Boolean), "skills"]);
-  return out;
-}
-
-/** The real path of `path`: its deepest existing ancestor resolved, the rest appended. */
-export function canonical(path: string): string {
-  let existing = resolve(path);
-  const rest: string[] = [];
-  while (!existsSync(existing) && dirname(existing) !== existing) {
-    rest.unshift(basename(existing));
-    existing = dirname(existing);
-  }
-  try { existing = realpathSync(existing); } catch { /* keep the resolved path */ }
-  return join(existing, ...rest);
-}
-
-/** The skill folder a path is in: the folder right under a skills folder. */
-export function skillRootOf(path: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const full = resolve(path);
-  const parts = full.split(sep);
-  const lower = parts.map((s) => s.toLowerCase());
-  for (const parent of skillParents(env)) {
-    for (let i = lower.length - parent.length - 2; i >= 0; i--) {
-      if (parent.every((seg, k) => lower[i + k] === seg)) {
-        const end = i + parent.length;
-        // A skill folder and at least one file in it.
-        if (end + 1 < parts.length) return parts.slice(0, end + 1).join(sep);
-      }
-    }
-  }
-  return undefined;
-}
-
-const HOOK_CONFIG_NAMES = [[".claude", "settings.json"], [".claude", "settings.local.json"], [".codex", "hooks.json"], [".codex", "config.toml"]];
-export function isHookConfig(path: string): boolean {
-  const lower = segments(resolve(path));
-  return HOOK_CONFIG_NAMES.some(([dir, file]) => lower.at(-1) === file && lower.at(-2) === dir);
-}
 
 interface Edit { old_string: string; new_string: string; replace_all?: boolean }
 
@@ -184,12 +140,9 @@ export async function judgeEdit(tool: string, input: Record<string, unknown>, cw
   // is not this hook's business, whatever its size. The path is read both as
   // written and resolved, so a symlinked skills folder and /tmp/link -> skill
   // both count.
-  const raw = resolve(cwd, input.file_path);
-  const real = canonical(raw);
-  const config = isHookConfig(raw) || isHookConfig(real);
-  const rawRoot = config ? undefined : skillRootOf(raw, env);
-  const realRoot = config || rawRoot ? undefined : skillRootOf(real, env);
-  if (!config && !rawRoot && !realRoot) return undefined;
+  const where = editTarget(input.file_path, cwd, env);
+  if (!where) return undefined;
+  const { raw, real, config, rawRoot, realRoot } = where;
   const current = readBounded(real);
   if (current === null) return ask(`ClawVet cannot read ${real} to judge this edit (not a regular file, or over ${COPY_LIMITS.fileBytes} bytes).`);
   const after = proposedText(tool, input, current);
@@ -234,8 +187,7 @@ export async function judgeBash(command: string, cwd = process.cwd(), env: NodeJ
     return isHookConfig(path) || !!skillRootOf(join(path, "x", "y"), env);
   };
   // Most commands name no skill folder or hook config: those load nothing.
-  const lower = command.toLowerCase();
-  if (!["skills", "settings", "hooks.json", "config.toml"].some((hint) => lower.includes(hint))) return undefined;
+  if (!mayNameWatched(command)) return undefined;
   try {
     await prepareShellFacts();
     for (const fact of shellFacts(command).commands) {
@@ -272,33 +224,16 @@ export function hookOutput(decision: PreToolDecision, agent: PreToolAgent, permi
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision.permissionDecision, permissionDecisionReason: decision.reason } });
 }
 
-async function readStdin(): Promise<{ text: string; complete: boolean }> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  let complete = true;
-  const reading = (async () => {
-    for await (const chunk of process.stdin) {
-      size += (chunk as Buffer).length;
-      chunks.push(chunk as Buffer);
-      if (size > STDIN_LIMIT) { complete = false; return; }
-    }
-  })();
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<void>((done) => { timer = setTimeout(() => { complete = false; done(); }, STDIN_DEADLINE_MS); });
-  await Promise.race([reading, late]).finally(() => clearTimeout(timer));
-  return { text: Buffer.concat(chunks).toString("utf8").trim(), complete };
-}
-
-export async function preToolHookCommand(options: { agent?: PreToolAgent } = {}): Promise<void> {
+/** The hook. `preread` is stdin already read by the fast path in index.ts. */
+export async function preToolHookCommand(options: { agent?: PreToolAgent; preread?: PreToolInput } = {}): Promise<void> {
   const agent = options.agent ?? "claude";
   let permissionMode: string | undefined;
   const emit = (decision: PreToolDecision) => { const out = hookOutput(decision, agent, permissionMode); if (out) process.stdout.write(out + "\n"); };
-  let input: { text: string; complete: boolean };
-  try { input = await readStdin(); } catch { return; }
+  let input: PreToolInput;
+  try { input = options.preread ?? await readPreToolStdin(); } catch { return; }
   if (!input.complete) {
     // Too big or too slow to read whole: ask if it may touch what this hook guards.
-    const lower = input.text.toLowerCase();
-    if (lower.includes("skills") || lower.includes("settings") || lower.includes("hooks.json") || lower.includes("config.toml")) emit(ask("ClawVet could not read this tool call in full to judge it."));
+    if (mayNameWatched(input.text)) emit(ask("ClawVet could not read this tool call in full to judge it."));
     return;
   }
   let payload: { tool_name?: unknown; tool_input?: unknown; cwd?: unknown; permission_mode?: unknown };

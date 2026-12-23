@@ -67,7 +67,7 @@ export const DATAFLOW_WALL_MS = 5000;
  * `budget` shares one step allowance across calls (each decoded payload of a
  * skill draws on the same one); otherwise each call gets `budgetSteps`.
  */
-export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number; budgetSteps?: number; budget?: DataflowBudget } = {}): Promise<Finding[]> {
+export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs?: number; budgetSteps?: number; budget?: DataflowBudget; skill?: string } = {}): Promise<Finding[]> {
   const wall = options.budgetMs ?? DATAFLOW_WALL_MS;
   let remaining = Number.isFinite(wall) ? Math.max(0, wall) : DATAFLOW_WALL_MS;
   const budget = options.budget ?? new DataflowBudget(options.budgetSteps ?? DATAFLOW_STEPS);
@@ -78,7 +78,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
   let truncatedSource: SourceFile | undefined;
   let incompleteSource: SourceFile | undefined;
   let skippedSource: SourceFile | undefined;
-  const state: DataflowState = { incomplete: false };
+  const state: DataflowState = { incomplete: false, skill: options.skill };
   // The engine reads text written into startup files with a bash parse, and
   // the engine is synchronous, so that parser must be ready before it runs.
   // A shell source loads the same grammar anyway, so it gets it up front. Any

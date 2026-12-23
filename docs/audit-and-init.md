@@ -26,6 +26,8 @@ Use `--ecosystem <name>` to audit one of them.
 
 Codex runs a new hook only after you trust it with `/hooks`. If your Codex `config.toml` already has a `[hooks]` table, init leaves it alone and prints the block to paste, because Codex warns when one folder uses both formats. Cursor's `afterFileEdit` has no output fields, so the warning appears in Cursor's Hooks output channel. Every write keeps a timestamped `.bak` copy, a second run changes nothing, and `--dry-run` shows the plan without writing. Use `--skip-codex`, `--skip-cursor`, `--codex-hooks <path>` or `--cursor-hooks <path>` to change what it touches.
 
+On Linux and macOS, the Claude Code hooks start with `hook.sh`, a short shell script in the clawvet package. It ends the call when the edit or command names no skill, rule or agent config, and follows symlinks for the install gate. Everything else, including any call it does not recognise, goes to ClawVet in Node.
+
 ## Claude Code install gate (opt-in)
 
 `clawvet init --install-gate` also adds a `PreToolUse` hook, matcher `Write|Edit|MultiEdit|Bash`. Before a write into a skill folder lands, ClawVet applies it to a copy of the skill and runs the install gate on that copy:

@@ -55,6 +55,8 @@ export interface DataflowState {
   incomplete: boolean;
   /** Code was dropped unanalysed (depth guard, unexpected tree shape), not just analysed with capped precision. */
   skipped?: boolean;
+  /** The name the skill is installed under, whose own data folder holds no credentials. */
+  skill?: string;
 }
 
 /** Register a language here through index.ts; the engine has no language cases. */

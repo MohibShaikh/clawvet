@@ -53,3 +53,8 @@ jobs:
           node packages/cli/dist/index.js --version
           node packages/cli/dist/index.js --help > /dev/null
           node packages/cli/dist/index.js scan benchmarks/benign/api-client --format json > /dev/null
+
+      # Packs and installs the build, runs `clawvet init`, then runs the hooks
+      # it wrote. The tests above run the source and cannot see the bundle.
+      - name: Installed hooks work
+        run: node scripts/check-installed-hooks.mjs

@@ -44,6 +44,11 @@ jobs:
         run: npx tsup
         working-directory: packages/cli
 
+      # Packs and installs the build, runs `clawvet init`, then runs the hooks
+      # it wrote. The tests above run the source and cannot see the bundle.
+      - name: Installed hooks work
+        run: node scripts/check-installed-hooks.mjs
+
       # Guard against tagging a release whose package.json was never bumped —
       # npm would reject the duplicate anyway, but failing here says why.
       - name: Tag must match package version

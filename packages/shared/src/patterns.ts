@@ -10,7 +10,7 @@ function re(parts: string[], flags: string): RegExp {
 // unclosed quote cannot make every later match rescan the file.
 const INLINE_QUOTE = "\\s*\\\\?([\"'])";
 const INLINE_CHAR = "(?:\\\\.|(?!\\1)[^\\\\])";
-const INLINE_LIMIT = 4000;
+export const INLINE_LIMIT = 4000;
 // Critical when the program is not a literal a reviewer can read in place (a
 // substitution, a bare variable, more than INLINE_LIMIT characters), or when it
 // contains one of `tokens`.

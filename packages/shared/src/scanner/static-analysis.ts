@@ -1,6 +1,7 @@
-import { THREAT_PATTERNS } from "../patterns.js";
+import { INLINE_LIMIT, THREAT_PATTERNS } from "../patterns.js";
 import type { BundledFile, Finding, ParsedSkill, Severity } from "../types.js";
 import { codeLines, fileLanguage, isCode } from "./sources.js";
+import { plainInlineProgram } from "./inline-program.js";
 import { countNewlines, lineIndex } from "./lines.js";
 
 const HEADING = /^\s*#{1,6}\s/;
@@ -116,6 +117,9 @@ export function runStaticAnalysis(
       if (threat.codeOnly && !isInCodeBlock(lineNumber)) {
         continue;
       }
+
+      // Matched for its length: read the rest of the program before calling it hidden.
+      if (threat.name === "NODE_EVAL_PAYLOAD" && match[0].length > INLINE_LIMIT && plainInlineProgram(skill.rawContent, match.index, match[0])) continue;
 
       const inCode = isInCodeBlock(lineNumber);
       if (threat.proseOnly && inScript(lineNumber)) continue;
