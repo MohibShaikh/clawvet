@@ -253,7 +253,7 @@ describe("a review quotes the code it is about", () => {
   it("shows the judge the line of code, not only a file name", async () => {
     let packet: EvidenceItem[] = [];
     await decide(skill(files), judge((evidence) => { packet = evidence; return benign("x")(evidence); }));
-    expect(packet.find((e) => e.kind === "gap" && e.label.startsWith("process"))?.excerpt).toBe("subprocess.run(sys.argv[1:])");
+    expect(packet.find((e) => e.kind === "gap" && e.label.startsWith("chosen-program"))?.excerpt).toBe("subprocess.run(sys.argv[1:])");
   });
 
   it.each([

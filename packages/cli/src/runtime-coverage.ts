@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
+import { codeFacts, type CodeFacts, type CodeLanguage, lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -347,6 +347,24 @@ function unclosedQuote(line: string): boolean {
 
 // Read one literal argument without evaluating JavaScript, Python or shell.
 // Escapes are deliberately unresolved: an escaped module path needs review.
+const CODE_LANGUAGE: Record<string, CodeLanguage> = { py: "python", python: "python", python3: "python", js: "javascript", javascript: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", typescript: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx" };
+const PROCESS_RULE = { known: "known-program", chosen: "chosen-program", opaque: "process" } as const;
+
+/** Facts for a line of `content`: a whole source file, or a fenced block of Markdown in a language ClawVet parses. */
+function factsByLine(content: string, markdown: boolean, extension: string): (line: number) => { facts: CodeFacts; line: number } | undefined {
+  let sources: { facts: CodeFacts | undefined; from: number; to: number }[] | undefined;
+  return (line) => {
+    if (!sources) {
+      const whole = CODE_LANGUAGE[extension];
+      sources = markdown
+        ? parseFences(content).flatMap((block) => { const language = CODE_LANGUAGE[block.info.toLowerCase()]; return language ? [{ facts: codeFacts(block.content, language), from: block.lineStart, to: block.lineEnd }] : []; })
+        : whole ? [{ facts: codeFacts(content, whole), from: 0, to: Infinity }] : [];
+    }
+    const source = sources.find((s) => line > s.from && line < s.to);
+    return source?.facts && { facts: source.facts, line: line - source.from };
+  };
+}
+
 function literalAt(text: string, start: number): { value: string; end: number } | undefined {
   let i = start;
   while (/\s/.test(text[i] || "") && i < text.length) i++;
@@ -518,7 +536,7 @@ function callsName(text: string, name: string): boolean {
   return false;
 }
 
-export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false): RuntimeCoverage {
+export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false, extension = ""): RuntimeCoverage {
   content = stripBom(content);
   const result: RuntimeCoverage = { issues: [], downloads: [], executedFiles: [], instructionFiles: [] };
   const add = (line: number, rule: RuleId) => {
@@ -534,6 +552,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     add(1, "nesting-limit");
     return result;
   }
+  const factsAt = factsByLine(content, markdown, extension);
   // Normalize line continuations, preserving their original line numbers.
   const lines = content.split(/\r?\n/);
   let fence: string | undefined;
@@ -811,6 +830,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       // `from x import (a, b)` is not, so import keeps the strict form.
       for (const call of text.matchAll(lenient ? CALLS_LENIENT : CALLS_STRICT)) {
         call[1] ??= call[2];
+        // JavaScript has no builtin of this name: it is the file's own function,
+        // such as the shader compiler of a WebGL program.
+        if (call[1] === "compile" && factsAt(lineNumber)?.facts.definesCompile) continue;
         const argument = literalAt(text, call.index! + call[0].length);
         let end = argument?.end ?? 0;
         while (end < text.length && /\s/.test(text[end])) end++;
@@ -839,9 +861,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
             continue;
           }
         }
-        // These APIs accept arrays/options/loader parameters. We do not pretend
-        // to resolve those expressions with a shell tokenizer.
-        add(lineNumber, "process");
+        // Without a parse, or for os.system and the like, nothing is vouched for.
+        const at = factsAt(lineNumber);
+        add(lineNumber, PROCESS_RULE[at?.facts.calls.get(at.line) ?? "opaque"]);
       }
       if (aliases.names.some((name) => callsName(text, name)) || aliases.calls.some((call) => callsName(text, call))) {
         add(lineNumber, "process");
@@ -956,8 +978,10 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         }
       }
     }
-    if (line.includes("://") && HTTP_URL.test(line) && DOWNLOAD_VERB.test(line) && EXEC_VERB.test(line)) {
-      add(lineNumber, "download-and-run");
+    if (line.includes("://") && HTTP_URL.test(line)) {
+      // "Run fetch without filters" is one step, not a download and then a run.
+      const steps = line.split("Run fetch").join("");
+      if (DOWNLOAD_VERB.test(steps) && EXEC_VERB.test(steps)) add(lineNumber, "download-and-run");
     }
   }
   inspectProse();

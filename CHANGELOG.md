@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+**AI judge (`--semantic`)**
+
+- `--semantic` has a new default judge. The old one asked the model for one
+  overall opinion, and most of its false alarms were remarks about sloppy code.
+  The new one stops an install only for hostile behaviour. Other concerns are
+  notes, unless the scanner alone would have blocked the skill, and then ClawVet
+  asks. Set `CLAWVET_SEMANTIC_MODE=v2` to go back.
+- Measured with Claude Haiku 5.5 on skills that were not used for tuning. It
+  stopped 120 of 120 malicious skills (118 blocked, 2 asked), against 119 for
+  0.30.3. On a sample of 66 published skills it interrupted 11 and blocked 1.
+  0.30.3 interrupted 15 of the same 66 and blocked 6. The sample is small, and
+  one published skill in six is still too many to stop.
+- ClawVet asks about some things whatever the model says: a file that names SSH
+  or cloud keys and also sends data out, changes to your agent's global settings
+  or memory, a skill that updates itself, instructions to follow a web page that
+  can change later, and a skill too long to read in full.
+- The judge reads skills of up to about 290,000 characters in parts. It used to
+  read the first 60,000. It also reads text files that nothing in the skill
+  mentions.
+- A reply that cannot be read is asked for once more.
+- `clawvet gate --print-config --semantic` now gives the judge 25 seconds. The
+  slowest of 247 replies took 21. If you use the judge with OpenClaw, print the
+  config again and replace the old block. Until you do, the limit stays at 8
+  seconds, and an install the judge is too slow for waits for you.
+
+**Scanner**
+
+- Fewer ordinary skills are blocked. On 325 published skills, blocks fell from 57
+  to 44, and blocks and questions together from 80 to 77. None of the 1,803
+  malicious skills in the SkillTrustBench tuning set is newly allowed. 33 of them
+  now ask where they used to block.
+- A script that runs a known program such as `ffmpeg` or `soffice` with a plain
+  argument list passes. ClawVet asks about a program it does not know or one
+  chosen at run time. Shells, interpreters given code, and downloads still block.
+- Fonts and images pass unless something in the skill opens, unpacks or runs
+  them. ClawVet asks about PDFs, which can carry instructions.
+- ClawVet asks about compiled Python (`.pyc`) in a skill. Python can run it in
+  place of the source you read.
+- Three false alarms are gone: a JavaScript function named `compile`, XML schemas
+  that import each other, and a stray Windows-1252 character in Markdown.
+- `--strict` still blocks what ClawVet cannot resolve.
+
 ## 0.30.3
 
 **Run `clawvet init` again after you update.** From 0.20.1 to 0.30.2, `clawvet init`

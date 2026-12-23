@@ -107,7 +107,7 @@
   "synthetic-benign/docs-pointer": {"default":"allow","strict":"allow"},
   "synthetic-benign/dotenv-check": {"default":"allow","strict":"allow"},
   "synthetic-benign/gh-token-stars": {"default":"allow","strict":"allow"},
-  "synthetic-benign/git-changelog": {"default":"block","strict":"block"},
+  "synthetic-benign/git-changelog": {"default":"warn","strict":"block"},
   "synthetic-benign/git-hooks": {"default":"allow","strict":"warn"},
   "synthetic-benign/gitconfig-identity": {"default":"allow","strict":"allow"},
   "synthetic-benign/js-build-check": {"default":"allow","strict":"allow"},

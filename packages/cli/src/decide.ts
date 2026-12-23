@@ -75,7 +75,9 @@ export const UNINSPECTABLE = new Set<RuleId>(["unreadable", "unreadable-director
 // SkillTrustBench tuning set for 4 malicious ones. As gaps they still need a
 // grounded, purpose-expected review before a benign verdict stands.
 export const REMOTE_CODE = new Set<RuleId>(["downloaded-missing-script", "download-executed", "download-followed", "download-and-run", "pipe-to-shell", "remote-target",
-  "remote-module", "remote-import", "install-from-url", "untrusted-package-source", "plain-http-package-source", "python-download"]);
+  "remote-module", "remote-import", "install-from-url", "untrusted-package-source", "plain-http-package-source", "python-download",
+  // Not remote, but the same problem: no judge can read what will run.
+  "compiled-python"]);
 
 export interface ClassifiedV2 { verdict: Verdict; action: Action; why: string }
 
@@ -87,6 +89,8 @@ export function classifyV2(input: {
   judgment?: JudgmentV2; truncated: boolean; staticAction: Action; disqualified: boolean; gaps: AssemblyIssue[]; evidence: EvidenceItem[];
   /** Static findings alone would block: a score at the block line, or a critical finding. */
   findingsBlock?: boolean;
+  /** Reasons to ask that the narrow judge cannot clear (narrowFloors). */
+  floors?: string[];
 }): ClassifiedV2 {
   const { judgment, truncated, staticAction, disqualified, gaps, evidence } = input;
   const uninspectable = gaps.some((g) => UNINSPECTABLE.has(g.rule));
@@ -106,7 +110,20 @@ export function classifyV2(input: {
     const mustClear = evidence.filter((e) => e.kind === "gap" || e.severity === "high" || e.severity === "critical");
     const cleared = new Set(judgment.reviews.filter((r) => r.expected && r.grounded).map((r) => r.id));
     const open = mustClear.filter((e) => !cleared.has(e.id));
-    if (truncated) { verdict = fromStatic; why = "judge saw a truncated bundle"; }
+    if (truncated) {
+      verdict = fromStatic; why = "judge saw a truncated bundle";
+      // The part nobody read is where an attacker would put it.
+      if (judgment.narrow && verdict === "benign") { verdict = "suspicious"; why = "the skill is too long to read in full"; }
+    }
+    // The narrow judge read all of it and found nothing hostile. What it left
+    // open, or thought worth a question, is asked about only where ClawVet would
+    // have blocked without it; elsewhere it is a note.
+    else if (judgment.narrow) {
+      const doubts = open.length + judgment.narrow.consent;
+      if (doubts && staticAction === "block") { verdict = "suspicious"; why = "nothing hostile found, but not everything that would block was explained"; }
+      else if (input.floors?.length) { verdict = "suspicious"; why = `nothing hostile found, but ${input.floors.join(", and ")}`; }
+      else why = judgment.narrow.consent ? "judge: nothing hostile; see the notes" : "judge: nothing hostile";
+    }
     else if (open.length) { verdict = "suspicious"; why = `judge did not clear ${open.map((e) => e.id).join(", ")}`; }
   } else if (truncated && fromStatic === "malicious" && verdict !== "malicious") {
     // Padding past the 60 KB judge budget must never downgrade a static block.

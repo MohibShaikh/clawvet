@@ -138,6 +138,7 @@ describe("scan --semantic --format json", () => {
     vi.stubEnv("CLAWVET_LLM_PROVIDER", "openai");
     vi.stubEnv("CLAWVET_LLM_BASE_URL", base);
     vi.stubEnv("CLAWVET_LLM_MODEL", "local-model");
+    vi.stubEnv("CLAWVET_SEMANTIC_MODE", "v2");
     respond = () => ({ json: { choices: [{ message: { content: v2Reply } }], usage: { prompt_tokens: 321, completion_tokens: 12 } } });
     const dir = temp();
     writeFileSync(join(dir, "SKILL.md"), "---\nname: metrics\ndescription: Formats ISO 8601 dates as readable text.\n---\nFormats dates.\n");
@@ -221,5 +222,26 @@ describe("semantic prompt caching and gate fast-path", () => {
     const res = await evaluateSkill(dir, { semantic: { judgeV2, onError: "warn" } });
     expect(res.response.decision).toBe("block");
     expect(judgeV2).not.toHaveBeenCalled();
+  });
+});
+
+describe("effort", () => {
+  it("is sent only to the model it was measured on, and only when the prompt asks", async () => {
+    const sent = async (config: object, prompt: object) => {
+      let body: Record<string, unknown> = {};
+      vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+        body = JSON.parse(init.body);
+        return new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }], choices: [{ message: { content: "{}" } }] }), { status: 200 });
+      });
+      try {
+        await requestVerdictWithMetrics({ provider: "anthropic", model: "claude-haiku-5-5", baseUrl: "https://api.anthropic.com/v1", apiKey: "k", timeoutMs: 1000, ...config } as never,
+          { system: "s", user: "u", ...prompt } as never, new AbortController().signal);
+      } finally { vi.unstubAllGlobals(); }
+      return body.output_config;
+    };
+    expect(await sent({}, { effort: "low" })).toEqual({ effort: "low" });
+    expect(await sent({}, {})).toBeUndefined();
+    expect(await sent({ model: "claude-haiku-4-5" }, { effort: "low" })).toBeUndefined();
+    expect(await sent({ provider: "openai", model: "claude-haiku-5-5" }, { effort: "low" })).toBeUndefined();
   });
 });

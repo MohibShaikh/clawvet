@@ -6,13 +6,15 @@ import { diffCapabilities, newPermissions, prepareShellFacts, rescore, scanSkill
 import type { Capability, Finding } from "@clawvet/shared";
 import { describePermission, locateCapabilities } from "../capabilities.js";
 import { ledgerDir, ledgerKey, pluginLedgerKey, readEntry, writeEntry } from "../ledger.js";
-import { assembleSkill, coverageReason, coverageWarning, type AssemblyResult } from "../assemble.js";
+import { assembleSkill, assembleWithFacts, judgeContent, coverageReason, coverageWarning, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { BLOCK_AT, classifyV2, decide, judgeFloors } from "../decide.js";
 import { applyProfile, withDataflowGap, type Profile } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, SemanticUnavailableError, type SemanticJudgment } from "../semantic/judge.js";
 import { buildEvidence, createJudgeV2, type EvidenceItem, type JudgedV2 } from "../semantic/judge2.js";
 import { canSettleOffline, createContractJudge, type ContractContext } from "../semantic/contract-judge.js";
+import { narrowFloors } from "../semantic/narrow-floors.js";
+import { createNarrowJudge } from "../semantic/narrow-judge.js";
 import { acceptCoverage, finishScan, startOsv, type PassOptions } from "../passes.js";
 import { loadBaselines } from "../suppress.js";
 
@@ -186,6 +188,10 @@ export const PLUGIN_TIME_BUDGET_MS = 8500;
 // The judge must answer inside the host's install timeout, with room left for
 // assembly and the static passes.
 export const DEFAULT_SEMANTIC_TIMEOUT_MS = 8000;
+// What --print-config writes. The default above stays where it is because
+// configs already pasted into a host carry no --semantic-timeout and a host
+// timeout to match it; a longer wait there would get the gate killed.
+export const CONFIG_SEMANTIC_TIMEOUT_MS = 25_000;
 
 /**
  * An optional LLM judge for evaluateSkill. `unavailable` is set instead of
@@ -195,6 +201,8 @@ export const DEFAULT_SEMANTIC_TIMEOUT_MS = 8000;
 export interface SemanticGate {
   judge?: (content: string, timeoutMs?: number) => Promise<SemanticJudgment>;
   /** The v2 or two-stage contract judge, which decides the class from the skill and ClawVet's evidence. */
+  /** The narrow judge: it also reads files nothing names, and its floors apply. */
+  narrow?: boolean;
   judgeV2?: (content: string, evidence: EvidenceItem[], timeoutMs?: number, context?: ContractContext) => Promise<JudgedV2>;
   /** Block what no judgment could change without calling an LLM. */
   cascade?: boolean;
@@ -215,8 +223,8 @@ export function semanticGate(
       runs: options.semanticRuns ?? 1,
       cache: options.semanticCache ?? false,
     });
-    const judgeV2 = config.mode === "contract" ? createContractJudge(config) : createJudgeV2(config);
-    return { judge: createSemanticJudge(config), judgeV2, cascade: config.cascade ?? false, timeoutMs, onError };
+    const judgeV2 = config.mode === "contract" ? createContractJudge(config) : config.mode === "narrow" ? createNarrowJudge(config) : createJudgeV2(config);
+    return { judge: createSemanticJudge(config), judgeV2, narrow: config.mode === "narrow", cascade: config.cascade ?? false, timeoutMs, onError };
   } catch (err) {
     return { unavailable: err instanceof Error ? err.message : "semantic judge unavailable", onError };
   }
@@ -303,9 +311,9 @@ export function buildGateConfig(blockAt = DEFAULT_BLOCK_AT, options: GateOptions
   if (approval) args.push("--approval", resolve(approval));
   if (strict) args.push("--strict");
   if (options.updateCheck === false) args.push("--no-update-check");
-  const semanticTimeout = options.semanticTimeoutMs ?? DEFAULT_SEMANTIC_TIMEOUT_MS;
+  const semanticTimeout = options.semanticTimeoutMs ?? CONFIG_SEMANTIC_TIMEOUT_MS;
   const passEnv = [
-    ...(options.semantic ? ["CLAWVET_LLM_PROVIDER", "CLAWVET_LLM_MODEL", "CLAWVET_LLM_BASE_URL", "CLAWVET_LLM_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"] : []),
+    ...(options.semantic ? ["CLAWVET_LLM_PROVIDER", "CLAWVET_LLM_MODEL", "CLAWVET_LLM_BASE_URL", "CLAWVET_LLM_API_KEY", "CLAWVET_SEMANTIC_MODE", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"] : []),
     // The caches live under the user's cache directory.
     ...(options.semanticCache || options.osvCache ? ["HOME", "XDG_CACHE_HOME"] : []),
   ];
@@ -315,7 +323,7 @@ export function buildGateConfig(blockAt = DEFAULT_BLOCK_AT, options: GateOptions
     // The key is read from the gateway's environment, never written here.
     args.push("--semantic");
     if (options.semanticRuns && options.semanticRuns !== 1) args.push("--semantic-runs", String(options.semanticRuns));
-    if (options.semanticTimeoutMs) args.push("--semantic-timeout", String(semanticTimeout));
+    args.push("--semantic-timeout", String(semanticTimeout));
     if (options.semanticCache) args.push("--semantic-cache");
     if (options.semanticOnError === "ignore") args.push("--semantic-on-error", "ignore");
   }
@@ -651,7 +659,7 @@ export async function evaluateSkill(
     // Assembly reads shell constants with the bash parser.
     await prepareShellFacts();
     const assembling = Date.now();
-    assembly = plugin ? assemblePlugin(skillDir) : assembleSkill(skillDir, undefined, options.entryFile ?? "SKILL.md");
+    assembly = await assembleWithFacts(() => (plugin ? assemblePlugin(skillDir) : assembleSkill(skillDir, undefined, options.entryFile ?? "SKILL.md")));
     // The scan takes up to about 2.6 times as long as assembly (measured on
     // published plugins); on a machine slow enough to overrun the host timeout,
     // answer with a reason rather than be killed mid-scan.
@@ -813,7 +821,8 @@ async function evaluateWithJudge(
       return { ...evaluated, response: { protocolVersion: PROTOCOL_VERSION, decision: offline.classified.action, reason: reason.slice(0, REASON_MAX), findings } };
     }
   }
-  const judging = settled ? undefined : semantic.judgeV2!(assembly.content, evidence, semantic.timeoutMs, {
+  const readable = semantic.narrow ? judgeContent(assembly) : assembly.content;
+  const judging = settled ? undefined : semantic.judgeV2!(readable, evidence, semantic.timeoutMs, {
     capabilities: evaluated.capabilities,
     gaps,
     staticAction,
@@ -829,7 +838,8 @@ async function evaluateWithJudge(
       failure = err.message;
     }
   }
-  const c = classifyV2({ judgment: judged?.judgment, truncated: judged?.truncated ?? false, staticAction, disqualified, gaps, evidence, findingsBlock });
+  const c = classifyV2({ judgment: judged?.judgment, truncated: judged?.truncated ?? false, staticAction, disqualified, gaps, evidence, findingsBlock,
+    floors: judged?.judgment.narrow ? narrowFloors(readable) : [] });
   const findings = policyFindings([...result.findings, ...(judged?.judgment.findings ?? [])], assembly);
   if (failure) {
     process.stderr.write(`clawvet: semantic check unavailable, using static verdict: ${failure}\n`);

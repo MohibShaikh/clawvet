@@ -78,7 +78,14 @@ export interface JudgePrompt {
    * part; every other endpoint gets `system` as one string.
    */
   systemBlocks?: readonly [cached: string, uncached: string];
+  /** Room for the reply; 4096 unless set. */
+  maxTokens?: number;
+  /** How long the model may think, where that is a setting (takesEffort). */
+  effort?: "low";
 }
+
+// Models this was measured on. Others reject the field or read it differently.
+const takesEffort = (config: SemanticConfig) => config.provider === "anthropic" && config.model.startsWith("claude-haiku-5-5");
 
 // Prompt caching is only requested from Anthropic's own endpoint: a proxy or
 // another platform may reject `cache_control` or bill it differently.
@@ -103,8 +110,9 @@ export async function requestVerdictWithMetrics(
     response = await fetch(`${config.baseUrl.replace(/\/$/, "")}/${anthropic ? "messages" : "chat/completions"}`, {
       method: "POST", headers, signal, redirect: "error",
       body: JSON.stringify({
-        model: config.model, max_tokens: 4096,
+        model: config.model, max_tokens: prompt.maxTokens ?? 4096,
         ...(anthropic ? { system: anthropicSystem(config, prompt) } : {}),
+        ...(prompt.effort && takesEffort(config) ? { output_config: { effort: prompt.effort } } : {}),
         messages: [...(anthropic ? [] : [{ role: "system", content: prompt.system }]), { role: "user", content: prompt.user }],
       }),
     });
