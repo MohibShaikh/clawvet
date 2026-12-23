@@ -9,11 +9,12 @@
   The new one stops an install only for hostile behaviour. Other concerns are
   notes, unless the scanner alone would have blocked the skill, and then ClawVet
   asks. Set `CLAWVET_SEMANTIC_MODE=v2` to go back.
-- Measured with Claude Haiku 5.5 on skills that were not used for tuning. It
-  stopped 120 of 120 malicious skills (118 blocked, 2 asked), against 119 for
-  0.30.3. On a sample of 66 published skills it interrupted 11 and blocked 1.
-  0.30.3 interrupted 15 of the same 66 and blocked 6. The sample is small, and
-  one published skill in six is still too many to stop.
+- Measured with Claude Haiku 5.5. It stopped 120 of 120 malicious skills that
+  were not used for tuning (118 blocked, 2 asked), against 119 for 0.30.3. On 96
+  published skills picked at random and never looked at before, it interrupted 20
+  and blocked 9 of those. The 0.30.3 scanner without a judge interrupts 28 of the
+  same 96 and blocks 19. One published skill in five is still too many to stop.
+  Eight of the 20 are skills too long to read in full.
 - ClawVet asks about some things whatever the model says: a file that names SSH
   or cloud keys and also sends data out, changes to your agent's global settings
   or memory, a skill that updates itself, instructions to follow a web page that
