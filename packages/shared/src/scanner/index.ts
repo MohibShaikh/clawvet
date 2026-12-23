@@ -160,7 +160,7 @@ export async function scanSkill(
   // A vendor's documented one-line installer is exempt here as it is in the
   // regex and coverage layers, so the three never disagree about `curl | sh`.
   const vendorInstaller = (f: Finding) => f.category === "remote_code_execution" && f.lineNumber != null && onlyTrustedInstallers(lines[f.lineNumber - 1] ?? "");
-  const dataflow = (await analyzeDataflow(sources, { budgetMs: options.dataflowBudgetMs })).filter((f) => !ignored(f) && !vendorInstaller(f));
+  const dataflow = (await analyzeDataflow(sources, { budgetMs: options.dataflowBudgetMs, skill: skill.frontmatter.name })).filter((f) => !ignored(f) && !vendorInstaller(f));
   const deobDataflow: Finding[] = [];
   if (deob.decoded.length > 0 || deob.folded.length > 0 || deob.dropped) {
     // Decoded and folded copies get a share of the main pass's budget. All
@@ -183,14 +183,14 @@ export async function scanSkill(
       }
     };
     if (deob.folded.length > 0) {
-      pushDf(await analyzeDataflow(deob.folded.map((f) => f.source), { budgetMs: wallMs / 2, budgetSteps: DATAFLOW_STEPS / 2 }));
+      pushDf(await analyzeDataflow(deob.folded.map((f) => f.source), { budgetMs: wallMs / 2, budgetSteps: DATAFLOW_STEPS / 2, skill: skill.frontmatter.name }));
     }
     const decodedBudget = new DataflowBudget(DATAFLOW_STEPS / 2);
     const decodedStart = performance.now();
     for (const item of deob.decoded) {
       const childSource = { ...item.source, startLine: 1, endLine: item.source.text.split("\n").length };
       const budgetMs = Math.max(0, wallMs / 2 - (performance.now() - decodedStart));
-      pushDf(await analyzeDataflow([childSource], { budgetMs, budget: decodedBudget }), item.originLine);
+      pushDf(await analyzeDataflow([childSource], { budgetMs, budget: decodedBudget, skill: skill.frontmatter.name }), item.originLine);
     }
     if (deob.dropped) {
       cut ??= {

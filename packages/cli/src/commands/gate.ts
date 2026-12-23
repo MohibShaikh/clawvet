@@ -284,9 +284,19 @@ export interface BuiltGateConfig {
   writable: string[];
 }
 
+/**
+ * The file `node` runs to start ClawVet. This module is bundled into a chunk
+ * beside dist/index.js, and running the chunk does nothing and exits 0: a hook
+ * or policy pointed at it looks installed and never checks anything.
+ */
+function entryPoint(): string {
+  const here = realpathSync(fileURLToPath(import.meta.url));
+  return here.endsWith(".ts") ? join(dirname(here), "..", "index.ts") : join(dirname(here), "index.js");
+}
+
 export function buildGateConfig(blockAt = DEFAULT_BLOCK_AT, options: GateOptions = {}): BuiltGateConfig {
   const { approval, strict } = options;
-  const self = realpathSync(fileURLToPath(import.meta.url));
+  const self = realpathSync(entryPoint());
   const command = realpathSync(process.execPath);
   const args: string[] = [self, "gate"];
   if (blockAt !== DEFAULT_BLOCK_AT) args.push("--block-at", String(blockAt));
