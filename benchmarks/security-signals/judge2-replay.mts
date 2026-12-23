@@ -30,8 +30,9 @@ for (const id of readdirSync(dir).sort()) {
   // The narrow judge also reads the files nothing names.
   const content = process.env.JUDGE === "narrow" ? judgeContent(assembly) : assembly.content;
   const { parts, truncated } = splitBundle(content, 60_000, evidence);
-  // One prompt and one reply per part; a skill in one part keeps the plain name.
-  const file = (i: number) => (parts.length === 1 ? `${id}.json` : `${id}.part${i + 1}.json`);
+  // One prompt and one reply per part. An encoded name has no "#", so no skill's
+  // name can be another's part.
+  const file = (i: number) => `${encodeURIComponent(id)}${parts.length === 1 ? "" : `#part${i + 1}`}.json`;
   if (mode === "capture") {
     parts.forEach((part, i) => {
       const prompt = build(part.content, truncated, part.evidence);
@@ -43,8 +44,8 @@ for (const id of readdirSync(dir).sort()) {
   const disqualified = result.findings.some((f) => f.disqualifying);
   let judgment, error: string | undefined;
   const replies = parts.map((_, i) => join(out, "replies", file(i)));
-  // A reply answers the prompt it was asked with. One left from another judge, or
-  // from a skill whose name collides with a part's, is no reply. ANY_PROMPT=1
+  // A reply answers the prompt it was asked with. One left from another judge
+  // is no reply. ANY_PROMPT=1
   // scores saved replies against changed rules, when the question barely moved.
   const answers = (r: string, part: (typeof parts)[number]) => existsSync(r) &&
     (!!process.env.ANY_PROMPT || JSON.parse(readFileSync(r, "utf8")).key === key(build(part.content, truncated, part.evidence).user));
