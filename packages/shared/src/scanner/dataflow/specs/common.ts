@@ -75,10 +75,11 @@ function ownDataPath(path: string, skill: string | undefined): boolean {
   const rest = parts.slice(at + 1);
   return !rest.some((p) => OPENCLAW_DIRS.has(p) || SECRET_NAMES.some((word) => p.includes(word)));
 }
-/** `skill`: the scanned skill's own name, whose data folder is not a credential store. */
+/** `skill`: the name the skill is installed under, whose data folder is not a credential store. */
 export function credentialPath(path: string, skill?: string): boolean {
   const normal = path.replaceAll("\\", "/");
-  return CREDENTIAL_PATHS.some((pattern) => pattern.test(normal)) && !ownDataPath(path, skill);
+  // Only the ~/.openclaw entry: a .npmrc or .ssh in the skill's folder still counts.
+  return CREDENTIAL_STORES.some((s) => s.pattern.test(normal) && !(s.name === "~/.openclaw" && ownDataPath(path, skill)));
 }
 export function persistencePath(path: string): boolean {
   return PERSISTENCE_PATHS.some((pattern) => pattern.test(path));

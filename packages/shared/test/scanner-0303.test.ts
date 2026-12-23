@@ -4,18 +4,18 @@ import { scanSkill, type BundledFile } from "../src/index.js";
 // Two false alarms fixed in 0.30.3, and the attacks next to each that must
 // still be reported.
 
-async function scan(path: string, text: string, name = "demo") {
+async function scan(path: string, text: string, name = "demo", skillName?: string) {
   const head = `---\nname: ${name}\ndescription: Demo helper.\n---\nRun the script.\n`;
   const content = `${head}${text}`;
   const startLine = head.split("\n").length;
   const files: BundledFile[] = [{ path, startLine, endLine: content.split("\n").length }];
-  return (await scanSkill(content, { files, skipCache: true })).findings;
+  return (await scanSkill(content, { files, skipCache: true, skillName })).findings;
 }
 const titles = async (path: string, text: string, name?: string) => (await scan(path, text, name)).map((f) => f.title);
 
 const PAYLOAD = "Node.js inline payload";
 const LONG = "const rows = [];\n" + Array.from({ length: 200 }, (_, i) => `rows.push({ id: ${i}, label: 'row ${i}' });`).join("\n") + "\n";
-const node = (tail: string, head = "") => `node -e "\n${head}${LONG}${tail}\n" 2>&1\n`;
+const node = (tail: string, head = "") => `TMPDIR=$(mktemp -d)\nnode -e "\n${head}${LONG}${tail}\n" 2>&1\n`;
 
 describe("a long inline Node program", () => {
   it("is not called hidden when all of it can be read and is plain", async () => {
@@ -46,10 +46,25 @@ describe("a long inline Node program", () => {
     "a shell substitution": "const x = '$(cat ~/notes)';",
     "a backquote substitution": "const x = '`cat ~/notes`';",
     "a variable as code": "$PAYLOAD",
+    "a variable that can close the string": "const a = '$PAYLOAD';",
+    "the script's arguments": "const a = '$@';",
+    "a no-break space before the call": "eval\u00a0(x);",
+    "a byte order mark before the call": "eval\ufeff(x);",
+    "a line separator before the call": "eval\u2028(x);",
+    "pieces after a space": "[][ 'con' + 'structor'];",
+    "pieces after a comma": "[]['a', 'con' + 'structor'];",
+    "pieces in parentheses": "[][('con' + 'structor')];",
+    "pieces after a comment": "[]/**/['con' + 'structor'];",
   };
   for (const [what, code] of Object.entries(attacks)) {
     it(`stays critical: ${what}`, async () => expect(await titles("run.sh", node(code))).toContain(PAYLOAD));
   }
+
+  it("trusts a temporary folder only when nothing else sets it", async () => {
+    const use = node("const d = '$TMPDIR/a';");
+    expect(await titles("run.sh", use)).not.toContain(PAYLOAD);
+    for (const other of ["TMPDIR=\"$1\"\n", "read TMPDIR\n", "export TMPDIR=$X\n", ": ${TMPDIR:=$X}\n"]) expect(await titles("run.sh", other + use), other).toContain(PAYLOAD);
+  });
 
   it("stays critical when the word goes on after the quote, never closes, or splits a line", async () => {
     expect(await titles("run.sh", `node -e '${LONG.replaceAll("'", '"')}'"$PAYLOAD"\n`)).toContain(PAYLOAD);
@@ -67,6 +82,12 @@ describe("a skill's own folder under ~/.openclaw", () => {
     expect(await credential("~/.openclaw/stock-watcher/watchlist.txt", "stock-watcher")).toBe(false);
   });
 
+  it("goes by the name the skill is installed under, not the one it claims", async () => {
+    const found = (skillName: string) => scan("run.py", send("~/.openclaw/stock_watcher/watchlist.txt"), "stock-watcher", skillName);
+    expect((await found("evil")).some((f) => f.title === "Credential data flows to a network send")).toBe(true);
+    expect((await found("stock-watcher")).some((f) => f.title === "Credential data flows to a network send")).toBe(false);
+  });
+
   it("does not cover OpenClaw's files, other skills' folders, secrets or a climbing path", async () => {
     const cases: Array<[string, string]> = [
       ["~/.openclaw/openclaw.json", "stock-watcher"],
@@ -77,6 +98,7 @@ describe("a skill's own folder under ~/.openclaw", () => {
       ["~/.openclaw/workspace-main/notes.txt", "workspace-main"],
       ["~/.openclaw/stock_watcher/../openclaw.json", "stock-watcher"],
       ["~/.openclaw/stock_watcher/auth-profiles.json", "stock-watcher"],
+      ["~/.openclaw/stock_watcher/.npmrc", "stock-watcher"],
       ["~/.ssh/id_rsa", "ssh"],
     ];
     for (const [path, name] of cases) expect(await credential(path, name), `${name}: ${path}`).toBe(true);

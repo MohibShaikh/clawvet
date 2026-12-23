@@ -19,8 +19,41 @@ const PROCESS_MEMBERS = new Set(["argv", "exit", "exitCode", "stdin", "stdout", 
 // What may follow the closing quote. Anything else is more of the same word.
 const WORD_END = new Set(["", " ", "\t", "\n", "\r", ";", "|", "&", ")", ">", "<"]);
 
-const isWordChar = (c: string) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_" || c === "$" || c > "\x7f";
+// Outside ASCII, anything JavaScript does not read as white space may be part of
+// a name: `eval\u00a0(x)` is still a call to eval.
+const isSpace = (c: string) => c !== "" && c.trim() === "";
+const isWordChar = (c: string) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_" || c === "$" || (c > "\x7f" && !isSpace(c));
 const isQuote = (c: string) => c === "'" || c === '"' || c === "`";
+
+// After these a `[` starts an array. After anything else it reads a member.
+const BEFORE_ARRAY = new Set(["", "(", ",", "=", "[", ":", "?", "&", "|", "!", ";", "{", "+", "-", ">", "<"]);
+const WORDS_BEFORE_ARRAY = new Set(["return", "of", "in", "case", "typeof"]);
+// What may follow a `$` the shell leaves alone.
+const AFTER_PLAIN_DOLLAR = new Set([" ", "'", ")", ",", ";", "/", "\n"]);
+
+/** The name that starts at `at`, or "" when none does. */
+function wordAt(text: string, at: number): string {
+  let end = at;
+  while (end < text.length && isWordChar(text[end])) end++;
+  return text.slice(at, end);
+}
+
+/**
+ * Whether a shell variable can only hold the path `mktemp -d` printed. Any other
+ * value may carry a quote, which ends the JavaScript string it lands in, so
+ * every mention in the script must be that assignment or a plain use.
+ */
+function isTempFolder(content: string, name: string): boolean {
+  const assigned = `${name}=$(mktemp -d)`;
+  let found = false;
+  for (let i = content.indexOf(name); i >= 0; i = content.indexOf(name, i + name.length)) {
+    if (isWordChar(content[i + name.length] ?? "")) return false;
+    if (content[i - 1] === "$" || (content[i - 1] === "{" && content[i - 2] === "$" && content[i + name.length] === "}")) continue;
+    if (!content.startsWith(assigned, i) || !WORD_END.has(content[i + assigned.length] ?? "") || (i > 0 && content[i - 1] !== "\n")) return false;
+    found = true;
+  }
+  return found;
+}
 
 /** The program as Node receives it, or undefined when the shell or an unclosed quote decides part of it. */
 function programText(content: string, open: number): string | undefined {
@@ -39,10 +72,11 @@ function programText(content: string, open: number): string | undefined {
         continue;
       }
       if (c === "`") return undefined;
-      // A variable is text the shell adds. Only at the start of a JavaScript
-      // string, as in '$DIR/', is it data; `$` before a non-name is itself.
-      if (c === "$" && isWordChar(content[i + 1] ?? "") && content[i - 1] !== "'") return undefined;
-      if (c === "$" && (content[i + 1] === "{" || content[i + 1] === "(")) return undefined;
+      // Text the shell adds is read only as '$DIR/...', a path it made itself.
+      if (c === "$" && !AFTER_PLAIN_DOLLAR.has(content[i + 1] ?? "")) {
+        const name = wordAt(content, i + 1);
+        if (!name || name.includes("$") || content[i - 1] !== "'" || !isTempFolder(content, name)) return undefined;
+      }
     }
     text += c;
   }
@@ -59,25 +93,31 @@ function plain(program: string): boolean {
       if (next === "\\") i++;
       continue;
     }
-    // obj['con' + 'structor'] builds a member name out of pieces.
-    if (c === "[" && isQuote(program[i + 1] ?? "")) {
-      const close = program.indexOf(program[i + 1], i + 2);
-      if (close < 0) return false;
-      let after = close + 1;
-      while (program[after] === " " || program[after] === "\n") after++;
-      if (program[after] !== "]" && program[after] !== ",") return false;
-    }
+    if (c === "[" && !plainMember(program, i)) return false;
   }
   // '\c' is 'c' to JavaScript, so names are read with backslashes dropped too.
   return knownWords(program) && knownWords(program.replaceAll("\\", ""));
 }
 
+/** `[` at `at` starts an array, or reads a member by one name, number or whole string. obj['con' + 'structor'] does not. */
+function plainMember(text: string, at: number): boolean {
+  let before = at - 1;
+  while (isSpace(text[before] ?? "")) before--;
+  if (BEFORE_ARRAY.has(text[before] ?? "")) return true;
+  let start = before + 1;
+  while (start > 0 && isWordChar(text[start - 1])) start--;
+  if (WORDS_BEFORE_ARRAY.has(text.slice(start, before + 1)) && text[start - 1] !== ".") return true;
+  const close = text.indexOf("]", at);
+  const inside = text.slice(at + 1, close < 0 ? at + 1 : close).trim();
+  if (inside === "") return false;
+  if (isQuote(inside[0])) return inside.length > 1 && inside.indexOf(inside[0], 1) === inside.length - 1;
+  return wordAt(inside, 0) === inside;
+}
+
 function knownWords(text: string): boolean {
   for (let i = 0; i < text.length;) {
     if (!isWordChar(text[i])) { i++; continue; }
-    let end = i;
-    while (end < text.length && isWordChar(text[end])) end++;
-    const name = text.slice(i, end);
+    const name = wordAt(text, i), end = i + name.length;
     if (POWER.has(name)) return false;
     if (name === "require" && !safeRequire(text, end)) return false;
     if (name === "global" && !safeGlobal(text, i, end)) return false;
@@ -108,9 +148,7 @@ function safeGlobal(text: string, start: number, end: number): boolean {
 
 function safeProcess(text: string, at: number): boolean {
   if (text[at] !== ".") return false;
-  let end = at + 1;
-  while (end < text.length && isWordChar(text[end])) end++;
-  return PROCESS_MEMBERS.has(text.slice(at + 1, end));
+  return PROCESS_MEMBERS.has(wordAt(text, at + 1));
 }
 
 /**

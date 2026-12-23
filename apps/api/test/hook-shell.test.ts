@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeHookNeedsScan, preToolNeedsGate } from "../../../packages/cli/src/hook-filter.js";
@@ -88,6 +88,13 @@ describe.each(RUNS)("hook.sh under $shell, LC_ALL=$LC_ALL", ({ shell, LC_ALL }) 
       if (preToolNeedsGate({ text: p, complete: true }, { CLAUDE_CONFIG_DIR: join(root, "h/conf") })) expect(decide(shell, "pretool-hook", p), p).toBe(true);
       if (claudeHookNeedsScan(p)) expect(decide(shell, "claude-hook", p), p).toBe(true);
     }
+  });
+
+  it("starts Node in the folder the hook was called from", () => {
+    const stub = join(root, "pwd.sh");
+    writeFileSync(stub, "cat >/dev/null; pwd -P\n");
+    const run = spawnSync(shell, [SCRIPT, "sh", stub, "pretool-hook"], { input: call("Write", { file_path: join(root, "links/dir/new/x.sh") }), encoding: "utf8", cwd: join(root, "h/proj") });
+    expect(run.stdout.trim()).toBe(realpathSync(join(root, "h/proj")));
   });
 
   it("passes a megabyte on whole", () => {

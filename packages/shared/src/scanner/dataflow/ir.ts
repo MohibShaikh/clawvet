@@ -55,7 +55,7 @@ export interface DataflowState {
   incomplete: boolean;
   /** Code was dropped unanalysed (depth guard, unexpected tree shape), not just analysed with capped precision. */
   skipped?: boolean;
-  /** The scanned skill's name, whose own data folder holds no credentials. */
+  /** The name the skill is installed under, whose own data folder holds no credentials. */
   skill?: string;
 }
 

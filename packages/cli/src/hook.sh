@@ -15,7 +15,10 @@ payload=$(cat) || exec "$@"
 # and slips past the patterns below. Node gets the user's own locale back.
 locale=${LC_ALL-unset}
 LC_ALL=C
+start=$PWD
 full() {
+  # A relative CLAUDE_CONFIG_DIR is read from here.
+  cd "$start" 2>/dev/null
   if [ "$locale" = unset ]; then unset LC_ALL; else LC_ALL=$locale; fi
   printf '%s' "$payload" | "$@"
   exit

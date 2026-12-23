@@ -23,8 +23,8 @@ were not affected.
   pieces.
 - A skill that reads its own folder under `~/.openclaw`, such as a stock list
   in `~/.openclaw/stock_watcher/`, is no longer reported for reading
-  credentials. The folder must carry the skill's name. OpenClaw's own folders
-  and files that look like secrets are still protected.
+  credentials. The folder must carry the name the skill is installed under.
+  OpenClaw's own folders and files that look like secrets are still protected.
 
 **Agent hooks**
 
@@ -42,7 +42,8 @@ were not affected.
 - A hook that cannot check a call, for example because the working folder was
   deleted, asks you.
 - `clawvet audit` recognises ClawVet's own `PreToolUse` hook. It no longer skips
-  a hook whose quoted path runs a command.
+  a hook whose quoted path runs a command, or whose `clawvet` folder is a
+  relative path or part of the project being audited.
 
 ## 0.30.2
 
