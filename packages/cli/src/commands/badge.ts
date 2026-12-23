@@ -13,8 +13,8 @@ const GRADE_COLORS: Record<RiskGrade, string> = {
 };
 
 const GRADE_LABELS: Record<RiskGrade, string> = {
-  A: "safe",
-  B: "safe",
+  A: "low risk",
+  B: "low risk",
   C: "review",
   D: "risky",
   F: "dangerous",
@@ -52,7 +52,7 @@ export async function badgeCommand(
 
   const label = GRADE_LABELS[result.riskGrade];
   const color = GRADE_COLORS[result.riskGrade];
-  const badgeUrl = `https://img.shields.io/badge/clawvet-${result.riskGrade}%20${label}-${color}`;
+  const badgeUrl = `https://img.shields.io/badge/clawvet-${result.riskGrade}%20${encodeURIComponent(label)}-${color}`;
   const linkUrl = "https://github.com/MohibShaikh/clawvet";
 
   if (options.markdown) {

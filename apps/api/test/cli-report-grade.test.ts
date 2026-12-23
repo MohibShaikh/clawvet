@@ -12,13 +12,17 @@ function report(over: object): string {
 }
 const critical = { title: "Reverse shell", severity: "critical", category: "remote_code_execution", description: "d" };
 
-describe("the grade line", () => {
+describe("the result and grade lines", () => {
   it.each([
-    ["a critical finding", { recommendation: "block", findings: [critical] }, "Grade: C, blocked: critical finding\n"],
-    ["a gap alone", { recommendation: "block" }, "Grade: C, blocked\n"],
-    ["a warning", { recommendation: "warn" }, "Grade: C\n"],
-    ["grade F", { recommendation: "block", riskGrade: "F", riskScore: 100, findings: [critical] }, "Grade: F\n"],
-  ])("with %s", (_, over, line) => expect(report(over)).toContain(line));
+    ["a critical finding", { recommendation: "block", findings: [critical] }, "SIGNS OF AN ATTACK"],
+    ["a gap alone", { recommendation: "block", status: "failed" }, "REVIEW BEFORE INSTALLING"],
+    ["a warning", { recommendation: "warn" }, "REVIEW BEFORE INSTALLING"],
+    ["nothing", { recommendation: "approve" }, "NOTHING FOUND"],
+  ])("with %s", (_, over, result) => {
+    const out = report(over);
+    expect(out).toContain(result);
+    expect(out).toContain("Grade: C\n");
+  });
 
   it("says the inspection is incomplete once", () => {
     const out = report({ status: "failed", summary: "ClawVet inspection incomplete: SKILL.md:12: x" });

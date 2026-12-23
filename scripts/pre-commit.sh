@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pre-commit hook: scan every skill a changed file belongs to, once each.
 # Options before the file names (pre-commit `args:`) go to `clawvet scan`.
-# A threshold always applies: --fail-on high unless args set another, so
+# A threshold always applies: --fail-on attack unless args set another, so
 # adding --strict never turns failures off. Runs the npm release this hook
 # was tagged with. Plain bash 3 (macOS): no associative arrays.
 set -euo pipefail
@@ -10,7 +10,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 version="$(node -p 'require(process.argv[1]).version' "$here/packages/cli/package.json")"
 
 options=()
-fail_on=high
+fail_on=attack
 while [ $# -gt 0 ]; do
   # A committed file named "--help" or "--fail-on=low" is a file, not an option.
   [ -e "$1" ] && break

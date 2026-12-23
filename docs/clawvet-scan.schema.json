@@ -303,6 +303,28 @@
         "$ref": "#/$defs/finding"
       },
       "description": "Plugin scans only: line-rule findings in plugin code, README or JSON that are reported but do not move the verdict."
+    },
+    "outcome": {
+      "type": "object",
+      "required": [
+        "level",
+        "reasons"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "attack",
+            "review",
+            "clear"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
   "$defs": {

@@ -28,6 +28,10 @@ Codex runs a new hook only after you trust it with `/hooks`. If your Codex `conf
 
 On Linux and macOS, the Claude Code hooks start with `hook.sh`, a short shell script in the clawvet package. It ends the call when the edit or command names no skill, rule or agent config, and follows symlinks for the install gate. Everything else, including any call it does not recognise, goes to ClawVet in Node.
 
+## OpenClaw install gate (opt-in)
+
+`clawvet init` leaves OpenClaw alone unless you pass `--install-gate`, or an option that only configures the gate (`--strict`, `--semantic`, `--block-at`, `--openclaw-config`). A gate that is already set up is kept up to date.
+
 ## Claude Code install gate (opt-in)
 
 `clawvet init --install-gate` also adds a `PreToolUse` hook, matcher `Write|Edit|MultiEdit|Bash`. Before a write into a skill folder lands, ClawVet applies it to a copy of the skill and runs the install gate on that copy:

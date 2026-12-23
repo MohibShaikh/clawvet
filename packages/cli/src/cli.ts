@@ -69,7 +69,7 @@ export function runCli(version: string): void {
 
   program
     .name("clawvet")
-    .description("Security scanner & install gate for AI agent skills, rules, hooks & MCP configs (OpenClaw, Claude Code, Cursor, Codex, Windsurf)")
+    .description("Security checker for AI agent skills, rules, hooks & MCP configs (OpenClaw, Claude Code, Cursor, Codex, Windsurf)")
     .version(version)
     .addHelpText("before", ({ error }) => (!error && process.stdout.isTTY ? welcome(version, { columns: process.stdout.columns }) : ""));
 
@@ -78,8 +78,8 @@ export function runCli(version: string): void {
     .description("Auto-detect OpenClaw, Claude Code, Codex & Cursor, configure security hooks safely, check permissions, and audit your machine")
     .option("--dry-run", "Show planned config changes without writing files")
     .option("-y, --yes", "Apply detected config changes without interactive prompts")
-    .option("--strict", "Configure OpenClaw install gate with --strict coverage")
-    .option("--semantic", "Configure OpenClaw install gate with --semantic LLM judge")
+    .option("--strict", "Set up the OpenClaw install gate with --strict coverage")
+    .option("--semantic", "Set up the OpenClaw install gate with the --semantic LLM judge")
     .option("--block-at <score>", "Risk score at or above which the gate blocks installs", parseBlockAt, 76)
     .option("--fix-permissions", "Automatically run chmod go-w on group/world-writable paths for OpenClaw")
     .option("--openclaw-config <path>", "Explicit path to OpenClaw openclaw.json / config.json")
@@ -90,7 +90,7 @@ export function runCli(version: string): void {
     .option("--skip-claude", "Do not modify Claude Code settings")
     .option("--skip-codex", "Do not modify Codex hooks")
     .option("--skip-cursor", "Do not modify Cursor hooks")
-    .option("--install-gate", "Also add a Claude Code PreToolUse gate that judges writes into skill folders before they land (asks or denies)")
+    .option("--install-gate", "Also stop risky installs: the OpenClaw install gate, and a Claude Code gate on writes into skill folders")
     .option("--no-audit", "Skip the immediate audit at the end of init")
     .action(async (opts) => {
       const { initCommand } = await import("./commands/init.js");
@@ -138,7 +138,7 @@ export function runCli(version: string): void {
     .description("Scan a skill for security threats")
     .argument("<target>", "Skill or plugin folder, or SKILL.md file; with --remote, a ClawHub name or GitHub URL")
     .addOption(new Option("--format <format>", "Output format").choices(["terminal", "json", "sarif"]).default("terminal"))
-    .addOption(new Option("--fail-on <severity>", "Exit 1 if findings at this severity or above").choices(["critical", "high", "medium", "low"]))
+    .addOption(new Option("--fail-on <severity>", "Exit 1 on findings at this severity or above. \"attack\" exits 1 only on signs of an attack, and reports the rest").choices(["attack", "critical", "high", "medium", "low"]))
     .option("--semantic", "Add an LLM judge with your own key (ANTHROPIC_API_KEY, or CLAWVET_LLM_* for OpenAI-compatible and local models)")
     .option("--semantic-runs <n>", "Judge runs to majority-vote (1-5)", parseRuns)
     .option("--semantic-timeout <ms>", "Total judge deadline in milliseconds", parseMs)
@@ -245,7 +245,7 @@ export function runCli(version: string): void {
     .option("-s, --summary", "Compact table view plus Machine Permissions Summary")
     .addOption(new Option("--ecosystem <name>", "Limit auto-discovery to one ecosystem").choices(["openclaw", "claude-code", "cursor", "codex", "windsurf", "gemini", "mcp"]))
     .addOption(new Option("--format <format>", "Output format").choices(["terminal", "json"]).default("terminal"))
-    .addOption(new Option("--fail-on <severity>", "Exit 1 if any item has findings at this severity or above").choices(["critical", "high", "medium", "low"]))
+    .addOption(new Option("--fail-on <severity>", "Exit 1 if any item has findings at this severity or above. \"attack\" exits 1 only on signs of an attack").choices(["attack", "critical", "high", "medium", "low"]))
     .action(async (opts) => {
       const { auditCommand } = await import("./commands/audit.js");
       await auditCommand({

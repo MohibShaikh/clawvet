@@ -327,7 +327,8 @@ export async function scanCommand(
 
   // Set the code and return rather than exit: process.exit() here cut piped
   // output off at the 64 KiB pipe buffer before Node finished writing it.
-  if (result.status === "failed") {
+  // Under --fail-on attack an incomplete inspection is reported, not failed.
+  if (result.status === "failed" && (options.failOn !== "attack" || options.strict)) {
     process.exitCode = 1;
     return;
   }

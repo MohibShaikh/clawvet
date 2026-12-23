@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+**ClawVet is a checker first**
+
+- A report now ends in one of three results: signs of an attack, review before
+  installing, or nothing found. It no longer says APPROVE, WARN or BLOCK, which
+  are the install gate's words. A backup skill that read your SSH keys used to
+  get an A and APPROVE.
+- `--fail-on attack` fails a build only on signs of an attack: a known-bad
+  indicator, a critical finding, or code that is fetched and run, hidden or built
+  while running. On 166 published skills it fails 21. `--fail-on high` fails 63 of
+  them, 57 of those because ClawVet could not read a part.
+- That is a looser check on malicious skills. It fails 79% of them, against 99%
+  with `--fail-on high`. It lists most of the rest for review and finds nothing
+  in 1.5%.
+- The GitHub Action and the pre-commit hook now use `attack` by default. Set
+  `fail-on: high` to keep the old behaviour. The Action has a new `outcome`
+  output, and warns when a build passes with something to review.
+- `clawvet init` no longer adds the OpenClaw install gate by itself. Pass
+  `--install-gate` to add it. A gate you already have stays, and init keeps it up
+  to date.
+- JSON reports have a new `outcome` field. Nothing else in them changed, and
+  `scan` and `audit` keep their exit codes unless you pass `--fail-on attack`.
+- Badges for grades A and B say "low risk" instead of "safe".
+
 **AI judge (`--semantic`)**
 
 - `--semantic` has a new default judge. The old one asked the model for one

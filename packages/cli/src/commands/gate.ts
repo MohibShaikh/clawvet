@@ -88,7 +88,7 @@ const REASON_MAX = 1000;
 // A hard install gate inherits whichever one it is wired to, so the operator
 // picks: default to 76 so ordinary dual-use skills still install, and let a
 // stricter deployment lower it. See --block-at.
-const DEFAULT_BLOCK_AT = BLOCK_AT;
+export const DEFAULT_BLOCK_AT = BLOCK_AT;
 
 // OpenClaw blocks a warn whose rendered review (title, target, reason, findings,
 // recovery guidance) exceeds 4,000 characters, rather than show part of it. Keep

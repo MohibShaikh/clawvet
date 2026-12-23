@@ -16,12 +16,14 @@ const GRADE_COLORS = {
 };
 
 const GRADE_LABELS = {
-  A: "safe",
-  B: "safe",
+  A: "low risk",
+  B: "low risk",
   C: "review",
   D: "risky",
   F: "dangerous",
 };
+
+const OUTCOME_LABELS = { attack: "signs of an attack", review: "review before installing", clear: "nothing found" };
 
 const KIND_LABELS = {
   network: "Network",
@@ -101,10 +103,12 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
   const marker = commentMarker(skillPath);
   const grade = headResult.riskGrade || "F";
   const score = Math.round(Number(headResult.riskScore ?? 0));
-  const rec = String(headResult.recommendation || (headResult.status === "failed" ? "block" : "approve")).toUpperCase();
+  // Reports from before `outcome` existed only have the gate's recommendation.
+  const level = headResult.outcome?.level ?? ({ block: "attack", warn: "review", approve: "clear" }[headResult.recommendation] ?? "review");
+  const reasons = Array.isArray(headResult.outcome?.reasons) ? headResult.outcome.reasons : [];
   const label = GRADE_LABELS[grade] || "review";
   const color = GRADE_COLORS[grade] || "lightgrey";
-  const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${label}-${color}`;
+  const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${encodeURIComponent(label)}-${color}`;
   const repoLink = "https://github.com/MohibShaikh/clawvet";
   const name = escapeMdCell(headResult.skillName || skillPath || "skill");
 
@@ -112,8 +116,10 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
     marker,
     `### ClawVet Security Report: \`${name}\``,
     "",
-    `[![ClawVet ${grade}](${badgeUrl})](${repoLink}) &nbsp; **Grade ${grade}** (risk **${score}/100**) &nbsp;|&nbsp; Verdict: **${rec}**`,
+    `[![ClawVet ${grade}](${badgeUrl})](${repoLink}) &nbsp; **Grade ${grade}** (risk **${score}/100**) &nbsp;|&nbsp; Result: **${OUTCOME_LABELS[level] ?? OUTCOME_LABELS.review}**`,
     "",
+    ...(reasons.length ? [...reasons.map((reason) => `- ${escapeMdCell(reason)}`), ""] : []),
+    ...(level === "clear" ? ["ClawVet found nothing to flag. That is not proof the skill is safe.", ""] : []),
   ];
 
   if (headResult.status === "failed") {

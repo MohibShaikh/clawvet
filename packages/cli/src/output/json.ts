@@ -1,3 +1,4 @@
+import { scanOutcome } from "../outcome.js";
 import { recommend, type ScanResult } from "@clawvet/shared";
 
 /** Bumped only for a change that removes or redefines a field. Additions keep it. */
@@ -36,5 +37,5 @@ export function scanPrediction(result: ScanResult): ScanVerdict {
 }
 
 export function printJsonResult(result: ScanResult): void {
-  console.log(JSON.stringify({ schemaVersion: JSON_SCHEMA_VERSION, ...result, verdict: scanVerdict(result), prediction: scanPrediction(result) }, null, 2));
+  console.log(JSON.stringify({ schemaVersion: JSON_SCHEMA_VERSION, ...result, outcome: scanOutcome(result), verdict: scanVerdict(result), prediction: scanPrediction(result) }, null, 2));
 }

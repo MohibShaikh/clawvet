@@ -128,5 +128,5 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
   }
 
   const failOn = options.failOn;
-  if (incomplete || (failOn && skills.some((result) => failsAt(result, failOn)))) process.exitCode = 1;
+  if ((incomplete && failOn !== "attack") || (failOn && skills.some((result) => failsAt(result, failOn)))) process.exitCode = 1;
 }

@@ -31,7 +31,7 @@ describe("GitHub Action PR Permissions Diff comment", () => {
     expect(md).toContain("Grade A");
     expect(md).toContain("api.open-meteo.com");
     expect(md).toContain("README Trust Badge");
-    expect(md).toContain("img.shields.io/badge/clawvet-A%20safe-brightgreen");
+    expect(md).toContain("img.shields.io/badge/clawvet-A%20low%20risk-brightgreen");
     expect(md).toContain("npm i -g clawvet && clawvet audit");
   });
 

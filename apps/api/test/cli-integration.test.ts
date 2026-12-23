@@ -138,7 +138,7 @@ describe("CLI integration", { timeout: 30000 }, () => {
     expect(stdout).toContain("productivity-boost");
     expect(stdout).toContain("Risk Score:");
     expect(stdout).toContain("Findings:");
-    expect(stdout).toContain("Recommendation:");
-    expect(stdout).toContain("BLOCK");
+    expect(stdout).toContain("Result:");
+    expect(stdout).toContain("SIGNS OF AN ATTACK");
   });
 });

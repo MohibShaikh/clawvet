@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import type { BundledFile, Capability, ScanResult, Severity } from "@clawvet/shared";
 import type { AssemblyResult } from "../assemble.js";
+import { scanOutcome, type OutcomeLevel } from "../outcome.js";
 import { locateCapabilities, PERMISSION_LABELS } from "../capabilities.js";
 export { locateCapabilities } from "../capabilities.js";
 
@@ -61,6 +62,9 @@ const GRADE_COLORS: Record<string, (s: string) => string> = {
   F: chalk.bgRed.white.bold,
 };
 
+const OUTCOME_LABELS: Record<OutcomeLevel, string> = { attack: "SIGNS OF AN ATTACK", review: "REVIEW BEFORE INSTALLING", clear: "NOTHING FOUND" };
+const OUTCOME_COLORS: Record<OutcomeLevel, (s: string) => string> = { attack: chalk.bgRed.white.bold, review: chalk.bgYellow.black.bold, clear: chalk.bgGreen.black.bold };
+
 export function printScanResult(result: ScanResult & { coverage?: AssemblyResult["coverage"] }): void {
   const files = result.coverage?.files;
   console.log();
@@ -76,9 +80,15 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
   }
   console.log();
 
+  const outcome = scanOutcome(result);
+  console.log(`  Result: ${OUTCOME_COLORS[outcome.level](` ${OUTCOME_LABELS[outcome.level]} `)}`);
+  for (const reason of outcome.reasons) console.log(`    - ${sanitizeTerminal(reason)}`);
+  if (outcome.level === "clear") console.log(chalk.dim("    ClawVet found nothing to flag. That is not proof the skill is safe."));
+  console.log();
+
   if (result.status === "failed") {
-    console.log(chalk.red(`  Inspection incomplete: ${sanitizeTerminal(String(result.summary || "Could not inspect all referenced files.")).replace("ClawVet inspection incomplete: ", "")}`));
-    console.log(chalk.red("  Partial results below cannot clear this skill for installation."));
+    console.log(chalk.yellow(`  Inspection incomplete: ${sanitizeTerminal(String(result.summary || "Could not inspect all referenced files.")).replace("ClawVet inspection incomplete: ", "")}`));
+    console.log(chalk.yellow("  Read the parts ClawVet could not check before you install this skill."));
     console.log();
   } else if (result.summary) {
     // A gap the profile asks about lowers the verdict to warn; without this line
@@ -88,13 +98,11 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
   }
 
   // Risk score
-  // A blocked skill can score low: one critical finding is 30, grade C. Yellow
-  // beside BLOCK reads as "probably fine", so show it in red with the reason.
-  const blocked = result.recommendation === "block" && result.riskGrade !== "F";
-  const gradeColor = blocked ? chalk.red.bold : GRADE_COLORS[result.riskGrade] || chalk.white;
-  const why = !blocked ? "" : result.findings.some((f) => f.severity === "critical") ? ", blocked: critical finding" : ", blocked";
+  // A skill with signs of an attack can score low: one critical finding is 30,
+  // grade C. Green or yellow beside them reads as "probably fine".
+  const gradeColor = outcome.level === "attack" ? chalk.red.bold : GRADE_COLORS[result.riskGrade] || chalk.white;
   console.log(
-    `  Risk Score: ${gradeColor(`${Math.round(result.riskScore)}/100`)}  Grade: ${gradeColor(`${result.riskGrade}${why}`)}`
+    `  Risk Score: ${gradeColor(`${Math.round(result.riskScore)}/100`)}  Grade: ${gradeColor(result.riskGrade)}`
   );
   console.log();
 
@@ -139,17 +147,6 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
     }
   }
 
-  // Recommendation
-  const recColors: Record<string, (s: string) => string> = {
-    block: chalk.bgRed.white.bold,
-    warn: chalk.bgYellow.black.bold,
-    approve: chalk.bgGreen.black.bold,
-  };
-  const rec = result.recommendation || "approve";
-  console.log(
-    `  Recommendation: ${(recColors[rec] || chalk.white)(` ${rec.toUpperCase()} `)}`
-  );
-  console.log();
   console.log(chalk.bold("━".repeat(60)));
   console.log();
 }

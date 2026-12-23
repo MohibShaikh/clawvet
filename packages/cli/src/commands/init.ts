@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
-import { buildGateConfig, evaluateSkill, type BuiltGateConfig } from "./gate.js";
+import { DEFAULT_BLOCK_AT, buildGateConfig, evaluateSkill, type BuiltGateConfig } from "./gate.js";
 import { auditCommand } from "./audit.js";
 import { scanAuditTarget } from "../audit-scanners.js";
 import { sanitizeTerminal } from "../output/terminal.js";
@@ -377,6 +377,15 @@ async function applyHookPatch(opts: {
   }
 }
 
+/** Whether an OpenClaw config already runs `clawvet gate`, so init keeps it up to date. */
+function hasClawVetGate(path: string): boolean {
+  try {
+    const { security } = readJsonObject(path) as { security?: { installPolicy?: { exec?: { args?: unknown } } } };
+    const args = security?.installPolicy?.exec?.args;
+    return Array.isArray(args) && args.includes("gate") && args.some((arg) => typeof arg === "string" && arg.includes("clawvet"));
+  } catch { return false; }
+}
+
 export async function initCommand(options: InitOptions = {}): Promise<InitSummary> {
   const env = options.env ?? process.env;
   const cwd = options.cwd ?? process.cwd();
@@ -403,8 +412,14 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
     failedPermissions: [],
   };
 
-  // 1. OpenClaw installPolicy setup
-  if (targets.openclawConfig) {
+  // 1. OpenClaw install gate. It stops installs, so it is asked for: by name, by
+  // an option that only configures it, or by already being there.
+  const wantsGate = options.installGate || options.strict || options.semantic || (options.blockAt ?? DEFAULT_BLOCK_AT) !== DEFAULT_BLOCK_AT ||
+    !!options.openclawConfig || (!!targets.openclawConfig && hasClawVetGate(targets.openclawConfig.path));
+  if (targets.openclawConfig && !wantsGate) {
+    console.log(chalk.cyan(`Detected OpenClaw config: ${targets.openclawConfig.path}`));
+    console.log(chalk.dim("  Left as it is. To have ClawVet stop risky installs, run 'clawvet init --install-gate'.\n"));
+  } else if (targets.openclawConfig) {
     const ocPath = targets.openclawConfig.path;
     console.log(chalk.cyan(`Detected OpenClaw config: ${ocPath}${targets.openclawConfig.exists ? "" : " (will create)"}`));
     try {
@@ -442,7 +457,7 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
   }
 
   // 2. Writable path preflight for OpenClaw (chmod go-w)
-  if (built.writable.length > 0 && (targets.openclawConfig || options.fixPermissions)) {
+  if (built.writable.length > 0 && ((targets.openclawConfig && wantsGate) || options.fixPermissions)) {
     const quoted = built.writable.map((p) => `'${p.replace(/'/g, "'\\''")}'`).join(" ");
     console.log(chalk.yellow("Permission check: OpenClaw rejects installPolicy hooks when the binary, script, or any parent dir is group/world-writable."));
     for (const p of built.writable) console.log(chalk.yellow(`  writable: ${p}`));
