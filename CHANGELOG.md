@@ -15,6 +15,9 @@
   and blocked 9 of those. The 0.30.3 scanner without a judge interrupts 28 of the
   same 96 and blocks 19. One published skill in five is still too many to stop.
   Eight of the 20 are skills too long to read in full.
+- Without `--semantic`, disguised attacks mostly get through. A review wrote 35
+  attacks that pose as ordinary features such as backup or sync. The scanner alone
+  allowed 26 of them. With the judge, 1 was allowed.
 - ClawVet asks about some things whatever the model says: a file that names SSH
   or cloud keys and also sends data out, changes to your agent's global settings
   or memory, a skill that updates itself, instructions to follow a web page that
