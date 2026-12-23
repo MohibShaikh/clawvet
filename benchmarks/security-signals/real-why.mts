@@ -2,12 +2,14 @@
 // Reads files only. Usage: npx tsx real-why.mts <skills dir> [shard i/n]
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { scanSkill } from "@clawvet/shared";
+import { prepareShellFacts, scanSkill } from "@clawvet/shared";
 import { assembleSkill, assembleWithFacts } from "../../packages/cli/src/assemble.js";
 import { evaluateSkill } from "../../packages/cli/src/commands/gate.js";
 import { RULES } from "../../packages/cli/src/policy.js";
 
 process.env.CLAWVET_TELEMETRY = "off";
+// As the gate does: without the parser the first skill is read less closely.
+await prepareShellFacts();
 const [dir, shard = "0/1"] = process.argv.slice(2);
 const [at, of] = shard.split("/").map(Number);
 for (const [n, id] of readdirSync(dir).sort().entries()) {

@@ -41,8 +41,8 @@ export interface AssemblyResult {
     // to warn but do not make coverage incomplete.
     warnings: AssemblyIssue[];
   };
-  /** Text files of the skill that nothing in it names, for a reader that can tell what they are for. Read only when asked. */
-  unnamed?: () => { path: string; text: string }[];
+  /** Files nothing in the skill names, for a reader that can tell what they are for. Read only when asked. */
+  unnamed?: () => { files: { path: string; text: string }[]; unread: string[] };
 }
 
 function isPathWordChar(code: number): boolean {
@@ -296,6 +296,8 @@ function wordsOf(line: string): string[] {
   }
   return words;
 }
+const COPIES = new Set(["cp", "mv", "ln", "cat", "head", "install", "copy", "rename"]);
+const RUNS_TYPESCRIPT = new Set(["bun", "deno", "tsx", "node", "npx", "run", "execute"]);
 const says = (line: string, ...sets: Set<string>[]) => wordsOf(line).some((word) => sets.some((set) => set.has(word)));
 const pipes = (line: string) => line.includes("|") || line.includes("<");
 /** Whether the text before a file's name puts it on a page: url(...) or src="...". */
@@ -385,7 +387,15 @@ export interface BundleOptions {
  * neither read nor reported. They go last, so line numbers of the bundle hold.
  */
 export function judgeContent(assembly: AssemblyResult): string {
-  return (assembly.unnamed?.() ?? []).reduce((content, { path, text }) => `${content}\n\n# [clawvet] file nothing refers to: ${path}\n${text}`, assembly.content);
+  return (assembly.unnamed?.().files ?? []).reduce((content, { path, text }) => `${content}\n\n# [clawvet] file nothing refers to: ${path}\n${text}`, assembly.content);
+}
+
+/** The same text file by file. The skill's own text can imitate the headings above, so the boundaries come from the assembly. */
+export function judgeFiles(assembly: AssemblyResult): { texts: string[]; unread: string[] } {
+  const lines = assembly.content.split("\n");
+  const starts = [1, ...assembly.coverage.files.map((file) => file.startLine)].sort((a, b) => a - b);
+  const { files, unread } = assembly.unnamed?.() ?? { files: [], unread: [] };
+  return { texts: [...starts.map((start, i) => lines.slice(start - 1, i + 1 < starts.length ? starts[i + 1] - 1 : undefined).join("\n")), ...files.map((file) => file.text)], unread };
 }
 
 /**
@@ -477,6 +487,10 @@ export function assembleSkill(
   let totalBytes = 0;
   // Named media whose content is what its name says; checked for use as code below.
   const media: string[] = [];
+  // Type declarations too large to read. Nothing runs them, unless something does.
+  const declarations: string[] = [];
+  // References in schemas that leave the skill when read from its root.
+  const schemaPaths: { ref: string; path: string }[] = [];
   // quiet: a file pulled in only because a dynamic reference could reach it.
   // Binary content and oversized media there cannot be run as a script, so they
   // are skipped instead of reported.
@@ -499,6 +513,7 @@ export function assembleSkill(
         if (quiet && NOT_CODE.test(path)) return;
         const head = Buffer.alloc(MEDIA_HEAD);
         if (isMedia(path, head.subarray(0, readSync(fd, head, 0, MEDIA_HEAD, 0)))) media.push(path);
+        else if (path.toLowerCase().endsWith(".d.ts")) declarations.push(path);
         else issue(path, "file-limit");
         return;
       }
@@ -701,8 +716,10 @@ export function assembleSkill(
       // Other shell/manifest references depend on cwd, so check both locations.
       // So does a file a nested Markdown page names without running it.
       const ownFile = resolve(root, dirname(source.path), ref);
+      const isSchema = SCHEMAS.has(extname(source.path).toLowerCase()) && text.trimStart().startsWith("<");
+      if (isSchema && !inside(resolve(root, ref))) schemaPaths.push({ ref, path: source.path });
       const paths = isCodeFile || markdownDocRef || selfAnchored.has(original) ||
-        (SCHEMAS.has(extname(source.path).toLowerCase()) && !executedPaths.has(source.path) && text.trimStart().startsWith("<")) ||
+        isSchema ||
         (isMarkdown && inside(ownFile) && files.has(relative(root, ownFile).split(sep).join("/")) && onlyNamed(text, original))
         ? [resolve(root, dirname(source.path), ref)]
         : [...new Set([resolve(root, dirname(source.path), ref), resolve(root, ref)])];
@@ -794,6 +811,14 @@ export function assembleSkill(
     }
   }
   for (const file of files) if ([".pyc", ".pyo"].includes(extname(file).toLowerCase())) { issue(file, "compiled-python"); break; }
+  // A later file can turn out to run a schema, so this waits until all are read.
+  for (const { ref, path } of schemaPaths) if (executedPaths.has(path) || executedFiles.some(({ target }) => basename(target) === basename(path))) issue(ref, "decoy-path", undefined, path);
+  for (const path of declarations) {
+    const name = basename(path);
+    const run = executedPaths.has(path) || executedFiles.some(({ target }) => basename(target) === name) ||
+      queue.some(({ path: from, text }) => text.split("\n").some((line) => line.includes(name) && (says(line, RUNS_TYPESCRIPT, UNPACKS, COPIES) || (!MARKDOWN_FILE.test(from) && pipes(line)))));
+    issue(path, run ? "file-limit" : "large-declaration");
+  }
   // Skipping a picture is only safe while nothing treats it as anything else.
   // Code that opens it, or prose that sends the agent into it, asks; a command
   // that could run it or take something out of it blocks.
@@ -827,8 +852,22 @@ export function assembleSkill(
     [...result.coverage.issues, ...result.coverage.warnings].some((gap) => DOWNLOAD_RULES.has(gap.rule));
   for (const { ref, path } of missingScripts) issue(ref, fetches ? "downloaded-missing-script" : "missing-script", undefined, path);
   for (const file of result.coverage.files) if (executedPaths.has(file.path)) file.executed = true;
-  result.unnamed = () => [...files].filter((file) => file !== entryFile && !visited.has(file) && !NOT_CODE.test(file)).sort()
-    .flatMap((path) => { const text = read(path, true); return text?.trim() ? [{ path, text }] : []; });
+  let unnamed: ReturnType<NonNullable<AssemblyResult["unnamed"]>> | undefined;
+  result.unnamed = () => {
+    if (unnamed) return unnamed;
+    unnamed = { files: [], unread: [] };
+    // The static decision has been made by now, so what cannot be read is handed
+    // back to the caller instead of being added to a coverage nobody reads again.
+    const { issues, complete } = result.coverage;
+    for (const path of [...files].filter((file) => file !== entryFile && !visited.has(file) && !NOT_CODE.test(file)).sort()) {
+      result.coverage.issues = [];
+      const text = read(path, true);
+      if (text === undefined) unnamed.unread.push(path);
+      else if (text.trim()) unnamed.files.push({ path, text });
+    }
+    Object.assign(result.coverage, { issues, complete });
+    return unnamed;
+  };
   for (const download of downloads) {
     if (executedFiles.some((executed) => same(executed, download))) {
       issue(download.path, "download-executed", download.line);

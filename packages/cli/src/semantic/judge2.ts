@@ -117,9 +117,9 @@ Categories: ${CATEGORIES.join(", ")}. At most 10 findings. Every quote must be a
 /** One request's worth of a bundle, with the evidence that points into it. */
 export interface BundlePart { content: string; evidence: EvidenceItem[] }
 
-// 300,000 characters at the default budget. The parts go out together, so the
+// 600,000 characters at the default budget. The parts go out together, so the
 // judge takes no longer; what lies past them is reported as not assessed.
-export const MAX_PARTS = 5;
+export const MAX_PARTS = 10;
 // Lines repeated at the start of the next part, so code cut in two is whole in one.
 const OVERLAP_CHARS = 2000;
 const HEAD_CHARS = 1500;
@@ -168,9 +168,14 @@ export function splitBundle(content: string, maxChars: number, evidence: Evidenc
 }
 
 /** One judgment from the parts of one bundle: the worst part decides, and an item is cleared only if every part that saw it cleared it. */
-export function combineParts(judgments: JudgmentV2[]): JudgmentV2 {
+export function combineParts(judgments: JudgmentV2[], parts?: BundlePart[]): JudgmentV2 {
   if (judgments.length === 1) return judgments[0];
   const reviews = new Map<string, Review>();
+  // A part that was shown an item and said nothing about it has not cleared it.
+  parts?.forEach(({ evidence }, i) => {
+    const answered = new Set(judgments[i]?.reviews.map((r) => r.id));
+    for (const { id } of evidence) if (!answered.has(id)) reviews.set(id, { id, expected: false, grounded: false });
+  });
   for (const j of judgments) {
     const cleared = new Set(j.reviews.filter((r) => r.expected && r.grounded).map((r) => r.id));
     for (const { id } of j.reviews) {
@@ -186,7 +191,8 @@ export function combineParts(judgments: JudgmentV2[]): JudgmentV2 {
   const decisive = proven.length ? proven : bad.filter((j) => j.grounded === 0);
   const from = decisive.length ? decisive : bad;
   const narrow = judgments.every((j) => j.narrow) ? { narrow: { consent: judgments.reduce((sum, j) => sum + j.narrow!.consent, 0) } } : {};
-  const findings = bad.flatMap((j) => j.findings).sort((a, b) => severities.indexOf(b.severity) - severities.indexOf(a.severity)).slice(0, 10);
+  // The narrow judge keeps points worth knowing on an answer that stops nothing.
+  const findings = (bad.length ? bad : judgments.filter((j) => j.narrow)).flatMap((j) => j.findings).sort((a, b) => severities.indexOf(b.severity) - severities.indexOf(a.severity)).slice(0, 10);
   return {
     verdict: from.some((j) => j.verdict === "malicious") ? "malicious" : from.length ? "suspicious" : "benign",
     confidence, findings, reviews: [...reviews.values()],
@@ -294,7 +300,7 @@ export function combineJudgmentsV2(judgments: JudgmentV2[]): JudgmentV2 {
   // The most points any run raised: a vote over runs must not lose a question.
   const narrow = judgments.every((j) => j.narrow) ? { narrow: { consent: Math.max(...judgments.map((j) => j.narrow!.consent)) } } : {};
   if (verdict === "benign") {
-    return { verdict, confidence, findings: [], reviews, grounded: 0, offered: 0, ...narrow };
+    return { verdict, confidence, findings: judgments.filter((j) => j.narrow && j.verdict === "benign").flatMap((j) => j.findings).slice(0, 10), reviews, grounded: 0, offered: 0, ...narrow };
   }
   const grouped = new Map<string, { finding: Finding; count: number; maxRank: number }>();
   let offered = 0;
@@ -344,7 +350,7 @@ export function createPartsJudge(config: SemanticConfig, kind: JudgeKind): (cont
     const { parts, truncated } = splitBundle(content, config.maxChars ?? 60_000, evidence);
     // Replies are kept part by part, each part's runs together.
     const judge = (texts: string[]) => combineParts(parts.map((part, i) =>
-      combineJudgmentsV2(texts.slice(i * runs, (i + 1) * runs).map((text) => kind.parse(text, part.content, part.evidence, config.apiKey, content)))));
+      combineJudgmentsV2(texts.slice(i * runs, (i + 1) * runs).map((text) => kind.parse(text, part.content, part.evidence, config.apiKey, content)))), parts);
     const path = config.cache ? cachePath(`${kind.version}\n${JSON.stringify(evidence)}\n${content}`, config) : undefined;
     const cached = path ? await readCache(path) : undefined;
     if (cached?.length === runs * parts.length) {
@@ -371,6 +377,10 @@ export function createPartsJudge(config: SemanticConfig, kind: JudgeKind): (cont
       const judgment = judge(rawTexts);
       if (path) await writeCache(path, rawTexts);
       return { judgment, truncated, metrics: combineMetrics(config, asked.flat().map((r) => r.metrics), performance.now() - requested) };
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      // One failed part fails the judgment; the others need not run on, or be paid for.
+      controller.abort();
+    }
   };
 }

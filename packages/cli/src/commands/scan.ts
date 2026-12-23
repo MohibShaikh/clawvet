@@ -6,7 +6,7 @@ import { prepareShellFacts, rescore, scanSkill } from "@clawvet/shared";
 import { locateCapabilities, printScanResult } from "../output/terminal.js";
 import { printJsonResult } from "../output/json.js";
 import { printSarifResult } from "../output/sarif.js";
-import { assembleSkill, assembleWithFacts, judgeContent, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
+import { assembleSkill, assembleWithFacts, judgeContent, judgeFiles, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
 import { asAction, classifyV2, judgeFloors, RECOMMENDATION } from "../decide.js";
@@ -295,7 +295,7 @@ export async function scanCommand(
         return;
       }
       const c = classifyV2({ judgment: judged.judgment, truncated: judged.truncated, staticAction, disqualified, gaps, evidence, findingsBlock,
-        floors: narrow ? narrowFloors(readable) : [] });
+        floors: narrow && assembly ? narrowFloors(judgeFiles(assembly)) : [] });
       console.error(`Semantic judge: ${c.verdict} (${c.why}).`);
       const withFindings = judged.judgment.findings.length ? rescore(covered, [...covered.findings, ...judged.judgment.findings]) : covered;
       covered = { ...withFindings, status: covered.status, recommendation: RECOMMENDATION[c.action],

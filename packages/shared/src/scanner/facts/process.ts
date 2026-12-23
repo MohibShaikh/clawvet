@@ -15,8 +15,8 @@ export type CodeLanguage = "python" | "javascript" | "typescript" | "tsx";
  */
 export type ProcessKind = "known" | "chosen" | "opaque";
 export interface CodeFacts {
-  /** The kind of each process call, by the line it starts on (from 1). The worst one counts. */
-  calls: Map<number, ProcessKind>;
+  /** The process calls that start on a line (from 1): how many, and the worst kind among them. */
+  calls: Map<number, { kind: ProcessKind; count: number }>;
   /** A function called `compile` is written out in this source, so calls to it are not Python's builtin. */
   definesCompile: boolean;
 }
@@ -131,7 +131,8 @@ function jsCall(call: Node, context: Context): ProcessKind {
   let plain = true;
   const rest = args.slice(1), items = [args[0]];
   if (rest[0]?.type === "array") items.push(...kids(rest.shift()));
-  else if (isName(rest[0])) rest.shift();
+  // A name here may hold the arguments or the options, shell among them.
+  else if (rest[0] && isName(rest[0])) { rest.shift(); plain = false; }
   for (const arg of rest) {
     if (arg.type === "arrow_function" || arg.type === "function_expression") continue;
     if (arg.type !== "object") { plain = false; continue; }
@@ -179,10 +180,10 @@ export function codeFacts(text: string, language: CodeLanguage): CodeFacts | und
       } else if (node.type === (python ? "call" : "call_expression")) found.push(node);
       for (const child of kids(node)) stack.push(child);
     }
-    const calls = new Map<number, ProcessKind>();
+    const calls: CodeFacts["calls"] = new Map();
     const add = (node: Node, kind: ProcessKind) => {
-      const line = node.startPosition.row + 1, before = calls.get(line);
-      if (!before || WORST[kind] > WORST[before]) calls.set(line, kind);
+      const line = (node.childForFieldName("function") ?? node).endPosition.row + 1, before = calls.get(line);
+      calls.set(line, { kind: before && WORST[before.kind] > WORST[kind] ? before.kind : kind, count: (before?.count ?? 0) + 1 });
     };
     for (const call of found) {
       const callee = call.childForFieldName("function");

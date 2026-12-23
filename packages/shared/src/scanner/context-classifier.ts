@@ -63,7 +63,7 @@ const ENVELOPE_TITLES = ["Prerequisite install trick", "Copy-paste command instr
 // Matched as exact hosts, plus an exact path prefix where the host is shared,
 // on a parsed https URL. A substring match let "astral.sh.evil.example" and
 // "evil.example/?source=astral.sh" borrow the vendor's trust.
-const TRUSTED_INSTALLERS: Array<{ host: string; path?: string }> = [
+const TRUSTED_INSTALLERS: Array<{ host: string; path?: string; exact?: string }> = [
   { host: "astral.sh" },
   { host: "sh.rustup.rs" },
   { host: "get.docker.com" },
@@ -74,14 +74,17 @@ const TRUSTED_INSTALLERS: Array<{ host: string; path?: string }> = [
   { host: "deb.nodesource.com" },
   { host: "raw.githubusercontent.com", path: "/Homebrew/" },
   { host: "get.volta.sh" },
+  // Only this path: the rest of the site is what its users upload.
+  { host: "hf.co", exact: "/cli/install.sh" },
+  { host: "huggingface.co", exact: "/cli/install.sh" },
 ];
 
 export function isTrustedInstallerUrl(value: string): boolean {
   let url: URL;
   try { url = new URL(value); } catch { return false; }
   if (url.protocol !== "https:") return false;
-  return TRUSTED_INSTALLERS.some(({ host, path }) =>
-    url.hostname.toLowerCase() === host && (!path || url.pathname.startsWith(path)));
+  return TRUSTED_INSTALLERS.some(({ host, path, exact }) =>
+    url.hostname.toLowerCase() === host && (!path || url.pathname.startsWith(path)) && (!exact || value === `https://${host}${exact}`));
 }
 
 const INSTALLER_URL = /https?:\/\/[^\s'"`|;&)<>]+/g;

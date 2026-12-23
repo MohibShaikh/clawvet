@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { codeFacts, type CodeFacts, type CodeLanguage, lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
+import { isNpmCdn, isVendorDocs, codeFacts, type CodeFacts, type CodeLanguage, lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -363,6 +363,19 @@ function factsByLine(content: string, markdown: boolean, extension: string): (li
     const source = sources.find((s) => line > s.from && line < s.to);
     return source?.facts && { facts: source.facts, line: line - source.from };
   };
+}
+
+/**
+ * A line that is one import statement of an npm package from a CDN and nothing
+ * else. Any second statement, quote, escape or address could be another import.
+ */
+function onlyNpmImport(text: string): boolean {
+  const line = text.trim().endsWith(";") ? text.trim().slice(0, -1) : text.trim();
+  const quote = line[line.length - 1];
+  if (!line.startsWith("import ") || (quote !== '"' && quote !== "'")) return false;
+  const open = line.indexOf(quote), address = line.slice(open + 1, -1), before = line.slice(0, open);
+  for (const char of before) if (!((char >= "a" && char <= "z") || (char >= "A" && char <= "Z") || (char >= "0" && char <= "9") || " _$*{},".includes(char))) return false;
+  return (before.endsWith(" from ") || before === "import ") && isNpmCdn(address);
 }
 
 function literalAt(text: string, start: number): { value: string; end: number } | undefined {
@@ -863,7 +876,10 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         }
         // Without a parse, or for os.system and the like, nothing is vouched for.
         const at = factsAt(lineNumber);
-        add(lineNumber, PROCESS_RULE[at?.facts.calls.get(at.line) ?? "opaque"]);
+        const parsed = at?.facts.calls.get(at.line);
+        // A call on this line that the parse did not account for, such as an
+        // os.system after a harmless one, is vouched for by nothing.
+        add(lineNumber, PROCESS_RULE[parsed && parsed.count === (text.match(PROCESS_CALLS)?.length ?? 0) ? parsed.kind : "opaque"]);
       }
       if (aliases.names.some((name) => callsName(text, name)) || aliases.calls.some((call) => callsName(text, call))) {
         add(lineNumber, "process");
@@ -879,7 +895,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       add(lineNumber, "process");
     }
     if (text.includes(":") && (REMOTE_IMPORT_FROM.test(text) || REMOTE_IMPORT_BARE.test(text))) {
-      add(lineNumber, "remote-import");
+      add(lineNumber, onlyNpmImport(text) ? "fetch-and-run-package" : "remote-import");
     }
   };
   for (let index = 0; index < lines.length; index++) {
@@ -938,7 +954,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       line = line.replace(/`([^`\n]+)`/g, "$1");
       if (!line.trim()) inspectProse();
       else {
-        if (line.includes("://") && SETUP_LINE.test(line) && (line.match(URL_TOKEN) ?? []).some(rawDocument)) add(lineNumber, "remote-instructions");
+        if (line.includes("://") && SETUP_LINE.test(line) && (line.match(URL_TOKEN) ?? []).some((url) => rawDocument(url) && !isVendorDocs(url))) add(lineNumber, "remote-instructions");
         if (proseLength + line.length > 4096) inspectProse();
         prose.push(line); proseLength += line.length;
       }
@@ -980,7 +996,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     }
     if (line.includes("://") && HTTP_URL.test(line)) {
       // "Run fetch without filters" is one step, not a download and then a run.
-      const steps = line.split("Run fetch").join("");
+      // Nor is "the source of truth" the shell's source.
+      const steps = line.split("Run fetch without").join("").split(" the source of truth").join("");
       if (DOWNLOAD_VERB.test(steps) && EXEC_VERB.test(steps)) add(lineNumber, "download-and-run");
     }
   }

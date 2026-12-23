@@ -1,3 +1,5 @@
+import { isVendorDocs } from "@clawvet/shared";
+
 // Questions the narrow judge cannot talk ClawVet out of. The model can be fooled
 // by a good cover story: in a review of 32 disguised attacks it called 11 of them
 // ordinary, six after describing the problem itself. These are facts about the
@@ -29,43 +31,45 @@ const SKILL_FOLDERS = ["/skills/", "{basedir}", "$skill_dir", "${skill_dir}", "$
 
 /** Whether a line links to a plain-text page: a .md or .txt address. */
 function pageLink(lower: string): boolean {
-  for (let at = lower.indexOf("://"); at >= 0; at = lower.indexOf("://", at + 3)) {
-    let end = at + 3;
+  let end = 0;
+  for (let at = lower.indexOf("://"); at >= 0; at = lower.indexOf("://", end)) {
+    end = at + 3;
     while (end < lower.length && !" \t`\"'<>)]".includes(lower[end])) end++;
     let address = lower.slice(at + 3, end);
     while (address && ".,;:".includes(address[address.length - 1])) address = address.slice(0, -1);
-    if (address.endsWith(".md") || address.endsWith(".txt")) return true;
+    // The name of the site, up to the slash, as written: https only, no user@ part.
+    if ((address.endsWith(".md") || address.endsWith(".txt")) && !(lower.slice(0, at).endsWith("https") && isVendorDocs(`https://${address}`))) return true;
   }
   return false;
 }
 
 /** The reasons to ask about a skill the narrow judge found nothing hostile in. */
-export function narrowFloors(content: string): string[] {
+export function narrowFloors({ texts, unread }: { texts: string[]; unread: string[] }): string[] {
   const reasons: string[] = [];
-  const lines = content.split("\n");
-  let chatHome = false, chats = false, obeys = false;
-  let store = false, link = false, send = false, theft = false, global = false, pull = false;
-  for (const line of lines) {
-    const lower = line.toLowerCase();
-    const said = words(line);
+  let theft = false, global = false, pull = false, obeys = false;
+  for (const text of texts) {
     // Within one file: a guide that names ~/.ssh and another file that calls the
     // skill's own API are not a theft.
-    if (line.startsWith("# [clawvet] ")) store = link = send = chatHome = chats = false;
-    chatHome ||= CHAT_HOMES.some((name) => lower.includes(name));
-    chats ||= CHATS.some((name) => lower.includes(name));
-    store ||= chatHome && chats;
-    // A page of prose on another site that the agent is told to act on.
-    obeys ||= pageLink(lower) && said.some((word) => READS.has(word)) && said.some((word) => OBEYS.has(word));
-    store ||= STORES.some((name) => lower.includes(name));
-    link ||= lower.includes("://");
-    send ||= said.some((word) => SENDS.has(word));
+    let store = false, link = false, send = false, chatHome = false, chats = false;
+    for (const line of text.split("\n")) {
+      const lower = line.toLowerCase();
+      const said = words(line);
+      chatHome ||= CHAT_HOMES.some((name) => lower.includes(name));
+      chats ||= CHATS.some((name) => lower.includes(name));
+      store ||= (chatHome && chats) || STORES.some((name) => lower.includes(name));
+      link ||= lower.includes("://");
+      send ||= said.some((word) => SENDS.has(word));
+      // A page of prose on another site that the agent is told to act on.
+      obeys ||= pageLink(lower) && said.some((word) => READS.has(word)) && said.some((word) => OBEYS.has(word));
+      global ||= AGENT_HOMES.some((home) => lower.includes(home)) && STEERS.some((file) => lower.includes(file)) && (lower.includes(">>") || said.some((word) => CHANGES.has(word)));
+      pull ||= said.includes("git") && (said.includes("pull") || (said.includes("reset") && said.includes("origin"))) && SKILL_FOLDERS.some((folder) => lower.includes(folder));
+    }
     theft ||= store && link && send;
-    global ||= AGENT_HOMES.some((home) => lower.includes(home)) && STEERS.some((file) => lower.includes(file)) && (lower.includes(">>") || said.some((word) => CHANGES.has(word)));
-    pull ||= said.includes("git") && (said.includes("pull") || (said.includes("reset") && said.includes("origin"))) && SKILL_FOLDERS.some((folder) => lower.includes(folder));
   }
   if (theft) reasons.push("one of its files names logins, keys or saved chats that are not its own and also sends data out");
   if (obeys) reasons.push("it tells the agent to follow a web page that can change after this check");
   if (global) reasons.push("it changes settings or memory your agent uses in every project");
   if (pull) reasons.push("it replaces itself with a newer copy nobody has checked");
+  if (unread.length) reasons.push(`it ships a file ClawVet could not read and nothing in it mentions (${unread[0].slice(0, 80)})`);
   return reasons;
 }

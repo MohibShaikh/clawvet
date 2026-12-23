@@ -38,6 +38,9 @@ export const RULES = {
   "opaque-file": { message: "The skill uses a document, image or font ClawVet cannot read; look at it before approving", strict: "block", default: "ask" },
   // Python runs a cached .pyc in place of the .py beside it, whatever the .py says.
   "compiled-python": { message: "Ships compiled Python that can run instead of the source next to it; delete the __pycache__ folder or .pyc file before installing", strict: "block", default: "ask" },
+  // Uninspectable like file-limit, so no judge clears it (it is never shown the
+  // text), but it asks: nothing should run a type declaration.
+  "large-declaration": { message: "A type declaration file is too large to inspect; check that nothing runs it", strict: "block", default: "ask" },
   "file-limit": { message: "File exceeds 256 KiB inspection limit", strict: "block", default: "block" },
   "total-limit": { message: "Total inspection limit of 2 MiB exceeded", strict: "block", default: "block" },
   "entry-limit": { message: "File/directory count limit exceeded", strict: "block", default: "block" },

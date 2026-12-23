@@ -6,7 +6,7 @@ import { diffCapabilities, newPermissions, prepareShellFacts, rescore, scanSkill
 import type { Capability, Finding } from "@clawvet/shared";
 import { describePermission, locateCapabilities } from "../capabilities.js";
 import { ledgerDir, ledgerKey, pluginLedgerKey, readEntry, writeEntry } from "../ledger.js";
-import { assembleSkill, assembleWithFacts, judgeContent, coverageReason, coverageWarning, type AssemblyResult } from "../assemble.js";
+import { assembleSkill, assembleWithFacts, judgeContent, judgeFiles, coverageReason, coverageWarning, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
 import { BLOCK_AT, classifyV2, decide, judgeFloors } from "../decide.js";
 import { applyProfile, withDataflowGap, type Profile } from "../policy.js";
@@ -839,11 +839,14 @@ async function evaluateWithJudge(
     }
   }
   const c = classifyV2({ judgment: judged?.judgment, truncated: judged?.truncated ?? false, staticAction, disqualified, gaps, evidence, findingsBlock,
-    floors: judged?.judgment.narrow ? narrowFloors(readable) : [] });
+    floors: judged?.judgment.narrow ? narrowFloors(judgeFiles(assembly)) : [] });
   const findings = policyFindings([...result.findings, ...(judged?.judgment.findings ?? [])], assembly);
   if (failure) {
     process.stderr.write(`clawvet: semantic check unavailable, using static verdict: ${failure}\n`);
-    if (c.action === "allow" && semantic.onError === "warn") {
+    // More parts mean more requests, and padding a skill until one of them fails
+    // must not buy the static allow that a full answer would have refused.
+    const long = !!semantic.narrow && readable.length > 60_000;
+    if (c.action === "allow" && (semantic.onError === "warn" || long)) {
       return { ...evaluated, response: { protocolVersion: PROTOCOL_VERSION, decision: "warn", reason: `Semantic check unavailable: ${failure} Static checks found nothing to block.`.slice(0, REASON_MAX), findings } };
     }
   }

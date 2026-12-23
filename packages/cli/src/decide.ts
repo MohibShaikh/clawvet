@@ -77,7 +77,7 @@ export const UNINSPECTABLE = new Set<RuleId>(["unreadable", "unreadable-director
 export const REMOTE_CODE = new Set<RuleId>(["downloaded-missing-script", "download-executed", "download-followed", "download-and-run", "pipe-to-shell", "remote-target",
   "remote-module", "remote-import", "install-from-url", "untrusted-package-source", "plain-http-package-source", "python-download",
   // Not remote, but the same problem: no judge can read what will run.
-  "compiled-python"]);
+  "compiled-python", "large-declaration"]);
 
 export interface ClassifiedV2 { verdict: Verdict; action: Action; why: string }
 

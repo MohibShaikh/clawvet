@@ -18,7 +18,7 @@
   or cloud keys and also sends data out, changes to your agent's global settings
   or memory, a skill that updates itself, instructions to follow a web page that
   can change later, and a skill too long to read in full.
-- The judge reads skills of up to about 290,000 characters in parts. It used to
+- The judge reads skills of up to about 580,000 characters in parts. It used to
   read the first 60,000. It also reads text files that nothing in the skill
   mentions.
 - A reply that cannot be read is asked for once more.
@@ -30,7 +30,8 @@
 **Scanner**
 
 - Fewer ordinary skills are blocked. On 325 published skills, blocks fell from 57
-  to 44, and blocks and questions together from 80 to 77. None of the 1,803
+  to 42, and blocks and questions together from 80 to 74. On 175 others, blocks
+  and questions together fell from 48 to 36. None of the 1,803
   malicious skills in the SkillTrustBench tuning set is newly allowed. 33 of them
   now ask where they used to block.
 - A script that runs a known program such as `ffmpeg` or `soffice` with a plain
@@ -42,6 +43,9 @@
   place of the source you read.
 - Three false alarms are gone: a JavaScript function named `compile`, XML schemas
   that import each other, and a stray Windows-1252 character in Markdown.
+- Documentation on a short list of vendor sites, npm packages imported from
+  jsdelivr or unpkg, and the Hugging Face CLI installer are treated like other
+  official sources.
 - `--strict` still blocks what ClawVet cannot resolve.
 
 ## 0.30.3
