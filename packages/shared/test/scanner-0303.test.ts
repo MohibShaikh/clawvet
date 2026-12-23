@@ -54,6 +54,10 @@ describe("a long inline Node program", () => {
     "pieces after a space": "[][ 'con' + 'structor'];",
     "pieces after a comma": "[]['a', 'con' + 'structor'];",
     "pieces in parentheses": "[][('con' + 'structor')];",
+    "pieces after a line comment": "[] // =\n['con' + 'structor'];",
+    "pieces after a commented word": "[] // return\n['con' + 'structor'];",
+    "pieces after an old style comment": "[] <!-- =\n['con' + 'structor'];",
+    "pieces read from a variable named of": "let of = []; of['con' + 'structor'];",
     "pieces after a comment": "[]/**/['con' + 'structor'];",
   };
   for (const [what, code] of Object.entries(attacks)) {

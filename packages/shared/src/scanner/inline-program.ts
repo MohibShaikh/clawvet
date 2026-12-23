@@ -27,7 +27,8 @@ const isQuote = (c: string) => c === "'" || c === '"' || c === "`";
 
 // After these a `[` starts an array. After anything else it reads a member.
 const BEFORE_ARRAY = new Set(["", "(", ",", "=", "[", ":", "?", "&", "|", "!", ";", "{", "+", "-", ">", "<"]);
-const WORDS_BEFORE_ARRAY = new Set(["return", "of", "in", "case", "typeof"]);
+// `of` is left out: it is also an ordinary name, as in of[x].
+const WORDS_BEFORE_ARRAY = new Set(["return", "in", "case", "typeof"]);
 // What may follow a `$` the shell leaves alone.
 const AFTER_PLAIN_DOLLAR = new Set([" ", "'", ")", ",", ";", "/", "\n"]);
 
@@ -103,10 +104,13 @@ function plain(program: string): boolean {
 function plainMember(text: string, at: number): boolean {
   let before = at - 1;
   while (isSpace(text[before] ?? "")) before--;
-  if (BEFORE_ARRAY.has(text[before] ?? "")) return true;
+  // What a line comment says decides nothing: `[] // =` reads on at the next line.
+  const line = text.slice(text.lastIndexOf("\n", before) + 1, before + 1);
+  const commented = ["//", "<!--", "-->"].some((mark) => line.includes(mark));
+  if (!commented && BEFORE_ARRAY.has(text[before] ?? "")) return true;
   let start = before + 1;
   while (start > 0 && isWordChar(text[start - 1])) start--;
-  if (WORDS_BEFORE_ARRAY.has(text.slice(start, before + 1)) && text[start - 1] !== ".") return true;
+  if (!commented && WORDS_BEFORE_ARRAY.has(text.slice(start, before + 1)) && text[start - 1] !== ".") return true;
   const close = text.indexOf("]", at);
   const inside = text.slice(at + 1, close < 0 ? at + 1 : close).trim();
   if (inside === "") return false;
