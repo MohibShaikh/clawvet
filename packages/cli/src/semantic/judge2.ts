@@ -167,6 +167,9 @@ export function splitBundle(content: string, maxChars: number, evidence: Evidenc
   return { parts, truncated: last.to < content.length };
 }
 
+/** How many findings back a verdict that stops an install. The narrow judge's low ones are points to know about and back nothing. */
+const backing = (findings: Finding[], narrow: boolean) => (narrow ? findings.filter((f) => f.severity !== "low") : findings).length;
+
 /** One judgment from the parts of one bundle: the worst part decides, and an item is cleared only if every part that saw it cleared it. */
 export function combineParts(judgments: JudgmentV2[], parts?: BundlePart[]): JudgmentV2 {
   if (judgments.length === 1) return judgments[0];
@@ -191,12 +194,12 @@ export function combineParts(judgments: JudgmentV2[], parts?: BundlePart[]): Jud
   const decisive = proven.length ? proven : bad.filter((j) => j.grounded === 0);
   const from = decisive.length ? decisive : bad;
   const narrow = judgments.every((j) => j.narrow) ? { narrow: { consent: judgments.reduce((sum, j) => sum + j.narrow!.consent, 0) } } : {};
-  // The narrow judge keeps points worth knowing on an answer that stops nothing.
-  const findings = (bad.length ? bad : judgments.filter((j) => j.narrow)).flatMap((j) => j.findings).sort((a, b) => severities.indexOf(b.severity) - severities.indexOf(a.severity)).slice(0, 10);
+  // The narrow judge's points worth knowing are kept, whatever the other parts say.
+  const findings = judgments.filter((j) => j.verdict !== "benign" || j.narrow).flatMap((j) => j.findings).sort((a, b) => severities.indexOf(b.severity) - severities.indexOf(a.severity)).slice(0, 10);
   return {
     verdict: from.some((j) => j.verdict === "malicious") ? "malicious" : from.length ? "suspicious" : "benign",
     confidence, findings, reviews: [...reviews.values()],
-    grounded: decisive.length && !proven.length ? 0 : findings.length,
+    grounded: decisive.length && !proven.length ? 0 : backing(findings, !!narrow.narrow),
     offered: judgments.reduce((sum, j) => sum + j.offered, 0), ...narrow,
   };
 }
@@ -305,7 +308,7 @@ export function combineJudgmentsV2(judgments: JudgmentV2[]): JudgmentV2 {
   const grouped = new Map<string, { finding: Finding; count: number; maxRank: number }>();
   let offered = 0;
   for (const j of judgments) {
-    if (j.verdict === "benign") continue;
+    if (j.verdict === "benign" && !j.narrow) continue;
     offered += j.offered;
     const seenInRun = new Set<string>();
     for (const f of j.findings) {
@@ -326,7 +329,7 @@ export function combineJudgmentsV2(judgments: JudgmentV2[]): JudgmentV2 {
     .sort((a, b) => b.count - a.count || b.maxRank - a.maxRank)
     .slice(0, 10)
     .map((e) => ({ ...e.finding, confidence }));
-  return { verdict, confidence, findings, reviews, grounded: findings.length, offered, ...narrow };
+  return { verdict, confidence, findings, reviews, grounded: backing(findings, !!narrow.narrow), offered, ...narrow };
 }
 
 /**

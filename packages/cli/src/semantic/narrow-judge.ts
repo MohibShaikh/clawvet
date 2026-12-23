@@ -111,9 +111,9 @@ export function parseNarrow(text: string, content: string, evidence: EvidenceIte
   // Low severity: a point to know about is not a reason to stop.
   const consent = collect(value.consent, CONSENT, "low");
   const findings = [...hostile, ...consent].slice(0, 10);
-  // Hostile but not shown in the skill: worth a question, never a block. With no
-  // grounded hostile finding, classifyV2 must see that nothing backs it.
-  return { verdict: hostile.length ? "malicious" : claimed ? "suspicious" : "benign", confidence: 1, findings: claimed && !hostile.length ? [] : findings,
+  // Hostile but not shown in the skill: worth a question, never a block.
+  // `grounded` counts hostile findings only, so classifyV2 sees nothing backs it.
+  return { verdict: hostile.length ? "malicious" : claimed ? "suspicious" : "benign", confidence: 1, findings,
     reviews: [...reviews.values()], grounded: hostile.length, offered, narrow: { consent: offered - claimed } };
 }
 

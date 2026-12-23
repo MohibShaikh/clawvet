@@ -6,7 +6,7 @@ import { buildGateConfig, evaluateSkill, semanticGate, type SemanticGate } from 
 import { resolveSemanticConfig, SemanticUnavailableError } from "../../../packages/cli/src/semantic/config.js";
 import { buildNarrowPrompt, parseNarrow } from "../../../packages/cli/src/semantic/narrow-judge.js";
 import { narrowFloors } from "../../../packages/cli/src/semantic/narrow-floors.js";
-import { combineParts, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
+import { combineJudgmentsV2, combineParts, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
@@ -49,6 +49,20 @@ describe("narrow judge replies", () => {
   it("keeps points worth knowing when a skill is read in parts", () => {
     const point = parseNarrow(reply({ consent: [{ kind: "agent_config", quote: "Formats dates.", why: "x" }] }), content, evidence);
     expect(combineParts([point, parseNarrow(reply(), content, evidence)])).toMatchObject({ verdict: "benign", findings: [{ severity: "low" }], narrow: { consent: 1 } });
+  });
+  it("keeps points worth knowing next to a hostile answer, and never counts them as backing for one", () => {
+    const consent = [{ kind: "agent_config", quote: "Formats dates.", why: "x" }];
+    const point = parseNarrow(reply({ consent }), content, evidence), hostile = parseNarrow(reply({ hostile: [theft] }), content, evidence);
+    const claim = parseNarrow(reply({ consent, hostile: [{ ...theft, quote: "not in the skill" }] }), content, evidence);
+    for (const joined of [combineParts([point, hostile]), combineParts([hostile, point]), combineJudgmentsV2([hostile, hostile, point])]) {
+      expect(joined).toMatchObject({ verdict: "malicious", grounded: 1 });
+      expect(joined.findings.map((f) => f.severity)).toEqual(["high", "low"]);
+    }
+    // A claim nothing in the skill shows stays unbacked, however many points come with it.
+    for (const joined of [claim, combineParts([claim, point]), combineJudgmentsV2([claim, claim, point])]) {
+      expect(joined).toMatchObject({ verdict: "suspicious", grounded: 0 });
+      expect(joined.findings.map((f) => f.severity)).toContain("low");
+    }
   });
   it("keeps the key out of what it reports", () => {
     const j = parseNarrow(reply({ hostile: [{ ...theft, why: "uses sk-1" }] }), content, evidence, "sk-1");
