@@ -997,8 +997,10 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     if (line.includes("://") && HTTP_URL.test(line)) {
       // "Run fetch without filters" is one step, not a download and then a run.
       // Nor is "the source of truth" the shell's source.
-      const steps = line.split("Run fetch without").join("").split(" the source of truth").join("");
-      if (DOWNLOAD_VERB.test(steps) && EXEC_VERB.test(steps)) add(lineNumber, "download-and-run");
+      const rest = line.split("Run fetch without").join("").split(" the source of truth").join("");
+      // Only the running is explained away: a download is still one, and any other
+      // word that runs something still counts.
+      if (DOWNLOAD_VERB.test(line) && EXEC_VERB.test(rest)) add(lineNumber, "download-and-run");
     }
   }
   inspectProse();

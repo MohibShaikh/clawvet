@@ -19,7 +19,8 @@ const [build, parse] = process.env.JUDGE === "narrow" ? [buildNarrowPrompt, pars
 process.env.CLAWVET_TELEMETRY = "off";
 await prepareShellFacts();
 mkdirSync(join(out, "prompts"), { recursive: true });
-const key = (user: string) => createHash("sha256").update(user.replace(/CLAWVET_UNTRUSTED_[0-9a-f]{32}/g, "B")).digest("hex");
+// Both halves: two judges can send the same user text under different instructions.
+const key = ({ system, user }: { system: string; user: string }) => createHash("sha256").update(`${system}\n${user}`.replace(/CLAWVET_UNTRUSTED_[0-9a-f]{32}/g, "B")).digest("hex");
 const rows: string[] = [];
 for (const id of readdirSync(dir).sort()) {
   const path = join(dir, id);
@@ -36,7 +37,7 @@ for (const id of readdirSync(dir).sort()) {
   if (mode === "capture") {
     parts.forEach((part, i) => {
       const prompt = build(part.content, truncated, part.evidence);
-      writeFileSync(join(out, "prompts", file(i)), JSON.stringify({ id, key: key(prompt.user), system: prompt.system, user: prompt.user }));
+      writeFileSync(join(out, "prompts", file(i)), JSON.stringify({ id, key: key(prompt), system: prompt.system, user: prompt.user }));
     });
     continue;
   }
@@ -48,7 +49,7 @@ for (const id of readdirSync(dir).sort()) {
   // is no reply. ANY_PROMPT=1
   // scores saved replies against changed rules, when the question barely moved.
   const answers = (r: string, part: (typeof parts)[number]) => existsSync(r) &&
-    (!!process.env.ANY_PROMPT || JSON.parse(readFileSync(r, "utf8")).key === key(build(part.content, truncated, part.evidence).user));
+    (!!process.env.ANY_PROMPT || JSON.parse(readFileSync(r, "utf8")).key === key(build(part.content, truncated, part.evidence)));
   if (replies.every((r, i) => answers(r, parts[i]))) {
     try { judgment = combineParts(parts.map((part, i) => parse(JSON.parse(readFileSync(replies[i], "utf8")).text, part.content, part.evidence, undefined, content)), parts); }
     catch (err) { error = String(err).slice(0, 120); }
