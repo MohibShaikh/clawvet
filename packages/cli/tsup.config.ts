@@ -23,6 +23,7 @@ export default defineConfig({
   noExternal: ["@clawvet/shared", "commander", "chalk", "yaml", "fastest-levenshtein", "smol-toml"],
   external: ["web-tree-sitter"],
   async onSuccess() {
+    await cp(fileURLToPath(new URL("./src/hook.sh", import.meta.url)), fileURLToPath(new URL("./dist/hook.sh", import.meta.url)));
     const target = fileURLToPath(new URL("./dist/grammars/", import.meta.url));
     await mkdir(target, { recursive: true });
     await cp(fileURLToPath(new URL("../shared/grammars/", import.meta.url)), target, { recursive: true });

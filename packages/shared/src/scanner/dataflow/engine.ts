@@ -93,7 +93,7 @@ function replaceParameters(value: Value, args: Value[], state: DataflowState): V
   });
   let result = merge([ordinary, ...inputs], state);
   if (result.readLine !== undefined && !has(result, "environment_all") && result.strings.some(projectSecretPath)) result = merge([result, { ...EMPTY, traces: [{ kind: "environment_all", line: result.readLine, detail: "read project .env" }] }], state);
-  const sensitive = result.strings.find(credentialPath);
+  const sensitive = result.strings.find((p) => credentialPath(p, state.skill));
   if (result.readLine !== undefined && sensitive && !has(result, "credential")) result = merge([result, { ...EMPTY, traces: [{ kind: "credential", line: result.readLine, detail: `read ${sensitive}` }] }], state);
   if (result.readLine !== undefined && has(result, "walk") && !has(result, "file")) result = merge([result, { ...EMPTY, traces: [{ kind: "file", line: result.readLine, detail: "read walked file" }] }], state);
   return result;
@@ -164,7 +164,7 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
     const modeArg = (node.args ?? []).find((a) => a.name === "mode");
     const modes = modeArg ? values[modeArg.value]?.strings : args[1]?.strings;
     const writeOnly = rule.effects.includes("open") && modes?.some((m) => /[wax]/.test(m) && !m.includes("+"));
-    const sensitive = !writeOnly && path.strings.find(credentialPath);
+    const sensitive = !writeOnly && path.strings.find((p) => credentialPath(p, state.skill));
     const project = !writeOnly && !sensitive && path.strings.find(projectSecretPath);
     result = sensitive ? merge([path, source("credential", node, `read ${sensitive}`)], state)
       // The whole file is every secret in it, like dumping the environment;
@@ -179,7 +179,7 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
   if (rule.effects.includes("command")) {
     // What a command prints is what it read: `cat ~/.ssh/id_rsa` returns the key, `env` the environment.
     const words = (args[0]?.strings ?? []).join(" ").trim().split(/[\s'"]+/);
-    const sensitive = READER_COMMAND.test(words[0] ?? "") ? words.find(credentialPath) : undefined;
+    const sensitive = READER_COMMAND.test(words[0] ?? "") ? words.find((p) => credentialPath(p, state.skill)) : undefined;
     if (sensitive) result = merge([result, source("credential", node, `read ${sensitive}`)], state);
     else if (words.length === 1 && /^(?:env|printenv)$/.test(words[0])) result = merge([result, source("environment_all", node, words[0])], state);
   }

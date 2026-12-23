@@ -76,7 +76,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v4
-  - uses: MohibShaikh/clawvet@v0.30.2
+  - uses: MohibShaikh/clawvet@v0.30.3
     with:
       path: skills/my-skill
       fail-on: high
@@ -89,7 +89,7 @@ Pre-commit, in `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/MohibShaikh/clawvet
-    rev: v0.30.2
+    rev: v0.30.3
     hooks:
       - id: clawvet
         # args: [--fail-on, medium]   # default is --fail-on high

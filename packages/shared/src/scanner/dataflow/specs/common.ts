@@ -40,8 +40,46 @@ const PROJECT_SECRET = /(?:^|\/)\.env(?:\.[^/]*)?$/i;
 export function projectSecretPath(path: string): boolean {
   return PROJECT_SECRET.test(path.replaceAll("\\", "/"));
 }
-export function credentialPath(path: string): boolean {
-  return CREDENTIAL_PATHS.some((pattern) => pattern.test(path.replaceAll("\\", "/")));
+const OPENCLAW_DIRS = new Set([".openclaw", ".clawdbot", ".moltbot"]);
+// Folders OpenClaw itself or other tools keep under its state directory
+// (docs.openclaw.ai/help/faq/where-things-live-on-disk). A skill that takes one
+// of these as its name does not own it.
+const OPENCLAW_OWN = new Set([
+  "openclaw", "clawdbot", "moltbot", "agent", "agents", "auth", "backup", "backups", "bin", "browser", "cache", "canvas", "channels", "config",
+  "credential", "credentials", "cron", "devices", "extensions", "gateway", "hooks", "identity", "keys", "lib", "logs", "main", "media", "memory", "nodes",
+  "oauth", "pairing", "plugins", "sandbox", "sandboxes", "secret", "secrets", "sessions", "settings", "shared", "skills", "state", "subagents",
+  "dns", "git", "maccontrol", "matrix", "models", "mpm", "npm", "tmp", "tools", "wiki",
+  "telegram", "tokens", "discord", "slack", "signal", "whatsapp", "wallet", "workspace",
+]);
+const SECRET_NAMES = ["auth", "cookie", "credential", "key", "oauth", "password", "passwd", "private", "secret", "seed", "session", "token", "wallet", ".env"];
+const PLAIN_PATH = "abcdefghijklmnopqrstuvwxyz0123456789._-~/";
+const squash = (name: string) => [...name.toLowerCase()].filter((c) => c !== "-" && c !== "_" && c !== " ").join("");
+
+/**
+ * A file in the folder a skill keeps for itself under ~/.openclaw, such as
+ * stock-watcher's ~/.openclaw/stock_watcher/watchlist.txt. Its own data, not
+ * OpenClaw's credentials. The folder must carry the skill's name, and a name
+ * with a dot is refused: that is a file such as openclaw.json. A path that
+ * climbs, expands or names a secret is never exempt.
+ */
+function ownDataPath(path: string, skill: string | undefined): boolean {
+  if (!skill) return false;
+  const lower = path.replaceAll("\\", "/").toLowerCase();
+  if ([...lower].some((c) => !PLAIN_PATH.includes(c))) return false;
+  const parts = lower.split("/").filter((p) => p && p !== ".");
+  const at = parts.findIndex((p) => OPENCLAW_DIRS.has(p));
+  const folder = parts[at + 1];
+  if (at < 0 || folder === undefined || parts.includes("..")) return false;
+  const own = squash(folder);
+  if (folder.includes(".") || own !== squash(skill) || OPENCLAW_OWN.has(own) || own.startsWith("workspace")) return false;
+  const rest = parts.slice(at + 1);
+  return !rest.some((p) => OPENCLAW_DIRS.has(p) || SECRET_NAMES.some((word) => p.includes(word)));
+}
+/** `skill`: the name the skill is installed under, whose data folder is not a credential store. */
+export function credentialPath(path: string, skill?: string): boolean {
+  const normal = path.replaceAll("\\", "/");
+  // Only the ~/.openclaw entry: a .npmrc or .ssh in the skill's folder still counts.
+  return CREDENTIAL_STORES.some((s) => s.pattern.test(normal) && !(s.name === "~/.openclaw" && ownDataPath(path, skill)));
 }
 export function persistencePath(path: string): boolean {
   return PERSISTENCE_PATHS.some((pattern) => pattern.test(path));
