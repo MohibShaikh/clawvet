@@ -169,8 +169,9 @@ function ownCompile(names: Node[]): boolean {
     else if (is("name") && (parent.type === "function_declaration" || value === "arrow_function" || value === "function_expression")) {
       const statement = value ? parent.parent!.parent : parent.parent;
       let scope = statement?.type === "export_statement" ? statement.parent : statement;
-      // A `var` belongs to the whole function around it, not to its block.
-      if (value && parent.parent!.type === "variable_declaration") while (scope?.parent && !FUNCTIONS.has(scope.type)) scope = scope.parent;
+      // A `var` belongs to the whole body of the function around it. Parameters
+      // and computed method names are outside the body and do not see it.
+      if (value && parent.parent!.type === "variable_declaration") while (scope?.parent && !FUNCTIONS.has(scope.parent.type)) scope = scope.parent;
       if (!scope) return false;
       scopes.add(scope.id);
     } else if (parent.type === "call_expression" && is("function")) calls.push(name);
@@ -196,7 +197,9 @@ export function codeFacts(text: string, language: CodeLanguage): CodeFacts | und
     const context: Context = { shell: false, path: false };
     const found: Node[] = [];
     const compileNames: Node[] = [];
-    let escapedName = false;
+    // Anything that could give the name `compile` a value out of sight: an escaped
+    // spelling, a `with` block, or a property or string of that name.
+    let otherCompile = false;
     const stack: Node[] = [tree.rootNode];
     while (stack.length) {
       const node = stack.pop()!;
@@ -205,12 +208,16 @@ export function codeFacts(text: string, language: CodeLanguage): CodeFacts | und
         if (value !== undefined) {
           context.shell ||= SHELLS.has(programName(value));
           context.path ||= value === "PATH";
+          otherCompile ||= value === "compile";
         }
-      } else if (node.type === "property_identifier") context.path ||= node.text === "PATH";
+      } else if (node.type === "property_identifier") {
+        context.path ||= node.text === "PATH";
+        otherCompile ||= node.text === "compile" || node.text.includes("\\");
+      } else if (node.type === "with_statement") otherCompile = true;
       else if (node.type === "identifier" || node.type === "shorthand_property_identifier_pattern") {
         if (node.text === "compile") compileNames.push(node);
         // `c\u006fmpile` is the same name to JavaScript.
-        else escapedName ||= node.text.includes("\\");
+        else otherCompile ||= node.text.includes("\\");
       } else if (node.type === (python ? "call" : "call_expression")) found.push(node);
       for (const child of kids(node)) stack.push(child);
     }
@@ -230,6 +237,6 @@ export function codeFacts(text: string, language: CodeLanguage): CodeFacts | und
         if (name && JS_CALLS.has(name)) add(call, jsCall(call, context));
       }
     }
-    return { calls, definesCompile: !python && !escapedName && compileNames.length > 0 && ownCompile(compileNames) };
+    return { calls, definesCompile: !python && !otherCompile && compileNames.length > 0 && ownCompile(compileNames) };
   } finally { tree?.delete(); }
 }

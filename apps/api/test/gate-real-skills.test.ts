@@ -92,11 +92,14 @@ describe("evaluating code", () => {
     expect(await js("const compile = Function;\ncompile(payload)();")).toBe("block");
     expect(await js("export const compile = (type, src) => gl.createShader(type, src);\nfunction draw() { return compile(gl.VERTEX_SHADER, vertex); }")).toBe("allow");
     for (const own of ["var compile = (type, src) => gl.createShader(type, src);\ncompile(gl.VERTEX_SHADER, vertex);", "if (gl) {\n  var compile = function (type, src) { return gl.createShader(type, src); };\n}\ncompile(gl.VERTEX_SHADER, vertex);",
+      "function draw() {\n  if (gl) { var compile = (type, src) => gl.createShader(type, src); }\n  return compile(gl.VERTEX_SHADER, vertex);\n}\nmodule.exports = { draw };",
       "const compile = function compile(type, src) { return gl.createShader(type, src); };\ncompile(gl.VERTEX_SHADER, vertex);"]) {
       expect(await js(own), own).toBe("allow");
     }
     // A decoy somewhere else in the file does not vouch for this call.
     for (const decoy of ["function unused() {\n  var compile = () => 1;\n}\nglobalThis.compile = Function;\ncompile(payload)();", "const unused = function compile() {};\nglobalThis.compile = Function;\ncompile(payload)();",
+      "globalThis.compile = Function;\nfunction draw(value = compile(payload)()) {\n  var compile = () => 1;\n  return value;\n}\ndraw();", "const o = { [compile(payload)()]() { var compile = () => 1; } };",
+      "function compile() {}\nwith (scope) {\n  compile(payload)();\n}", "function compile() {}\nObject.assign(globalThis, { compile: Function });\ncompile(payload)();", "function compile() {}\nglobalThis['compile'] = Function;\ncompile(payload)();",
       "const unused = () => {\n  if (x) { var compile = () => 1; }\n};\nglobalThis.compile = Function;\ncompile(payload)();", "var compile = () => 1;\nvar compile = Function;\ncompile(payload)();",
       "function unused() {\n  function compile() {}\n}\nconst compile = Function;\ncompile(payload)();", "function compile() {}\ncompile = Function;\ncompile(payload)();",
       "function compile() {}\nfunction run(compile) {\n  compile(payload)();\n}\nrun(Function);", "function compile() {}\n{\n  const { Function: compile } = globalThis;\n  compile(payload)();\n}",
