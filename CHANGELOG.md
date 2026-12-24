@@ -4,27 +4,23 @@
 
 **AI judge (`--semantic`)**
 
-- `--semantic` has a new default judge. The old one asked the model for one
-  overall opinion, and most of its false alarms were remarks about sloppy code.
-  The new one stops an install only for hostile behaviour. Other concerns are
-  notes, unless the scanner alone would have blocked the skill, and then ClawVet
-  asks. Set `CLAWVET_SEMANTIC_MODE=v2` to go back.
-- Measured with Claude Haiku 5.5. It stopped 120 of 120 malicious skills that
-  were not used for tuning (118 blocked, 2 asked), against 119 for 0.30.3. On 96
-  published skills picked at random and never looked at before, it interrupted 20
-  and blocked 9 of those. The 0.30.3 scanner without a judge interrupts 28 of the
-  same 96 and blocks 19. One published skill in five is still too many to stop.
-  Eight of the 20 are skills too long to read in full.
+- On 200 skills from sources we did not tune on, half of them malicious, the gate
+  with `--semantic` and Claude Haiku 5.5 stopped 93 of 100 malicious skills and 16
+  of 100 safe ones. The offline scan alone stopped 47 and 9. The judge works as it
+  did in 0.30.3, and now reads long skills in parts.
+- `CLAWVET_SEMANTIC_MODE=narrow` picks a new judge that stops an install only for
+  hostile behaviour. It asks less and misses more. On the same 200 it stopped 69
+  malicious skills and 5 safe ones.
+- With the narrow judge, ClawVet asks about some things whatever the model says: a
+  file that names SSH or cloud keys and also sends data out, changes to your
+  agent's global settings or memory, a skill that updates itself, instructions to
+  follow a web page that can change later, and a skill too long to read in full.
+  It also reads text files that nothing in the skill mentions.
 - Without `--semantic`, disguised attacks mostly get through. A review wrote 35
   attacks that pose as ordinary features such as backup or sync. The scanner alone
-  allowed 26 of them. With the judge, 1 was allowed.
-- ClawVet asks about some things whatever the model says: a file that names SSH
-  or cloud keys and also sends data out, changes to your agent's global settings
-  or memory, a skill that updates itself, instructions to follow a web page that
-  can change later, and a skill too long to read in full.
+  allowed 26 of them. With `--semantic`, 3 were allowed. With the narrow judge, 1.
 - The judge reads skills of up to about 580,000 characters in parts. It used to
-  read the first 60,000. It also reads text files that nothing in the skill
-  mentions.
+  read the first 60,000.
 - A reply that cannot be read is asked for once more.
 - `clawvet gate --print-config --semantic` now gives the judge 25 seconds. The
   slowest of 247 replies took 21. If you use the judge with OpenClaw, print the

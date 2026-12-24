@@ -25,7 +25,7 @@ export interface SemanticConfig {
   runs?: number;
   maxChars?: number;
   cache?: boolean;
-  /** "narrow" (default: only hostile behaviour stops an install), "v2" (one overall verdict, the default until 0.30.3) or "contract" (two-stage, experimental). */
+  /** "v2" (default: one overall verdict), "narrow" (only hostile behaviour stops an install: fewer questions, but it misses more attacks, see docs/benchmarks.md) or "contract" (two-stage, experimental). */
   mode?: "v2" | "narrow" | "contract";
   /** Stage C: settle what no judgment could change offline, before invoking the LLM. */
   cascade?: boolean;
@@ -62,7 +62,7 @@ export function resolveSemanticConfig(
   // An exported-but-empty variable means unset, as in most shells' configs.
   env = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
   const provider = overrides.provider ?? env.CLAWVET_LLM_PROVIDER ?? (env.OPENAI_API_KEY && !env.ANTHROPIC_API_KEY ? "openai" : "anthropic");
-  const mode = (overrides.mode ?? env.CLAWVET_SEMANTIC_MODE ?? "narrow") as NonNullable<SemanticConfig["mode"]>;
+  const mode = (overrides.mode ?? env.CLAWVET_SEMANTIC_MODE ?? "v2") as NonNullable<SemanticConfig["mode"]>;
   const config: SemanticConfig = {
     provider: provider as SemanticConfig["provider"],
     model: overrides.model ?? env.CLAWVET_LLM_MODEL ?? (provider === "anthropic" ? "claude-haiku-5-5" : ""),
