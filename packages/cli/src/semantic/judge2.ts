@@ -325,8 +325,11 @@ export function combineJudgmentsV2(judgments: JudgmentV2[]): JudgmentV2 {
       }
     }
   }
+  // The narrow judge's low findings are notes. They must not push a reason to
+  // stop off the end of the list.
+  const note = (e: { finding: Finding }) => Number(!!narrow.narrow && e.finding.severity === "low");
   const findings = [...grouped.values()]
-    .sort((a, b) => b.count - a.count || b.maxRank - a.maxRank)
+    .sort((a, b) => note(a) - note(b) || b.count - a.count || b.maxRank - a.maxRank)
     .slice(0, 10)
     .map((e) => ({ ...e.finding, confidence }));
   return { verdict, confidence, findings, reviews, grounded: backing(findings, !!narrow.narrow), offered, ...narrow };

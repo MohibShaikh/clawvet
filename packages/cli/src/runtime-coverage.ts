@@ -374,6 +374,8 @@ function onlyNpmImport(text: string): boolean {
   const quote = line[line.length - 1];
   if (!line.startsWith("import ") || (quote !== '"' && quote !== "'")) return false;
   const open = line.indexOf(quote), address = line.slice(open + 1, -1), before = line.slice(0, open);
+  // The address has to end at the last quote: `import "a?"; import "b"` is two.
+  for (const char of address) if ("\"'`\\; \t".includes(char)) return false;
   for (const char of before) if (!((char >= "a" && char <= "z") || (char >= "A" && char <= "Z") || (char >= "0" && char <= "9") || " _$*{},".includes(char))) return false;
   return (before.endsWith(" from ") || before === "import ") && isNpmCdn(address);
 }
@@ -864,7 +866,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           add(lineNumber, "remote-module");
         }
       }
-      for (const call of text.matchAll(PROCESS_CALLS)) {
+      const processCalls = [...text.matchAll(PROCESS_CALLS)];
+      for (const call of processCalls) {
         const isPySubprocess = /^(?:subprocess\.|Popen\b)/.test(call[0]);
         if (isPySubprocess) {
           const context = [text, ...lines.slice(index + 1, index + 8)].join("\n");
@@ -879,7 +882,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         const parsed = at?.facts.calls.get(at.line);
         // A call on this line that the parse did not account for, such as an
         // os.system after a harmless one, is vouched for by nothing.
-        add(lineNumber, PROCESS_RULE[parsed && parsed.count === (text.match(PROCESS_CALLS)?.length ?? 0) ? parsed.kind : "opaque"]);
+        add(lineNumber, PROCESS_RULE[parsed && parsed.count === processCalls.length ? parsed.kind : "opaque"]);
       }
       if (aliases.names.some((name) => callsName(text, name)) || aliases.calls.some((call) => callsName(text, call))) {
         add(lineNumber, "process");

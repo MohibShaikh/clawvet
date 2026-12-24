@@ -185,6 +185,11 @@ describe("well-known sites", () => {
     for (const second of ['import b from "https://example.invalid/b.js";', 'import "https:/example.invalid/b.js";', 'import "\\\\x68ttps://example.invalid/b.js";', 'import "DATA:text/javascript,x";']) {
       expect(await gate({ "SKILL.md": fenced(`import a from "https://unpkg.com/a"; ${second}`, "js") }), second).toBe("block");
     }
+    // The first address has a query, so a careless parse reads the second import as part of it.
+    for (const line of ['import "https://unpkg.com/a?"; import "data:text/javascript,x";', "import 'https://unpkg.com/a?'; import 'data:text/javascript,x';", 'import "https://unpkg.com/a#";import "data:text/javascript,x"']) {
+      expect(await gate({ "SKILL.md": fenced(line, "js") }), line).toBe("block");
+    }
+    expect(await page("https://unpkg.com/three@0.170.0?module")).toBe("allow");
   });
 
   it("trusts the Hugging Face installer, not the rest of the site", async () => {

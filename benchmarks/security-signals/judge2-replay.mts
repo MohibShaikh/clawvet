@@ -4,7 +4,7 @@
 // JUDGE=narrow does both for the narrow judge instead of v2.
 // Reads files only. Run both modes inside the no-network sandbox.
 // Usage: npx tsx judge2-replay.mts capture|replay <skills dir> <out dir>
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { prepareShellFacts, scanSkill } from "@clawvet/shared";
@@ -48,8 +48,10 @@ for (const id of readdirSync(dir).sort()) {
   // A reply answers the prompt it was asked with. One left from another judge
   // is no reply. ANY_PROMPT=1
   // scores saved replies against changed rules, when the question barely moved.
-  const answers = (r: string, part: (typeof parts)[number]) => existsSync(r) &&
-    (!!process.env.ANY_PROMPT || JSON.parse(readFileSync(r, "utf8")).key === key(build(part.content, truncated, part.evidence)));
+  // Neither is one cut short while it was written.
+  const saved = (r: string) => { try { return JSON.parse(readFileSync(r, "utf8")); } catch { return undefined; } };
+  const answers = (r: string, part: (typeof parts)[number]) => { const reply = saved(r);
+    return !!reply && (!!process.env.ANY_PROMPT || reply.key === key(build(part.content, truncated, part.evidence))); };
   if (replies.every((r, i) => answers(r, parts[i]))) {
     try { judgment = combineParts(parts.map((part, i) => parse(JSON.parse(readFileSync(replies[i], "utf8")).text, part.content, part.evidence, undefined, content)), parts); }
     catch (err) { error = String(err).slice(0, 120); }
