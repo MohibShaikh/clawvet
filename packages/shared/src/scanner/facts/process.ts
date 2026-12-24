@@ -151,6 +151,7 @@ function jsCall(call: Node, context: Context): ProcessKind {
 
 // Where the name `compile` may appear without giving it another meaning.
 const NAME_USES = new Set(["arguments", "export_specifier", "return_statement"]);
+const FUNCTIONS = new Set(["function_declaration", "function_expression", "arrow_function", "method_definition", "generator_function", "generator_function_declaration", "class_static_block"]);
 /**
  * Whether each `compile(...)` reaches a function of that name written out here.
  * A decoy in some other scope, or a second meaning such as `compile = Function`,
@@ -162,10 +163,14 @@ function ownCompile(names: Node[]): boolean {
     const parent = name.parent;
     if (!parent) return false;
     const is = (field: string) => parent.childForFieldName(field)?.id === name.id;
-    const value = parent.type === "variable_declarator" && parent.parent?.type === "lexical_declaration" ? parent.childForFieldName("value")?.type : undefined;
-    if (is("name") && (parent.type === "function_declaration" || value === "arrow_function" || value === "function_expression")) {
+    const value = parent.type === "variable_declarator" ? parent.childForFieldName("value")?.type : undefined;
+    // `function compile() {}` used as a value has that name only inside itself.
+    if (is("name") && parent.type === "function_expression") scopes.add(parent.id);
+    else if (is("name") && (parent.type === "function_declaration" || value === "arrow_function" || value === "function_expression")) {
       const statement = value ? parent.parent!.parent : parent.parent;
-      const scope = statement?.type === "export_statement" ? statement.parent : statement;
+      let scope = statement?.type === "export_statement" ? statement.parent : statement;
+      // A `var` belongs to the whole function around it, not to its block.
+      if (value && parent.parent!.type === "variable_declaration") while (scope?.parent && !FUNCTIONS.has(scope.type)) scope = scope.parent;
       if (!scope) return false;
       scopes.add(scope.id);
     } else if (parent.type === "call_expression" && is("function")) calls.push(name);
