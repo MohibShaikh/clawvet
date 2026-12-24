@@ -131,9 +131,9 @@ function targetValue(rule: Omit<CallRule, "names">, args: Value[], receiver: Val
 }
 function urlArgument(node: IRNode, rule: Omit<CallRule, "names">, args: Value[], values: Value[]): Value {
   const given = node.args ?? [], at = rule.urlPosition ?? 0;
-  const url = given.find((a) => a.name === "url") ?? given.find((a) => a.name === "baseURL");
+  const url = given.find((a) => a.name === "url");
   // A JavaScript options object arrives as named arguments, so the first may be its headers or body.
-  return (url ? values[url.value] : given[at]?.name ? undefined : args[at]) ?? EMPTY;
+  return (url ? values[url.value] : given[at]?.name !== undefined ? undefined : args[at]) ?? EMPTY;
 }
 function callArguments(node: IRNode, values: Value[]): Value[] {
   return (node.args ?? []).map((a) => values[a.value] ?? EMPTY);
@@ -462,7 +462,8 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   for (const event of events) {
     if (event.kind === "network") {
       const credential = event.data.traces.find((t) => t.kind === "credential");
-      const other = event.data.traces.find((t) => ["environment", "environment_all", "clipboard", "file", "walk"].includes(t.kind));
+      // The report shows one source, so show the worst, whichever order the code lists them in.
+      const other = event.data.traces.find((t) => ["environment_all", "clipboard", "file", "walk"].includes(t.kind)) ?? event.data.traces.find((t) => t.kind === "environment");
       const trace = credential ?? other;
       if (trace) {
         // One named secret reaching the network is how API clients authenticate:

