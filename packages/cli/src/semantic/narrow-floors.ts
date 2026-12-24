@@ -39,8 +39,8 @@ function pageLink(lower: string): boolean {
     while (address && ".,;:".includes(address[address.length - 1])) address = address.slice(0, -1);
     // The name of the site, up to the slash, as written: https only, no user@ part.
     // steps.md?raw=1 and steps.md#top are the page steps.md.
-    const page = address.split("?")[0].split("#")[0];
-    if ([address, page].some((name) => name.endsWith(".md") || name.endsWith(".txt")) && !(lower.slice(0, at).endsWith("https") && isVendorDocs(`https://${address}`))) return true;
+    const sent = address.split("#")[0], page = sent.split("?")[0];
+    if ([address, sent, page].some((name) => name.endsWith(".md") || name.endsWith(".txt")) && !(lower.slice(0, at).endsWith("https") && isVendorDocs(`https://${address}`))) return true;
   }
   return false;
 }
