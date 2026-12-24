@@ -75,21 +75,31 @@ function ownDataPath(path: string, skill: string | undefined): boolean {
   const rest = parts.slice(at + 1);
   return !rest.some((p) => OPENCLAW_DIRS.has(p) || SECRET_NAMES.some((word) => p.includes(word)));
 }
+/** Whether a path is a git hook (excluding inactive *.sample templates). */
+export function isGitHookPath(path: string): boolean {
+  const normal = path.replaceAll("\\", "/").toLowerCase();
+  if (normal.endsWith(".sample")) return false;
+  return normal.includes("/.git/hooks/") || normal.startsWith(".git/hooks/");
+}
+const EXTRA_CREDENTIAL_ENDINGS = ["/.git/config", "/.gitconfig", "/.claude/mcp.json", "/.cursor/mcp.json", "/.config/claw/mcp.json", "/.vscode/mcp.json"];
+const EXTRA_CREDENTIAL_EXACT = new Set([".git/config", ".gitconfig"]);
 /** `skill`: the name the skill is installed under, whose data folder is not a credential store. */
 export function credentialPath(path: string, skill?: string): boolean {
   const normal = path.replaceAll("\\", "/");
+  const low = normal.toLowerCase();
+  if (EXTRA_CREDENTIAL_EXACT.has(low) || EXTRA_CREDENTIAL_ENDINGS.some((end) => low.endsWith(end))) return true;
   // Only the ~/.openclaw entry: a .npmrc or .ssh in the skill's folder still counts.
   return CREDENTIAL_STORES.some((s) => s.pattern.test(normal) && !(s.name === "~/.openclaw" && ownDataPath(path, skill)));
 }
 export function persistencePath(path: string): boolean {
-  return PERSISTENCE_PATHS.some((pattern) => pattern.test(path));
+  return isGitHookPath(path) || PERSISTENCE_PATHS.some((pattern) => pattern.test(path));
 }
 export const TRANSFER_COMMAND = /(?:^|[\s/|;&])(?:curl|wget|nc|ncat|scp|ssh)(?:\s|$)/;
 
 // Effects a finding cannot exist without: a sink, or the only producers of the
 // data an execution sink reports (a response, a decode). Rules with a resultApi
 // are the constructors whose receivers those sinks are called on.
-const NEEDED: CallEffect[] = ["network", "dns", "command", "write", "mutate", "open", "network_read", "decode"];
+const NEEDED: CallEffect[] = ["network", "dns", "command", "write", "mutate", "permit", "open", "network_read", "decode"];
 
 /**
  * The first name of every API a rule can match: `fs` for `^fs\.writeFile$`,
@@ -139,7 +149,7 @@ export function sinkHint(specs: LanguageSpecs): RegExp | undefined {
   const roots = new Set<string>();
   for (const rule of specs.calls) {
     if (!rule.resultApi && !rule.effects.some((effect) => NEEDED.includes(effect))) continue;
-    const found = ruleRoots(rule.names);
+    const found = "roots" in rule.names ? rule.names.roots : ruleRoots(rule.names);
     if (!found) return undefined;
     for (const root of found) roots.add(root);
   }

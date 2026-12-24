@@ -61,6 +61,8 @@ export interface CommandFact {
   stdin?: Stdin;
   /** Files the command's output is redirected into: `> f`, `>> f`, `&> f`. */
   writes?: Word[];
+  /** Those of `writes` that are only added to: `>> f`. */
+  appends?: Word[];
   /** Every redirect destination word, `>& /dev/tcp/...` and `< f` included. */
   redirects?: Word[];
   /** Which pipeline and which stage of it, counting from 0. */
@@ -266,6 +268,7 @@ interface Context {
   /** For the command this node is, not for commands below it. */
   stdin?: Stdin;
   writes?: Word[];
+  appends?: Word[];
   redirects?: Word[];
   pipeline?: { id: number; stage: number };
   inside?: { id: number; kind: string };
@@ -279,7 +282,7 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
   const { scope, background } = ctx;
   const where = { ...(ctx.pipeline ? { pipeline: ctx.pipeline } : {}), ...(ctx.inside ? { inside: ctx.inside } : {}) };
   // Output redirected for a group (`{ a; b; } > f`) is the output of every command in it.
-  const below: Context = { scope, background, ...where, ...(ctx.writes ? { writes: ctx.writes } : {}) };
+  const below: Context = { scope, background, ...where, ...(ctx.writes ? { writes: ctx.writes } : {}), ...(ctx.appends ? { appends: ctx.appends } : {}) };
   switch (node.type) {
     case "command": {
       const nameNode = node.childForFieldName("name");
@@ -289,7 +292,7 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
       const here = named.find((c) => c.type === "herestring_redirect");
       const content = here?.namedChildren.find((c) => c && c.type !== "file_descriptor");
       const input: Stdin | undefined = here ? { kind: "herestring", ...(content ? { text: wordOf(content) } : {}) } : ctx.stdin;
-      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, ...(input ? { stdin: input } : {}), ...(ctx.writes ? { writes: ctx.writes } : {}), ...(ctx.redirects ? { redirects: ctx.redirects } : {}), ...where, scope, line });
+      facts.commands.push({ ...(nameNode ? { name: wordOf(nameNode.namedChildren[0] ?? nameNode) } : {}), args, assignments, background, ...(input ? { stdin: input } : {}), ...(ctx.writes ? { writes: ctx.writes } : {}), ...(ctx.appends ? { appends: ctx.appends } : {}), ...(ctx.redirects ? { redirects: ctx.redirects } : {}), ...where, scope, line });
       break;
     }
     case "declaration_command": {
@@ -328,6 +331,7 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
       // the files its output goes to. `2>` and `>&` move a stream, not a file.
       let input = ctx.stdin;
       const writes: Word[] = [];
+      const appends: Word[] = [];
       const redirects: Word[] = [];
       for (const r of named) {
         if (r.type === "file_redirect") {
@@ -336,7 +340,11 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
           const dest = r.childForFieldName("destination");
           if (dest) redirects.push(wordOf(dest));
           // Any descriptor: `2> f` and `3>> f` write to f too. `>&` moves a stream.
-          if (dest && descriptor !== "" && (op === ">" || op === ">>" || op === ">|" || op === "&>" || op === "&>>" || op === "<>")) writes.push(wordOf(dest));
+          if (dest && descriptor !== "" && (op === ">" || op === ">>" || op === ">|" || op === "&>" || op === "&>>" || op === "<>")) {
+            const word = wordOf(dest);
+            writes.push(word);
+            if (op === ">>" || op === "&>>") appends.push(word);
+          }
         }
         if (r.type === "heredoc_redirect") input = { kind: "heredoc", text: heredocText(r) };
         else if (r.type === "herestring_redirect") {
@@ -345,9 +353,11 @@ function visit(node: Node, ctx: Context, depth: number, facts: ShellFacts): void
         }
       }
       const body = node.childForFieldName("body");
+      // "> file" on its own runs nothing and empties the file.
+      if (!body && writes.length) facts.commands.push({ args: [], assignments: [], background: ctx.background, writes, ...(appends.length ? { appends } : {}), redirects, scope: ctx.scope, line: node.startPosition.row });
       for (const child of node.children) {
         if (!child) continue;
-        visit(child, child.id === body?.id ? { ...below, ...(input ? { stdin: input } : {}), ...(writes.length ? { writes } : {}), ...(redirects.length ? { redirects } : {}) } : below, depth + 1, facts);
+        visit(child, child.id === body?.id ? { ...below, ...(input ? { stdin: input } : {}), ...(writes.length ? { writes } : {}), ...(appends.length ? { appends } : {}), ...(redirects.length ? { redirects } : {}) } : below, depth + 1, facts);
       }
       return;
     }

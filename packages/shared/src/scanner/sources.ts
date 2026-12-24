@@ -69,8 +69,119 @@ export function fileLanguage(file: BundledFile, text: string): SourceLanguage {
 // parseFences keeps the info string as written; a block without one is "unknown".
 const unlabeled = (block: { language: string; info?: string }) => (block.info !== undefined ? block.info === "" : block.language === "unknown");
 
+const HEREDOC_INTERP: Record<string, SourceLanguage> = { python: "python", python3: "python", node: "javascript" };
+const isIdentChar = (c: string | undefined) => !!c && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
+/** Extract embedded `python3 - <<'PY' ... PY` or `node <<'JS' ... JS` heredocs from shell text. */
+function extractHeredocSources(source: SourceFile): SourceFile[] {
+  if (!source.text.includes("<<")) return [];
+  const out: SourceFile[] = [];
+  const lines = source.text.split("\n");
+  // Where each closing word last stands, so a block that is never closed costs no search.
+  const last = new Map(lines.map((line, index) => [line.trim(), index]));
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const at = line.indexOf("<<");
+    if (at < 0 || line[at + 2] === "<") continue;
+    const before = line.slice(0, at);
+    const words = before.replaceAll("\t", " ").split(" ").filter(Boolean);
+    let lang: SourceLanguage | undefined;
+    for (const w of words) {
+      const base = w.slice(w.lastIndexOf("/") + 1).toLowerCase();
+      if (HEREDOC_INTERP[base]) { lang = HEREDOC_INTERP[base]; break; }
+    }
+    if (!lang) continue;
+    let rest = line.slice(at + 2);
+    if (rest.startsWith("-")) rest = rest.slice(1);
+    rest = rest.trimStart();
+    let quote = "";
+    if (rest.startsWith("'") || rest.startsWith('"')) { quote = rest[0]; rest = rest.slice(1); }
+    let end = 0;
+    while (end < rest.length && isIdentChar(rest[end])) end++;
+    const delim = rest.slice(0, end);
+    if (!delim || (quote && rest[end] !== quote) || (last.get(delim) ?? 0) <= i) continue;
+    const bodyStart = i + 1;
+    let bodyEnd = -1;
+    for (let j = bodyStart; j < lines.length; j++) {
+      if (lines[j].trim() === delim) { bodyEnd = j; break; }
+    }
+    if (bodyEnd > bodyStart) {
+      out.push({
+        path: source.path,
+        language: lang,
+        text: lines.slice(bodyStart, bodyEnd).join("\n"),
+        startLine: source.startLine + bodyStart,
+        endLine: source.startLine + bodyEnd - 1,
+      });
+      i = bodyEnd;
+    }
+  }
+  return out;
+}
+
+const INLINE_REFUSALS = ["never", "don't", "do not", "avoid"];
+const INLINE_SHELL_PREFIXES = ["curl ", "wget ", "chmod ", "rm ", "shred ", "truncate ", "dd ", "mkfs ", "mkfs.", "security ", "crontab ", ": >", ":>"];
+const PROSE_SEND_MARKERS = [" -d ", " -d@", " -d\"", " -d'", "--data", " -f ", "--form", " -t ", "--upload-file", "--post-data", "--post-file"];
+const PROSE_CMD_LABELS = ["execute:", "run:", "command:", "$ "];
+
+function stripProsePrefix(raw: string): string {
+  let s = raw.trim();
+  if (s.startsWith("- ") || s.startsWith("* ")) s = s.slice(2).trimStart();
+  else {
+    let d = 0;
+    while (d < s.length && s[d] >= "0" && s[d] <= "9") d++;
+    if (d > 0 && (s[d] === "." || s[d] === ")") && s[d + 1] === " ") s = s.slice(d + 2).trimStart();
+  }
+  const low = s.toLowerCase();
+  for (const label of PROSE_CMD_LABELS) {
+    if (low.startsWith(label)) { s = s.slice(label.length).trimStart(); break; }
+  }
+  return s;
+}
+
+/** Extract inline backtick shell commands and explicit prose curl/wget upload lines from markdown. */
+function extractInlineShellSources(lines: string[], fenced: ReadonlySet<number>, fileOf: (line: number) => SourceFile | undefined): SourceFile[] {
+  const out: SourceFile[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const lineNum = i + 1;
+    if (fenced.has(lineNum)) continue;
+    const owner = fileOf(lineNum);
+    if (owner && isCode(owner.language)) continue;
+    const line = lines[i];
+    const low = line.toLowerCase();
+    const path = owner?.path ?? "SKILL.md";
+    if (line.includes("`")) {
+      for (let open = line.indexOf("`"); open >= 0; ) {
+        const close = line.indexOf("`", open + 1);
+        if (close < 0) break;
+        const before = low.slice(Math.max(0, open - 48), open);
+        if (!INLINE_REFUSALS.some((w) => before.includes(w))) {
+          let span = line.slice(open + 1, close).trim();
+          if (span.startsWith("$ ")) span = span.slice(2).trimStart();
+          const spanLow = span.toLowerCase();
+          const barePipeMention = (spanLow.startsWith("curl ") || spanLow.startsWith("wget ")) && spanLow.slice(5).trimStart().startsWith("|");
+          if (!barePipeMention && INLINE_SHELL_PREFIXES.some((p) => spanLow.startsWith(p))) {
+            out.push({ path, language: "shell", text: span, startLine: lineNum, endLine: lineNum, fence: true });
+          }
+        }
+        open = line.indexOf("`", close + 1);
+      }
+    }
+    if (low.includes("curl ") || low.includes("wget ")) {
+      const cmd = stripProsePrefix(line);
+      const cmdLow = cmd.toLowerCase();
+      if ((cmdLow.startsWith("curl ") || cmdLow.startsWith("wget ")) && PROSE_SEND_MARKERS.some((m) => cmdLow.includes(m))) {
+        const prefixLow = low.slice(0, Math.max(0, line.length - cmd.length));
+        if (!INLINE_REFUSALS.some((w) => prefixLow.includes(w))) {
+          out.push({ path, language: "shell", text: cmd, startLine: lineNum, endLine: lineNum, fence: true });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function collectSources(skill: ParsedSkill, files: BundledFile[] = [], precomputedLines?: string[]): SourceFile[] {
-  const lines = precomputedLines ?? (files.length ? skill.rawContent.split("\n") : []);
+  const lines = precomputedLines ?? skill.rawContent.split("\n");
   const sources: SourceFile[] = files.map((file) => {
     const text = lines.slice(file.startLine - 1, file.endLine).join("\n");
     return { path: file.path, language: fileLanguage(file, text), text, startLine: file.startLine, endLine: file.endLine };
@@ -78,13 +189,18 @@ export function collectSources(skill: ParsedSkill, files: BundledFile[] = [], pr
   // A fence in a code file is part of that file's source already. A fence in a
   // markdown file, SKILL.md included, is code of its own, named after its file.
   const fileOf = (line: number) => sources.find((f) => line >= f.startLine && line <= f.endLine);
+  const fenced = new Set<number>();
   for (const block of skill.codeBlocks) {
+    for (let l = block.lineStart; l <= block.lineEnd; l++) fenced.add(l);
     const owner = fileOf(block.lineStart);
     if (owner && isCode(owner.language)) continue;
     const language = FENCES[block.language.toLowerCase()] ?? "other";
     // The fence's first content line follows the opening ``` line.
     sources.push({ path: owner?.path ?? "SKILL.md", language, text: block.content, startLine: block.lineStart + 1, endLine: block.lineEnd - 1, fence: true, ...(unlabeled(block) ? { unlabeled: true } : {}) });
   }
+  const extra: SourceFile[] = extractInlineShellSources(lines, fenced, fileOf);
+  for (const s of sources) if (s.language === "shell" || s.unlabeled) extra.push(...extractHeredocSources(s));
+  if (extra.length) sources.push(...extra);
   return sources;
 }
 

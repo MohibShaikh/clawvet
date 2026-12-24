@@ -99,6 +99,7 @@ export const RULES = {
   "fetch-and-run-package": { message: "Runs a package fetched at install time, outside local inspection coverage; review it before installing", strict: "ask", default: "quiet" },
   "install-from-url": { message: "Installs a package from a URL or archive, outside local inspection coverage; review it before installing", strict: "ask", default: "quiet" },
   "trusted-installer": { message: "Pipes a vendor installer into a shell; review it before installing", strict: "ask", default: "quiet" },
+  "example-import": { message: "Example code imports a file of your project, not of the skill", strict: "ask", default: "quiet" },
   "outside-document": { message: "Linked document is outside the skill; review it before installing", strict: "ask", default: "quiet" },
   // A raw text page is something an agent fetches and follows, and it can be
   // changed after this review. Ordinary documentation sites and GitHub pages

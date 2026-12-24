@@ -3,7 +3,7 @@ import type { Node as SyntaxNode } from "web-tree-sitter";
 
 export type ValueId = number;
 export type TaintKind = "credential" | "environment" | "environment_all" | "clipboard" | "walk" | "file" | "network" | "host" | "parameter";
-export type TaintFlag = "encoded" | "decoded" | "encrypted";
+export type TaintFlag = "encoded" | "decoded" | "encrypted" | "host_gap";
 export interface Argument { name?: string; value: ValueId }
 
 /** A bounded value graph per function, with phi nodes at control-flow joins. */
@@ -25,12 +25,18 @@ export interface IRNode {
 }
 /** Shared `loops` value for nodes outside any loop, so each node need not copy an empty array. */
 export const NO_LOOPS: readonly number[] = Object.freeze([]);
-export interface IRFunction { name: string; parameters: string[]; nodes: IRNode[]; returns: ValueId[] }
+export interface IRFunction { name: string; parameters: string[]; defaults?: (ValueId | undefined)[]; nodes: IRNode[]; returns: ValueId[] }
 export interface IRProgram { source: SourceFile; functions: IRFunction[]; module: IRFunction; globals?: Record<string, ValueId> }
 
-export type CallEffect = "aggregate" | "host" | "open" | "read" | "network" | "dns" | "walk" | "clipboard" | "environment" | "encode" | "decode" | "encrypt" | "execute" | "command" | "write" | "mutate" | "path" | "identity" | "request" | "network_read" | "join" | "format";
+export type CallEffect = "aggregate" | "host" | "open" | "read" | "network" | "dns" | "walk" | "clipboard" | "environment" | "encode" | "decode" | "encrypt" | "execute" | "command" | "write" | "mutate" | "permit" | "path" | "identity" | "request" | "network_read" | "join" | "format";
+/** Which API names a rule covers: a pattern, or `named` for exact ones, with the first name of each. */
+export type NameTest = RegExp | { test(name: string): boolean; roots: string[] };
+export function named(...names: string[]): NameTest {
+  const known = new Set(names);
+  return { test: (name) => known.has(name), roots: names.map((name) => name.split(".")[0]) };
+}
 export interface CallRule {
-  names: RegExp;
+  names: NameTest;
   effects: CallEffect[];
   /** Constructors expose a canonical receiver API to subsequent method calls. */
   resultApi?: string;

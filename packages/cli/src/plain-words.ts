@@ -80,6 +80,7 @@ const GAPS: Partial<Record<RuleId, string>> = {
   "downloaded-missing-script": "Runs a script it does not include, after downloading something",
   "escape": "Points to a file outside the skill",
   "decoy-path": "Points to a file that may not be the one in the skill",
+  "example-import": "Shows code that imports a file outside the skill",
   "outside-document": "Links to a document outside the skill",
   "process": "Runs a command it puts together while running",
   "known-program": "Starts another program",

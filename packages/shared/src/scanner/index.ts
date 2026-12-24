@@ -6,6 +6,7 @@ import { checkDependencies } from "./dependency-checker.js";
 import { detectTyposquats } from "./typosquat-detector.js";
 import { applyContext, onlyTrustedInstallers } from "./context-classifier.js";
 import { detectCoercion } from "./coercion.js";
+import { findLookalike, findTampering } from "./tampering.js";
 import { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
 import { getCached, setCached } from "./cache.js";
 import { codeLines, collectSources } from "./sources.js";
@@ -136,6 +137,8 @@ export async function scanSkill(
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
   allFindings.push(...analyzeDeobfuscatedStatic(normalized.length ? { ...deob, folded: [...deob.folded, ...normalized] } : deob, allFindings));
   allFindings.push(...detectCoercion(lines, code));
+  const place = (line: number) => files.find((f) => line >= f.startLine && line <= f.endLine)?.path ?? "SKILL.md";
+  allFindings.push(...findTampering(lines, code, place), ...findLookalike(lines, place));
   timer?.lap("staticAnalysis");
   allFindings.push(...validateMetadata(skill, files));
   timer?.lap("metadata");

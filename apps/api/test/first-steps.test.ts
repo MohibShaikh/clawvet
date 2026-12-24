@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withCommand } from "../../../packages/cli/src/bare-target.js";
@@ -34,6 +34,22 @@ describe("clawvet <target>", () => {
     }
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "p", openclaw: { extensions: ["./index.js"] } }));
     expect(withCommand([root], commands)).toEqual(["scan", root]);
+  });
+  it("checks a plugin bundle as one thing, and does not wait on a manifest that is a link", () => {
+    const root = temp();
+    skill(root, "one", "Formats dates.\n");
+    writeFileSync(join(root, "package.json"), "{}");
+    mkdirSync(join(root, "commands"));
+    expect(withCommand([root], commands)).toEqual(["audit", "--dir", root]);
+    mkdirSync(join(root, ".claude-plugin"));
+    writeFileSync(join(root, ".claude-plugin/plugin.json"), JSON.stringify({ name: "p", skills: "./one" }));
+    expect(withCommand([root], commands)).toEqual(["scan", root]);
+    rmSync(join(root, ".claude-plugin"), { recursive: true });
+    rmSync(join(root, "package.json"));
+    const manifest = join(temp(), "elsewhere.json");
+    writeFileSync(manifest, JSON.stringify({ openclaw: { extensions: ["./index.js"] } }));
+    symlinkSync(manifest, join(root, "package.json"));
+    expect(withCommand([root], commands)).toEqual(["audit", "--dir", root]);
   });
   it("downloads only for a web address or when told to", () => {
     expect(withCommand(["https://github.com/a/b"], commands)).toEqual(["scan", "https://github.com/a/b", "--remote"]);

@@ -65,6 +65,16 @@ class Lowerer {
     this.api.set(value, `${this.api.get(base) ?? ""}.${name}`);
     return value;
   }
+  private mutateContainer(id: ValueId, values: ValueId[]): void {
+    let cur: ValueId | undefined = id;
+    for (let hops = 0; cur !== undefined && hops < 8; hops++) {
+      const node: IRNode | undefined = this.fn.nodes[cur];
+      if (!node) break;
+      (node.mutations ??= []).push(...values);
+      if ((node.op === "index" || node.op === "attribute") && node.inputs[0] !== undefined) cur = node.inputs[0];
+      else break;
+    }
+  }
   private assign(target: Node | null, value: ValueId): void {
     if (!target) return;
     if (/^(?:identifier|shorthand_property_identifier_pattern)$/.test(target.type)) { this.bind(target.text, value); return; }
@@ -86,7 +96,7 @@ class Lowerer {
       const object = field(target, "object");
       if (object) {
         const base = this.expr(object);
-        (this.fn.nodes[base].mutations ??= []).push(value);
+        this.mutateContainer(base, [value]);
         const key = field(target, "property") ?? field(target, "index");
         if (key && (key.type !== "identifier" || target.type === "member_expression")) {
           const shape = this.shapes.get(base) ?? new Map<string, ValueId>();
@@ -316,7 +326,7 @@ class Lowerer {
     const result = this.add(node, "call", [target, ...args.map((arg) => arg.value), ...(receiver === undefined ? [] : [receiver])], { args, receiver });
     for (const rule of javascriptSpecs.calls) if (rule.names.test(name) && rule.resultApi) this.api.set(result, rule.resultApi);
     if (apis.write.test(name) && values.length > 1) this.files.set(this.fileKey(values[0]), values[1]);
-    if (receiver !== undefined && /\.(?:push|unshift|splice|set|add)$/.test(name)) (this.fn.nodes[receiver].mutations ??= []).push(...values);
+    if (receiver !== undefined && /\.(?:push|unshift|splice|set|add)$/.test(name)) this.mutateContainer(receiver, values);
     const callbackResults: ValueId[] = [];
     syntaxArgs.forEach((arg) => {
       if (!isFunction(arg)) return;
@@ -414,7 +424,7 @@ function compact(program: IRProgram, api: Map<IRFunction, Map<ValueId, string>>,
     calls.set(fn, entries); roots.set(fn, []);
     for (const { node, name } of entries) {
       // Sockets and their pipes carry no taint, but reverse-shell.ts follows them.
-      if (!name || name.startsWith(".") || name === "socket.pipe" || javascriptSpecs.calls.some((rule) => rule.resultApi === "socket" && rule.names.test(name)) || javascriptSpecs.calls.some((rule) => rule.names.test(name) && rule.effects.some((effect) => ["network", "dns", "execute", "command", "write", "mutate"].includes(effect)))) {
+      if (!name || name.startsWith(".") || name === "socket.pipe" || javascriptSpecs.calls.some((rule) => rule.resultApi === "socket" && rule.names.test(name)) || javascriptSpecs.calls.some((rule) => rule.names.test(name) && rule.effects.some((effect) => ["network", "dns", "execute", "command", "write", "mutate", "permit"].includes(effect)))) {
         roots.get(fn)!.push(node.id); effectful.add(fn.name);
       }
     }

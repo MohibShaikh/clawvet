@@ -1,4 +1,4 @@
-import type { LanguageSpecs } from "../ir.js";
+import { named, type LanguageSpecs } from "../ir.js";
 
 export const pythonSpecs: LanguageSpecs = {
   accesses: [{ names: /^os\.environ$/, source: "environment_all" }],
@@ -6,6 +6,8 @@ export const pythonSpecs: LanguageSpecs = {
     { names: /^(?:builtins\.)?(?:len|bool|isinstance|issubclass|callable|hasattr|hash|id|type|any|all)$|^os\.path\.(?:exists|isfile|isdir|getsize|getmtime)$/, effects: ["aggregate"] },
     { names: /^(?:builtins\.)?open$|^io\.open$/, effects: ["open"], resultApi: "file" },
     { names: /^pathlib\.(?:Path|PosixPath|WindowsPath)$/, effects: ["path"], resultApi: "pathlib.Path" },
+    { names: named("pathlib.Path.cwd"), effects: ["path"], resultApi: "pathlib.Path" },
+    { names: named("os.getcwd"), effects: ["path"] },
     { names: /^os\.path\.join$/, effects: ["path"], pathSeparator: "/" },
     { names: /^os\.path\.(?:expanduser|expandvars|abspath)$/, effects: ["path"] },
     { names: /^pathlib\.Path\.(?:expanduser|resolve|absolute|with_suffix|with_name)$/, effects: ["path"], pathReceiver: true, resultApi: "pathlib.Path" },
@@ -13,6 +15,9 @@ export const pythonSpecs: LanguageSpecs = {
     { names: /^(?:file|pathlib\.Path)\.(?:write|writelines|write_text|write_bytes)$/, effects: ["write"], target: "receiver" },
     { names: /^(?:os\.(?:remove|unlink|rename|replace)|shutil\.(?:move|rmtree))$/, effects: ["mutate"] },
     { names: /^pathlib\.Path\.(?:unlink|rename|replace)$/, effects: ["mutate"], target: "receiver" },
+    { names: named("os.truncate"), effects: ["mutate"] },
+    { names: named("os.chmod", "os.lchmod"), effects: ["permit"] },
+    { names: named("pathlib.Path.chmod"), effects: ["permit"], target: "receiver" },
     { names: /^(?:os\.(?:walk|listdir|scandir)|glob\.(?:glob|iglob)|pathlib\.Path\.(?:glob|rglob|iterdir))$/, effects: ["walk"] },
     { names: /^(?:os\.(?:getenv|environ\.get|environ\.__getitem__))$/, effects: ["environment"] },
     { names: /^(?:pyperclip\.paste|clipboard\.paste|tkinter\..*clipboard_get)$/, effects: ["clipboard"] },

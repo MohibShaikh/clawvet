@@ -25,6 +25,8 @@ export interface Outcome {
   minor: number;
 }
 export const OUTCOME_TITLES: Record<OutcomeLevel, string> = { attack: "Signs of an attack", review: "Review before installing", clear: "Nothing found" };
+/** The title of a review with nothing risky in it, only parts ClawVet could not follow (onlyUnchecked). */
+export const UNCHECKED_TITLE = "Could not check everything";
 
 // Code that is fetched and run, hidden, or built while running. The other gaps
 // say ClawVet could not follow something, and good skills have plenty of those.
@@ -42,6 +44,11 @@ const ATTACK_SHAPES: Partial<Record<RuleId, [what: string, check: string]>> = {
   "untrusted-package-source": ["Installs packages from a bare IP address", FETCHED],
   "eval": ["Runs code it builds while running", "Check where that code comes from."],
 };
+// Gaps that name something to read, not just a part ClawVet could not follow.
+const WORTH_READING = new Set<RuleId>(["remote-instructions", "plain-http-package-source", "compiled-python", "decoy-path", "changelog-command", "downloaded-missing-script"]);
+export const isRisky = (gap: AssemblyIssue) => Object.hasOwn(ATTACK_SHAPES, gap.rule);
+/** Whether these gaps only say that ClawVet could not follow something, which many good skills have. */
+export const onlyUnchecked = (gaps: AssemblyIssue[]) => gaps.length > 0 && !gaps.some((gap) => isRisky(gap) || WORTH_READING.has(gap.rule));
 const CHECKS: Record<string, string> = {
   credential_theft: "Check that it needs this, and where it sends what it reads.",
   data_exfiltration: "Check what it sends and who receives it.",
@@ -114,6 +121,7 @@ export function scanOutcome(result: Result): Outcome {
     return [{ file: plain(file?.path ?? "SKILL.md", 200), line: f.lineNumber - (file?.startLine ?? 1) + 1 }];
   };
   const items = new Map<string, OutcomeItem>();
+  const listed = new Set<string>();
   const add = (into: { places: Place[]; morePlaces: number }, places: Place[]) => {
     for (const p of places) {
       if (into.places.some((x) => x.file === p.file && x.line === p.line)) continue;
@@ -124,7 +132,11 @@ export function scanOutcome(result: Result): Outcome {
     let entry = items.get(what);
     if (!entry) items.set(what, entry = { what, check, severity, places: [], morePlaces: 0, ...(code && !sent ? { code: plain(code, 160) } : {}) });
     // Another check may have found the same thing first, without the site.
-    if (sent && !entry.code?.includes(plain(sent, 400))) entry.code = plain(entry.code ? `${entry.code}; ${sent}` : sent, 1000);
+    // Compared whole: two long sends can differ only in where they end up.
+    if (sent && !listed.has(`${what}\n${sent}`)) {
+      listed.add(`${what}\n${sent}`);
+      entry.code = plain(entry.code ? `${entry.code}; ${sent}` : sent, 1000);
+    }
     if (RANK[severity] < RANK[entry.severity]) entry.severity = severity;
     add(entry, places);
   };
@@ -166,5 +178,5 @@ export function scanOutcome(result: Result): Outcome {
   if (unsettled && !unread.size && result.summary && !items.size) unread.set("", { why: plain(result.summary, 300), places: [], morePlaces: 0 });
   if (!attack && !items.size && unsettled && !unread.size) item("Several smaller warnings", "Read the full list with --all.", "medium", []);
   const level: OutcomeLevel = attack ? "attack" : items.size || unsettled ? "review" : "clear";
-  return { level, title: OUTCOME_TITLES[level], items: [...items.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity]), notChecked: [...unread.values()], minor };
+  return { level, title: level === "review" && !items.size && onlyUnchecked(gaps) ? UNCHECKED_TITLE : OUTCOME_TITLES[level], items: [...items.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity]), notChecked: [...unread.values()], minor };
 }

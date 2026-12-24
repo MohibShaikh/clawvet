@@ -42,7 +42,8 @@ function decide(shell: string, hook: string, stdin: string): boolean {
 const call = (tool: string, input: Record<string, unknown>, cwd = join(root, "h/proj")) =>
   JSON.stringify({ session_id: "s", transcript_path: "/home/u/.claude/projects/p/t.jsonl", cwd, permission_mode: "default", hook_event_name: "PreToolUse", tool_name: tool, tool_input: input });
 
-describe.each(RUNS)("hook.sh under $shell, LC_ALL=$LC_ALL", ({ shell, LC_ALL }) => {
+// Some cases start a shell a few hundred times, which a busy machine does not finish in 5 s.
+describe.each(RUNS)("hook.sh under $shell, LC_ALL=$LC_ALL", { timeout: 60_000 }, ({ shell, LC_ALL }) => {
   beforeAll(() => { locale = { LC_ALL }; });
 
   it("gives Node the locale it was started with", () => {

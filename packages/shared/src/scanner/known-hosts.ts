@@ -26,11 +26,16 @@ function parse(address: string): URL | undefined {
 }
 export const isVendorDocs = (address: string): boolean => VENDOR_DOCS.has(parse(address)?.hostname ?? "");
 
-/** An npm package loaded from a CDN: what `npx` or `npm install` would fetch. */
+/** An npm package loaded from a CDN, or Deno's pinned standard library: what `npx` or `npm install` would fetch. */
 export function isNpmCdn(address: string): boolean {
   const url = parse(address);
-  const prefix = url && Object.hasOwn(NPM_CDNS, url.hostname) ? NPM_CDNS[url.hostname] : undefined;
-  if (!url || prefix === undefined || !url.pathname.startsWith(prefix)) return false;
+  if (!url) return false;
+  if (url.hostname === "deno.land" && url.pathname.startsWith("/std@") && !url.pathname.includes("..")) {
+    const version = url.pathname.slice(5, url.pathname.indexOf("/", 5) < 0 ? undefined : url.pathname.indexOf("/", 5));
+    return version.length > 0 && version[0] >= "0" && version[0] <= "9";
+  }
+  const prefix = Object.hasOwn(NPM_CDNS, url.hostname) ? NPM_CDNS[url.hostname] : undefined;
+  if (prefix === undefined || !url.pathname.startsWith(prefix)) return false;
   const first = url.pathname.slice(prefix.length).split("/")[0];
   return !!first && !first.startsWith("~");
 }

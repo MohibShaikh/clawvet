@@ -12,14 +12,15 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 function reasons(outcome: Outcome): string[] {
   const said = [
     // Which key goes where is what decides a send, so it is not left to --all.
-    ...outcome.items.map((item) => ({ text: item.what === SENDS_KEY && item.code ? `${item.what}: ${sanitizeTerminal(item.code)}` : item.what, places: item.places })),
-    ...outcome.notChecked.map((gap) => ({ text: `Not checked: ${gap.why}`, places: gap.places })),
+    ...outcome.items.map((item) => ({ always: item.what === SENDS_KEY, text: item.what === SENDS_KEY && item.code ? `${item.what}: ${sanitizeTerminal(item.code)}` : item.what, places: item.places })),
+    ...outcome.notChecked.map((gap) => ({ always: false, text: `Not checked: ${gap.why}`, places: gap.places })),
   ];
-  const shown = said.slice(0, REASONS).map(({ text, places }) => {
+  const kept = said.filter((reason, i) => i < REASONS || reason.always);
+  const shown = kept.map(({ text, places }) => {
     const place = places[0];
     return `${text}${place ? chalk.dim(`  ${place.file}${place.line ? `:${place.line}` : ""}`) : ""}`;
   });
-  if (said.length > REASONS) shown.push(chalk.dim(`and ${said.length - REASONS} more`));
+  if (said.length > kept.length) shown.push(chalk.dim(`and ${said.length - kept.length} more`));
   return shown;
 }
 

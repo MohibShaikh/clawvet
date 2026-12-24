@@ -5,6 +5,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { isRisky, onlyUnchecked } from "./outcome.js";
 import { codeFactsReady, countNewlines, parseFences, prepareCodeFacts } from "@clawvet/shared";
 import { inspectRuntimeCoverage } from "./runtime-coverage.js";
 import { RULES, type RuleId } from "./policy.js";
@@ -157,6 +158,32 @@ function references(text: string): { all: string[]; markdownLinks: Set<string>; 
     nonLinkRefs.add(match[1].replace(/[.,:]+$/, ""));
   }
   return { all: [...new Set([...markdownLinks, ...nonLinkRefs])], markdownLinks, nonLinkRefs };
+}
+
+// Languages of an app, in a code block that shows what to write in the user's project.
+const APP_FENCES = new Set(["js", "jsx", "javascript", "ts", "tsx", "typescript", "vue", "svelte", "css", "scss", "sass", "less"]);
+const RUNS_TS = new Set(["bun", "deno", "tsx", "ts"]);
+/** Whether a page runs code with a runtime that finds "../x" without its extension. Node does not. */
+const runsBareImports = (text: string) => text.split("\n").some((line) => says(line, RUNS_TS) && says(line, TOLD_TO_RUN));
+/**
+ * Whether a Markdown page names `ref` only in `import x from "../x"` of example
+ * app code, where it is a file of the project being written. Without an extension
+ * only a bundler or a TypeScript runtime can find it, so Node cannot run the
+ * example as it stands. Any other mention, or a hidden folder on the way, makes
+ * it a path the skill itself uses.
+ */
+function onlyInExample(text: string, ref: string, fences: ReturnType<typeof parseFences>): boolean {
+  const parts = ref.split("/");
+  if (parts[0] !== ".." || extname(ref) || parts.some((part) => part.startsWith(".") && part !== "..")) return false;
+  let line = 1, from = 0, found = false;
+  for (let at = text.indexOf(ref); at >= 0; at = text.indexOf(ref, at + ref.length)) {
+    for (; from < at; from++) if (text.charCodeAt(from) === 10) line++;
+    const n = line, fence = fences.find((f) => n > f.lineStart && n < f.lineEnd);
+    const before = text.slice(Math.max(0, at - 24), at), head = before.slice(0, -1).trimEnd();
+    if (!APP_FENCES.has(fence?.info.toLowerCase() ?? "") || !["\"", "'"].includes(before.at(-1) ?? "") || !(head.endsWith(" from") || head.endsWith("}from") || head.endsWith("@import") || head.endsWith("@use"))) return false;
+    found = true;
+  }
+  return found;
 }
 
 // An agent's skill directory under ~ (see skill-dirs.ts): <name>, then the file.
@@ -703,6 +730,7 @@ export function assembleSkill(
     // An imported module runs, so a download written over it is executed code.
     executedFiles.push(...modules.map((target) => ({ path: entryFile, target })));
     const extracted = references(text);
+    let fences: ReturnType<typeof parseFences> | undefined, bareImports: boolean | undefined;
     for (const original of new Set([...extracted.all, ...runtime.executedFiles, ...modules])) {
       if (PLACEHOLDER_PATH.test(original)) continue;
       const ref = ownCopy(original);
@@ -748,7 +776,8 @@ export function assembleSkill(
         // plausible interpretation stays inside the skill, so an in-bundle
         // decoy cannot hide an interpretation that escapes it.
         // A bare ../ names a folder, and a folder cannot be a decoy for a file.
-        issue(ref, matches.length && ref.split("/").some((part) => part && part !== "." && part !== "..") ? "decoy-path" : "escape", undefined, source.path);
+        issue(ref, matches.length && ref.split("/").some((part) => part && part !== "." && part !== "..") ? "decoy-path" :
+          isMarkdown && !runs && (bareImports ??= runsBareImports(text)) === false && onlyInExample(text, original, fences ??= parseFences(text)) ? "example-import" : "escape", undefined, source.path);
       }
       // A path that is not bundled and that nothing runs, such as an output
       // folder or a dotfile, cannot hide code and needs no operator decision.
@@ -886,11 +915,16 @@ export function assembleSkill(
 }
 
 export function coverageWarning(issues: AssemblyIssue[]): string {
-  return `ClawVet: review before installing: ${describe(issues)}`.slice(0, 1000);
+  const lead = onlyUnchecked(issues) ? "ClawVet saw no signs of an attack, but could not check everything. Review before installing" : "ClawVet: review before installing";
+  return `${lead}: ${describe(issues)}`.slice(0, 1000);
 }
 
 export function coverageReason(issues: AssemblyIssue[]): string {
-  return `ClawVet inspection incomplete: ${describe(issues)}`.slice(0, 1000);
+  // The risky ones first: a long list is cut off, and they are the reason that matters.
+  const risky = issues.filter(isRisky);
+  const lead = risky.length ? "ClawVet inspection incomplete, and this looks risky" :
+    onlyUnchecked(issues) ? "ClawVet inspection incomplete. That alone is not a sign of an attack" : "ClawVet inspection incomplete";
+  return `${lead}: ${describe([...risky, ...issues.filter((issue) => !isRisky(issue))])}`.slice(0, 1000);
 }
 
 function describe(issues: AssemblyIssue[]): string {

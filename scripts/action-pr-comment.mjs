@@ -24,6 +24,7 @@ const GRADE_LABELS = {
 };
 
 const OUTCOME_LABELS = { attack: "Signs of an attack", review: "Review before installing", clear: "Nothing found" };
+const UNCHECKED_LABEL = "Could not check everything";
 
 const KIND_LABELS = {
   network: "Network",
@@ -107,6 +108,8 @@ export function outcomeLevel(result) {
   if (result.outcome) return OUTCOME_LABELS[result.outcome.level] ? result.outcome.level : "review";
   // Reports from before `outcome` existed. Their "block" can also mean a file was not read, which is no attack.
   if ((result.findings ?? []).some((f) => f.disqualifying || f.severity === "critical")) return "attack";
+  // The other two things scanOutcome() counts as an attack.
+  if (result.semantic?.verdict === "malicious" || Number(result.riskScore ?? 0) >= 76) return "attack";
   return result.recommendation === "approve" && result.status !== "failed" ? "clear" : "review";
 }
 
@@ -125,7 +128,7 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
 
   const lines = [
     marker,
-    `### ClawVet: ${OUTCOME_LABELS[level] ?? OUTCOME_LABELS.review}`,
+    `### ClawVet: ${level === "review" && headResult.outcome?.title === UNCHECKED_LABEL ? UNCHECKED_LABEL : OUTCOME_LABELS[level] ?? OUTCOME_LABELS.review}`,
     "",
     `Skill: \`${name}\``,
     "",

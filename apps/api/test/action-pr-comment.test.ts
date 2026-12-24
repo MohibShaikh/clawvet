@@ -59,6 +59,8 @@ describe("GitHub Action PR Permissions Diff comment", () => {
     expect(level({ recommendation: "warn" })).toBe("review");
     expect(level({ recommendation: "block", status: "failed" })).toBe("review");
     expect(level({ recommendation: "block", findings: [{ severity: "critical" }] })).toBe("attack");
+    expect(level({ recommendation: "block", riskScore: 76 })).toBe("attack");
+    expect(level({ recommendation: "block", semantic: { verdict: "malicious" } })).toBe("attack");
     expect(level({ recommendation: "approve", outcome: { level: "review" } })).toBe("review");
   });
 

@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { detectPlugin } from "./plugin-detect.js";
 
 // `clawvet ./my-skill` is what people type first. It means `scan` for a skill,
 // and `audit` for a folder of them. A command's name always wins over a folder
@@ -7,12 +8,8 @@ import { join } from "node:path";
 // --remote says so.
 
 const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
-// Only a package.json that gives OpenClaw extensions or hooks makes a plugin, as in detectPlugin. This runs
-// before every command, so it reads the file instead of loading plugin.ts.
-const isPlugin = (dir: string) => {
-  if (existsSync(join(dir, "openclaw.plugin.json"))) return true;
-  try { const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")); return [pkg?.openclaw?.extensions, pkg?.openclaw?.hooks].flat().some((x) => typeof x === "string" && x); } catch { return false; }
-};
+// A folder that merely holds skills can look like the Claude layout that has no manifest, so a plugin needs one here.
+const isPlugin = (dir: string) => detectPlugin(dir)?.manifest !== undefined;
 
 function holdsSkills(dir: string): boolean {
   if (existsSync(join(dir, "SKILL.md")) || isPlugin(dir)) return false;

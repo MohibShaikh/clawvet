@@ -1,4 +1,4 @@
-import type { LanguageSpecs } from "../ir.js";
+import { named, type LanguageSpecs } from "../ir.js";
 
 // Frontend-only normalizations keep argument layout and API spellings out of the engine.
 export const javascriptApis = {
@@ -51,6 +51,7 @@ export const javascriptSpecs: LanguageSpecs = {
     { names: javascriptApis.shell, effects: [], commandShell: "always" },
     { names: /^clawvet\.persistence$/, effects: ["write"] },
     { names: /^clawvet\.execute$/, effects: ["execute"] },
+    { names: named("fs.chmod", "fs.chmodSync", "fs.promises.chmod"), effects: ["permit"] },
     { names: /^fs\.createWriteStream$/, effects: ["path"], resultApi: "fileWriter" },
     { names: /^fileWriter\.(?:write|end)$/, effects: ["write"], target: "receiver" },
   ],
