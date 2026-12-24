@@ -3,6 +3,7 @@ import {
   commentMarker,
   computePermissionsDiff,
   escapeMdCell,
+  outcomeLevel,
   renderPrComment,
   upsertPrComment,
 } from "../../../scripts/action-pr-comment.mjs";
@@ -50,6 +51,15 @@ describe("GitHub Action PR Permissions Diff comment", () => {
     expect(md).not.toContain("img.shields.io");
     expect(md).not.toContain("SKILL.md:2");
     expect(md).toContain("env ACME_API_KEY -&gt; requests.post");
+  });
+
+  it("reads a level from a report without an outcome", () => {
+    const level = (r: object) => outcomeLevel({ status: "complete", findings: [], ...r });
+    expect(level({ recommendation: "approve" })).toBe("clear");
+    expect(level({ recommendation: "warn" })).toBe("review");
+    expect(level({ recommendation: "block", status: "failed" })).toBe("review");
+    expect(level({ recommendation: "block", findings: [{ severity: "critical" }] })).toBe("attack");
+    expect(level({ recommendation: "approve", outcome: { level: "review" } })).toBe("review");
   });
 
   it("renders Permissions Diff between base and head on skill updates", () => {

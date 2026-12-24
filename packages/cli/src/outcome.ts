@@ -95,7 +95,12 @@ const sitesOf = (f: Finding) => {
   return shown.join(", ");
 };
 /** "API_KEY to api.example.com", for a key sent over the network. */
-const keySent = (f: Finding) => `${f.keys?.join(" and ") || f.evidence?.split(" env ")[1]?.split(" ")[0] || "A key"} to ${sitesOf(f)}`;
+const keySent = (f: Finding) => {
+  const keys = f.keys ?? [];
+  return `${keys.slice(0, 5).join(" and ") || f.evidence?.split(" env ")[1]?.split(" ")[0] || "A key"}${keys.length > 5 ? ` and ${keys.length - 5} more` : ""} to ${sitesOf(f)}`;
+};
+/** What a send that counts as an attack carries, how, and where it goes. */
+const sendOf = (f: Finding) => (f.keys?.length ?? 0) > 1 ? keySent(f) : `${codeOf(f)} -> ${sitesOf(f)}`;
 
 export function scanOutcome(result: Result): Outcome {
   const gaps: AssemblyIssue[] = [...(result.coverage?.issues ?? []), ...(result.coverage?.warnings ?? [])];
@@ -112,9 +117,11 @@ export function scanOutcome(result: Result): Outcome {
       if (into.places.length < PLACES) into.places.push(p); else into.morePlaces++;
     }
   };
-  const item = (what: string, check: string, severity: Severity, places: Place[], code?: string) => {
+  const item = (what: string, check: string, severity: Severity, places: Place[], code?: string, sent?: string) => {
     let entry = items.get(what);
-    if (!entry) items.set(what, entry = { what, check, severity, places: [], morePlaces: 0, ...(code ? { code: plain(code, 400) } : {}) });
+    if (!entry) items.set(what, entry = { what, check, severity, places: [], morePlaces: 0, ...(code && !sent ? { code: plain(code, 160) } : {}) });
+    // Another check may have found the same thing first, without the site.
+    if (sent && !entry.code?.includes(plain(sent, 400))) entry.code = plain(entry.code ? `${entry.code}; ${sent}` : sent, 1000);
     if (RANK[severity] < RANK[entry.severity]) entry.severity = severity;
     add(entry, places);
   };
@@ -123,7 +130,7 @@ export function scanOutcome(result: Result): Outcome {
   const keys: string[] = [];
   for (const f of result.findings) {
     if (f.disqualifying || f.severity === "critical") attack = true;
-    if (f.disqualifying || RANK[f.severity] <= RANK.high) item(plainTitle(f.title), CHECKS[f.category] ?? "Read the lines it points to.", f.disqualifying ? "critical" : f.severity, place(f), f.sentTo ? `${codeOf(f)} -> ${sitesOf(f)}` : codeOf(f));
+    if (f.disqualifying || RANK[f.severity] <= RANK.high) item(plainTitle(f.title), CHECKS[f.category] ?? "Read the lines it points to.", f.disqualifying ? "critical" : f.severity, place(f), codeOf(f), f.sentTo && sendOf(f));
     else if (f.title === KEY_SENT) {
       keys.push(keySent(f));
       item(SENDS_KEY, "Check that each site is the one the key belongs to.", "medium", place(f));

@@ -129,6 +129,10 @@ function access(name: string, specs: LanguageSpecs): AccessRule | null {
 function targetValue(rule: Omit<CallRule, "names">, args: Value[], receiver: Value): Value {
   return rule.target === "receiver" ? receiver : args[rule.target ?? 0] ?? EMPTY;
 }
+function urlArgument(node: IRNode, rule: Omit<CallRule, "names">, args: Value[], values: Value[]): Value {
+  const url = (node.args ?? []).find((a) => a.name === "url");
+  return (url ? values[url.value] : args[rule.urlPosition ?? 0]) ?? EMPTY;
+}
 function callArguments(node: IRNode, values: Value[]): Value[] {
   return (node.args ?? []).map((a) => values[a.value] ?? EMPTY);
 }
@@ -189,7 +193,8 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
   // or location survives, so a file count sent as a usage metric is not exfiltration.
   if (rule.effects.includes("aggregate")) result = EMPTY;
   if (rule.effects.includes("walk")) result = merge([all, source("walk", node, "filesystem walk")], state);
-  if (rule.effects.includes("request")) result = filteredNetworkData(node, values, state);
+  // Its text is only its address, so sending it later does not name a site found in its body.
+  if (rule.effects.includes("request")) result = { ...filteredNetworkData(node, values, state), strings: urlArgument(node, rule, args, values).strings };
   if (rule.effects.includes("network_read")) result = source("network", node, `${name} response`);
   if (rule.effects.includes("encode")) result = flag(result, "encoded");
   if (rule.effects.includes("decode")) result = flag(result, "decoded");
@@ -301,9 +306,8 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
       events.push({ kind, data, target: dest, line: node.line, name, loops: node.loops, ...(dns ? { dns } : {}) });
     };
     if (rule.effects.includes("network") || rule.effects.includes("dns")) {
-      const url = (node.args ?? []).find((a) => a.name === "url");
-      const destination = url ? values[url.value] : args[rule.urlPosition ?? 0];
-      add("network", filteredNetworkData(node, values, state), destination ?? EMPTY, rule.effects.includes("dns"));
+      const destination = rule.target === "receiver" ? receiver : urlArgument(node, rule, args, values);
+      add("network", filteredNetworkData(node, values, state), destination, rule.effects.includes("dns"));
     }
     if (rule.effects.includes("execute")) add("execute", args[0] ?? EMPTY);
     if (rule.effects.includes("command")) {
@@ -403,8 +407,9 @@ function startupWrite(event: Event): { targets: string[]; written: string[] } | 
   return { targets, written: event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text)) };
 }
 
-/** Notes more sites on a finding, so a second address for one key is not lost. */
-export function addSites(f: Finding, more: string[] = []): Finding {
+/** Notes more sites, and more keys, on a finding, so a later send folded into it is not lost. */
+export function addSites(f: Finding, more: string[] = [], keys: string[] = []): Finding {
+  if (keys.length) f.keys = [...new Set([...(f.keys ?? []), ...keys])].slice(0, 32);
   const all = new Set([...(f.sentTo ?? []), ...more]), unread = all.delete("unknown");
   // The cap is on named sites. An unreadable one is the one to look for, so it always stays.
   f.sentTo = [...[...all].slice(0, 32), ...(unread ? ["unknown"] : [])];
@@ -415,9 +420,10 @@ function sites(event: Event): string[] {
   const named = (strings: string[]) => strings.flatMap((text) => [..."\"'`\n\t"].reduce((rest, mark) => rest.replaceAll(mark, " "), text).split(" ")).flatMap((word) => {
     const at = word.indexOf("://");
     if (at < 0) return [];
-    // An address with a gap in it ("https:///v1") names no site, though URL would read "v1" as one.
-    if (word[at + 3] === "/" || word[at + 3] === "\\") return [];
-    try { return [new URL(word.slice(Math.max(0, word.lastIndexOf("http", at)))).hostname].filter(Boolean); } catch { return []; }
+    // An address with a gap where its host starts ("https:///v1", "https://.a.com",
+    // "https://@a.com") names no site, though URL would read one out of the rest.
+    if ("/\\.@:?#".includes(word[at + 3] ?? "/")) return [];
+    try { return [new URL(word.slice(Math.max(0, word.lastIndexOf("http", at)))).hostname].filter((host) => host && !host.includes("..")); } catch { return []; }
   });
   // Only the address names a site. A URL elsewhere in the call may be payload, and
   // naming it would tell the reader the key goes somewhere it may not.
@@ -476,8 +482,9 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
         const earlier = keysSent.get(key);
         if (earlier) { addSites(earlier, sites(event)); continue; }
         const sent = addSites(finding(sourceFile, event, credential ? "credential_theft" : "data_exfiltration", singleEnv ? "medium" : "critical", credential ? "Credential data flows to a network send" : "Sensitive data flows to a network send", trace), sites(event));
-        const names = [...new Set(sources.filter((t) => t.kind === "environment").map((t) => t.detail.slice(t.detail.indexOf(" ") + 1, 120)))].sort().slice(0, 8);
-        if (names.length) sent.keys = names;
+        // "env NAME" from a lookup, "shell.secret.NAME" from the shell frontend.
+        const names = [...envDetails].map((d) => (d.startsWith("env ") ? d.slice(4) : d.slice(d.lastIndexOf(".") + 1)).slice(0, 120)).sort();
+        addSites(sent, [], names);
         if (key) keysSent.set(key, sent);
         findings.push(sent);
       }

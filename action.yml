@@ -92,6 +92,10 @@ runs:
         npm audit signatures --prefix "$prefix" >&2 || { echo "clawvet@$version failed npm signature verification" >&2; exit 1; }
         cli="$prefix/node_modules/clawvet/dist/index.js"
         set +e
+        # What a scan prints quotes the skill, and the runner obeys any line that
+        # starts with "::". Ignore those until the scans are done.
+        resume="$(node -p 'require("crypto").randomUUID()')"
+        echo "::stop-commands::$resume"
         # One scan decides: its exit code, the outcome and the PR comment agree.
         head_json="$RUNNER_TEMP/clawvet-head.json"
         node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format json -- "$CLAWVET_INPUT_PATH" > "$head_json"
@@ -102,24 +106,27 @@ runs:
           sarif)
             node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format sarif -- "$CLAWVET_INPUT_PATH" > "$CLAWVET_SARIF_FILE" 2>/dev/null
             shown=$?
-            echo "sarif-file=$CLAWVET_SARIF_FILE" >> "$GITHUB_OUTPUT" ;;
+            # Empty when the scan could not run or the skill is banned.
+            if [ -s "$CLAWVET_SARIF_FILE" ]; then echo "sarif-file=$CLAWVET_SARIF_FILE" >> "$GITHUB_OUTPUT"; fi ;;
           *)
             node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format terminal -- "$CLAWVET_INPUT_PATH" 2>/dev/null
             shown=$? ;;
         esac
+        echo
+        echo "::$resume::"
         # The report is a second read. If it came out worse, the build does too.
         if [ "$shown" -gt "$code" ]; then code=$shown; fi
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         # A build that passes with something to read says so. Only the level is
         # printed: the reasons quote the skill, and this line is a command to the runner.
-        outcome="$(node -e 'try{const l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).outcome.level;if(["attack","review","clear"].includes(l))console.log(l)}catch{}' "$head_json")"
+        outcome="$(node "$CLAWVET_ACTION_PATH/scripts/action-pr-comment.mjs" --level "$head_json")"
         echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
         if [ "$code" -eq 0 ] && [ "$outcome" = review ]; then echo "::warning title=ClawVet::Something in this skill needs a look before you install it. See the ClawVet report."; fi
 
         # Scan the base ref too, when available, for the sticky PR Permissions Diff comment.
         if [ "$CLAWVET_COMMENT_PR" = true ] && [ "$CLAWVET_EVENT_NAME" = pull_request ]; then
           base_json="$RUNNER_TEMP/clawvet-base.json"
-          echo "head-json=$head_json" >> "$GITHUB_OUTPUT"
+          if [ -s "$head_json" ]; then echo "head-json=$head_json" >> "$GITHUB_OUTPUT"; fi
           if [ -n "$CLAWVET_BASE_REF" ] && [[ "$CLAWVET_BASE_REF" =~ ^[A-Za-z0-9._/+-]+$ ]] && [[ "$CLAWVET_BASE_REF" != -* ]]; then
             git fetch --no-tags --depth=1 origin -- "$CLAWVET_BASE_REF" >/dev/null 2>&1 || true
             base_dir="$RUNNER_TEMP/clawvet-base"
@@ -137,7 +144,7 @@ runs:
         fi
 
     - name: Upload SARIF
-      if: inputs.upload-sarif == 'true'
+      if: inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-file != ''
       uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
       with:
         sarif_file: ${{ steps.scan.outputs.sarif-file }}

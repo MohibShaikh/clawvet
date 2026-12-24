@@ -102,13 +102,19 @@ function locateFinding(finding, files = []) {
   return `${escapeMdCell(file.path)}:${finding.lineNumber - file.startLine + 1}`;
 }
 
+/** attack, review or clear. */
+export function outcomeLevel(result) {
+  if (result.outcome) return OUTCOME_LABELS[result.outcome.level] ? result.outcome.level : "review";
+  // Reports from before `outcome` existed. Their "block" can also mean a file was not read, which is no attack.
+  if ((result.findings ?? []).some((f) => f.disqualifying || f.severity === "critical")) return "attack";
+  return result.recommendation === "approve" && result.status !== "failed" ? "clear" : "review";
+}
+
 export function renderPrComment({ skillPath, headResult, baseResult = null, baseRef = "" }) {
   const marker = commentMarker(skillPath);
   const grade = headResult.riskGrade || "F";
   const score = Math.round(Number(headResult.riskScore ?? 0));
-  // Reports from before `outcome` existed. Their "block" can also mean a file was not read, which is no attack.
-  const level = headResult.outcome?.level ?? ((headResult.findings ?? []).some((f) => f.disqualifying || f.severity === "critical") ? "attack"
-    : headResult.recommendation === "approve" && headResult.status !== "failed" ? "clear" : "review");
+  const level = outcomeLevel(headResult);
   const at = (entry) => (entry.places ?? []).map((p) => `${p.file}${p.line ? `:${p.line}` : ""}`).join(", ");
   const reasons = (headResult.outcome?.items ?? []).slice(0, 6).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}${item.code ? `: ${codeSpan(item.code)}` : "."} ${escapeMdCell(item.check)}`);
   const label = GRADE_LABELS[grade] || "review";
@@ -318,7 +324,10 @@ async function main() {
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
-if (isMain) {
+if (isMain && process.argv[2] === "--level") {
+  // For action.yml. Prints nothing when there is no report.
+  try { console.log(outcomeLevel(JSON.parse(readFileSync(process.argv[3], "utf-8")))); } catch { /* the scan did not run */ }
+} else if (isMain) {
   main().catch((err) => {
     console.error(`ClawVet PR comment warning: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;

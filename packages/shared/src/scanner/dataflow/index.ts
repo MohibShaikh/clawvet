@@ -154,7 +154,7 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     const key = f.severity === "medium" && f.category === "data_exfiltration" ? / env (\w+)/.exec(f.evidence ?? "")?.[1] : undefined;
     if (!key) return true;
     const earlier = keysSent.get(key);
-    if (earlier) { addSites(earlier, f.sentTo); return false; }
+    if (earlier) { addSites(earlier, f.sentTo, f.keys); return false; }
     keysSent.set(key, f);
     return true;
   });

@@ -7,11 +7,11 @@ import { join } from "node:path";
 // --remote says so.
 
 const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
-// Only a package.json that declares itself to OpenClaw makes a plugin. This runs
+// Only a package.json that gives OpenClaw extensions or hooks makes a plugin, as in detectPlugin. This runs
 // before every command, so it reads the file instead of loading plugin.ts.
 const isPlugin = (dir: string) => {
   if (existsSync(join(dir, "openclaw.plugin.json"))) return true;
-  try { const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")); return Boolean(pkg && typeof pkg === "object" && pkg.openclaw); } catch { return false; }
+  try { const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")); return [pkg?.openclaw?.extensions, pkg?.openclaw?.hooks].flat().some((x) => typeof x === "string" && x); } catch { return false; }
 };
 
 function holdsSkills(dir: string): boolean {

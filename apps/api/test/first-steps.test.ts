@@ -28,8 +28,10 @@ describe("clawvet <target>", () => {
   it("treats a package.json as a plugin only when it is one", () => {
     const root = temp();
     skill(root, "one", "Formats dates.\n");
-    writeFileSync(join(root, "package.json"), "{}");
-    expect(withCommand([root], commands)).toEqual(["audit", "--dir", root]);
+    for (const text of ["{}", '{"openclaw":{}}', '{"openclaw":{"extensions":[]}}', "null", "not json"]) {
+      writeFileSync(join(root, "package.json"), text);
+      expect(withCommand([root], commands)).toEqual(["audit", "--dir", root]);
+    }
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "p", openclaw: { extensions: ["./index.js"] } }));
     expect(withCommand([root], commands)).toEqual(["scan", root]);
   });
