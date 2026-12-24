@@ -1,6 +1,6 @@
 {
   "name": "clawvet-guard",
-  "description": "Scan a skill with ClawVet and act on its risk grade before trusting it.",
+  "description": "Scan a skill with ClawVet and act on its result before trusting it.",
   "version": "1.0.12",
   "author": {
     "name": "MohibShaikh",

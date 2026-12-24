@@ -39,7 +39,7 @@ You get one of three answers, and the exact lines to look at:
 
 ## How good is it?
 
-Good at obvious attacks, not at subtle ones. On skills we never tuned on, the free offline check flagged 54% of the malicious ones. Add `--semantic` to have an AI model read the skill too, with your own key. In a test of 200 skills, that stopped 93 of 100 malicious ones and also questioned 16 of 100 safe ones. [All the numbers](https://github.com/MohibShaikh/clawvet/blob/master/docs/benchmarks.md).
+Good at obvious attacks, not at subtle ones. On skills we never tuned on, the free offline check flagged 55% of the malicious ones. Add `--semantic` to have an AI model read the skill too, with your own key. In a test of 200 skills, that stopped 93 of 100 malicious ones and also questioned 16 of 100 safe ones. [All the numbers](https://github.com/MohibShaikh/clawvet/blob/master/docs/benchmarks.md).
 
 ## More
 
