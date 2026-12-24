@@ -33,6 +33,14 @@ export const RULES = {
   "not-regular-file": { message: "Not a readable regular file", strict: "block", default: "block" },
   "special-file": { message: "Symlinks and special files are not inspected", strict: "block", default: "block" },
   "binary": { message: "Binary content is not inspected", strict: "block", default: "block" },
+  // A PDF, which can carry instructions, or a picture or font that code opens or
+  // the agent is told to read. One that is only shown on a page is left alone.
+  "opaque-file": { message: "The skill uses a document, image or font ClawVet cannot read; look at it before approving", strict: "block", default: "ask" },
+  // Python runs a cached .pyc in place of the .py beside it, whatever the .py says.
+  "compiled-python": { message: "Ships compiled Python that can run instead of the source next to it; delete the __pycache__ folder or .pyc file before installing", strict: "block", default: "ask" },
+  // Uninspectable like file-limit, so no judge clears it (it is never shown the
+  // text), but it asks: nothing should run a type declaration.
+  "large-declaration": { message: "A type declaration file is too large to inspect; check that nothing runs it", strict: "block", default: "ask" },
   "file-limit": { message: "File exceeds 256 KiB inspection limit", strict: "block", default: "block" },
   "total-limit": { message: "Total inspection limit of 2 MiB exceeded", strict: "block", default: "block" },
   "entry-limit": { message: "File/directory count limit exceeded", strict: "block", default: "block" },
@@ -70,6 +78,12 @@ export const RULES = {
   "encoded": { message: "Encoded execution cannot be resolved by static file inspection", strict: "block", default: "block" },
   "eval": { message: "Runtime evaluation cannot establish coverage of generated or downloaded code", strict: "block", default: "block" },
   "process": { message: "Process or loader arguments require runtime resolution outside inspection coverage", strict: "block", default: "block" },
+  // The call names one ordinary program and hands it a list of arguments, with no
+  // shell in between: subprocess.run(["ffmpeg", ...]). See facts/process.ts in shared.
+  "known-program": { message: "Code starts a named program; review what it is used for", strict: "ask", default: "quiet" },
+  // Nothing hidden is known, only that the program is picked at run time. On
+  // 325 real skills blocking on it stopped far more good skills than bad ones.
+  "chosen-program": { message: "Code starts a program or loads a module chosen at run time; review what it can run", strict: "block", default: "ask" },
   // A changelog records past changes; a command quoted in it is not a step the
   // skill runs. One that would block anywhere else is asked about here.
   "changelog-command": { message: "A changelog quotes a command that would block elsewhere, such as a download piped to a shell; check it is history, not a step, before approving", strict: "block", default: "ask" },

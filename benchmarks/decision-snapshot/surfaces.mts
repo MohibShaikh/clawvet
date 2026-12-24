@@ -11,26 +11,29 @@ import { resolveSemanticConfig } from "../../packages/cli/src/semantic/judge.js"
 /** `d` is the decision, `why` the text shown with it. */
 export interface Surface { d: string; why: string }
 
-// What the canned judge answers. `clear` reviews every evidence item with a
-// quote that is in the skill, `bare` says benign and reviews nothing, `unquoted`
+// What the canned judge answers. `clear` reviews every evidence item with the
+// code it points at, `bare` says benign and reviews nothing, `unquoted`
 // says malicious with a quote that is not in the skill, `down` is a failed request.
 const REPLIES = ["clear", "bare", "suspicious", "malicious", "unquoted", "down"] as const;
 type Reply = (typeof REPLIES)[number];
 
-// Blank counts as unset, so a mode exported in the caller's shell cannot leak in.
+// The canned replies are in the v2 judge's format. Blank counts as unset, so a
+// setting exported in the caller's shell cannot leak in.
 const ENV = { ANTHROPIC_API_KEY: "snapshot-no-key", CLAWVET_LLM_PROVIDER: "anthropic",
-  CLAWVET_SEMANTIC_MODE: "", CLAWVET_SEMANTIC_CASCADE: "" };
+  CLAWVET_SEMANTIC_MODE: "v2", CLAWVET_SEMANTIC_CASCADE: "" };
 
 function answer(kind: Reply, prompt: string): object {
   // The strict judge's prompt has no evidence section, only boundary markers.
   const quote = (prompt.split("SKILL BUNDLE:\n")[1] ?? prompt).split("\n").find((l) => l.trim().length >= 12 && !l.startsWith("CLAWVET_UNTRUSTED_"))?.trim().slice(0, 200) ?? "";
-  const ids = [...prompt.split("SKILL BUNDLE:\n")[0].matchAll(/^([FG]\d+) \[/gm)].map((m) => m[1]);
+  // "F1 [finding, high] title (line 3) :: code of line 3 ... code of line 9"
+  const items = prompt.split("SKILL BUNDLE:\n")[0].split("\n").filter((l) => /^[FG]\d+ \[/.test(l))
+    .map((l) => ({ id: l.split(" ")[0], code: l.split(" :: ")[1]?.split(" ... ")[0] }));
   const finding = (severity: string, q: string) => [{ category: "data_exfiltration", severity, quote: q, explanation: "canned" }];
   const benign = kind === "clear" || kind === "bare";
   return {
     purpose: "canned", confidence: 0.9,
     verdict: benign ? "benign" : kind === "suspicious" ? "suspicious" : "malicious",
-    evidence_review: kind === "clear" ? ids.map((id) => ({ id, expected_for_purpose: true, quote })) : [],
+    evidence_review: kind === "clear" ? items.map(({ id, code }) => ({ id, expected_for_purpose: true, quote: code ?? quote })) : [],
     findings: benign ? [] : kind === "suspicious" ? finding("medium", quote) : finding("high", kind === "unquoted" ? "canned text no skill contains 7f3a" : quote),
   };
 }

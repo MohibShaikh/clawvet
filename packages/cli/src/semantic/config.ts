@@ -25,9 +25,9 @@ export interface SemanticConfig {
   runs?: number;
   maxChars?: number;
   cache?: boolean;
-  /** "v2" (default single-stage) or "contract" (two-stage Stage A contract + Stage B verifier + Stage C escalation). */
-  mode?: "v2" | "contract";
-  /** Stage C: settle clearly benign/malicious skills offline before invoking the LLM. */
+  /** "v2" (default: one overall verdict), "narrow" (only hostile behaviour stops an install: fewer questions, but it misses more attacks, see docs/benchmarks.md) or "contract" (two-stage, experimental). */
+  mode?: "v2" | "narrow" | "contract";
+  /** Stage C: settle what no judgment could change offline, before invoking the LLM. */
   cascade?: boolean;
   /** Stage C: escalate static-vs-judge disagreements or gray-zone calls to a 3-way majority vote. */
   escalate?: boolean;
@@ -48,7 +48,7 @@ export function validateConfig(config: SemanticConfig): void {
       !Number.isFinite(config.timeoutMs) || config.timeoutMs <= 0 || config.timeoutMs > 2_147_483_647 ||
       !Number.isInteger(config.runs ?? 1) || (config.runs ?? 1) < 1 || (config.runs ?? 1) > 5 ||
       !Number.isInteger(config.maxChars ?? 60_000) || (config.maxChars ?? 60_000) < 1 ||
-      (config.mode !== undefined && !["v2", "contract"].includes(config.mode))) {
+      (config.mode !== undefined && !["v2", "narrow", "contract"].includes(config.mode))) {
     throw new SemanticUnavailableError("config");
   }
   if (!config.apiKey?.trim() && !(config.provider === "openai" && isLocal(url))) {
@@ -62,7 +62,7 @@ export function resolveSemanticConfig(
   // An exported-but-empty variable means unset, as in most shells' configs.
   env = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
   const provider = overrides.provider ?? env.CLAWVET_LLM_PROVIDER ?? (env.OPENAI_API_KEY && !env.ANTHROPIC_API_KEY ? "openai" : "anthropic");
-  const mode = (overrides.mode ?? env.CLAWVET_SEMANTIC_MODE) as SemanticConfig["mode"] | undefined;
+  const mode = (overrides.mode ?? env.CLAWVET_SEMANTIC_MODE ?? "v2") as NonNullable<SemanticConfig["mode"]>;
   const config: SemanticConfig = {
     provider: provider as SemanticConfig["provider"],
     model: overrides.model ?? env.CLAWVET_LLM_MODEL ?? (provider === "anthropic" ? "claude-haiku-5-5" : ""),
@@ -72,7 +72,7 @@ export function resolveSemanticConfig(
     runs: overrides.runs ?? 1,
     maxChars: overrides.maxChars ?? 60_000,
     cache: overrides.cache ?? false,
-    ...(mode !== undefined ? { mode } : {}),
+    mode,
     ...(overrides.cascade !== undefined || env.CLAWVET_SEMANTIC_CASCADE !== undefined
       ? { cascade: overrides.cascade ?? (env.CLAWVET_SEMANTIC_CASCADE === "1" || env.CLAWVET_SEMANTIC_CASCADE === "true") }
       : {}),

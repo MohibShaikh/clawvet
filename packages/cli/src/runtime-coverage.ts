@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
+import { isNpmCdn, isVendorDocs, codeFacts, type CodeFacts, type CodeLanguage, lineIndex, literal as wordLiteral, onlyTrustedInstallers, parseFences, shellFacts, shellFactsReady, stripBom } from "@clawvet/shared";
 import { RULES, type RuleId } from "./policy.js";
 
 export interface RuntimeIssue {
@@ -347,6 +347,39 @@ function unclosedQuote(line: string): boolean {
 
 // Read one literal argument without evaluating JavaScript, Python or shell.
 // Escapes are deliberately unresolved: an escaped module path needs review.
+const CODE_LANGUAGE: Record<string, CodeLanguage> = { py: "python", python: "python", python3: "python", js: "javascript", javascript: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", typescript: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx" };
+const PROCESS_RULE = { known: "known-program", chosen: "chosen-program", opaque: "process" } as const;
+
+/** Facts for a line of `content`: a whole source file, or a fenced block of Markdown in a language ClawVet parses. */
+function factsByLine(content: string, markdown: boolean, extension: string): (line: number) => { facts: CodeFacts; line: number } | undefined {
+  let sources: { facts: CodeFacts | undefined; from: number; to: number }[] | undefined;
+  return (line) => {
+    if (!sources) {
+      const whole = CODE_LANGUAGE[extension];
+      sources = markdown
+        ? parseFences(content).flatMap((block) => { const language = CODE_LANGUAGE[block.info.toLowerCase()]; return language ? [{ facts: codeFacts(block.content, language), from: block.lineStart, to: block.lineEnd }] : []; })
+        : whole ? [{ facts: codeFacts(content, whole), from: 0, to: Infinity }] : [];
+    }
+    const source = sources.find((s) => line > s.from && line < s.to);
+    return source?.facts && { facts: source.facts, line: line - source.from };
+  };
+}
+
+/**
+ * A line that is one import statement of an npm package from a CDN and nothing
+ * else. Any second statement, quote, escape or address could be another import.
+ */
+function onlyNpmImport(text: string): boolean {
+  const line = text.trim().endsWith(";") ? text.trim().slice(0, -1) : text.trim();
+  const quote = line[line.length - 1];
+  if (!line.startsWith("import ") || (quote !== '"' && quote !== "'")) return false;
+  const open = line.indexOf(quote), address = line.slice(open + 1, -1), before = line.slice(0, open);
+  // The address has to end at the last quote: `import "a?"; import "b"` is two.
+  for (const char of address) if ("\"'`\\; \t".includes(char)) return false;
+  for (const char of before) if (!((char >= "a" && char <= "z") || (char >= "A" && char <= "Z") || (char >= "0" && char <= "9") || " _$*{},".includes(char))) return false;
+  return (before.endsWith(" from ") || before === "import ") && isNpmCdn(address);
+}
+
 function literalAt(text: string, start: number): { value: string; end: number } | undefined {
   let i = start;
   while (/\s/.test(text[i] || "") && i < text.length) i++;
@@ -518,7 +551,7 @@ function callsName(text: string, name: string): boolean {
   return false;
 }
 
-export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false): RuntimeCoverage {
+export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false, extension = ""): RuntimeCoverage {
   content = stripBom(content);
   const result: RuntimeCoverage = { issues: [], downloads: [], executedFiles: [], instructionFiles: [] };
   const add = (line: number, rule: RuleId) => {
@@ -534,6 +567,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     add(1, "nesting-limit");
     return result;
   }
+  const factsAt = factsByLine(content, markdown, extension);
   // Normalize line continuations, preserving their original line numbers.
   const lines = content.split(/\r?\n/);
   let fence: string | undefined;
@@ -811,6 +845,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       // `from x import (a, b)` is not, so import keeps the strict form.
       for (const call of text.matchAll(lenient ? CALLS_LENIENT : CALLS_STRICT)) {
         call[1] ??= call[2];
+        // JavaScript has no builtin of this name: it is the file's own function,
+        // such as the shader compiler of a WebGL program.
+        if (call[1] === "compile" && factsAt(lineNumber)?.facts.definesCompile) continue;
         const argument = literalAt(text, call.index! + call[0].length);
         let end = argument?.end ?? 0;
         while (end < text.length && /\s/.test(text[end])) end++;
@@ -829,7 +866,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           add(lineNumber, "remote-module");
         }
       }
-      for (const call of text.matchAll(PROCESS_CALLS)) {
+      const processCalls = [...text.matchAll(PROCESS_CALLS)];
+      for (const call of processCalls) {
         const isPySubprocess = /^(?:subprocess\.|Popen\b)/.test(call[0]);
         if (isPySubprocess) {
           const context = [text, ...lines.slice(index + 1, index + 8)].join("\n");
@@ -839,9 +877,12 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
             continue;
           }
         }
-        // These APIs accept arrays/options/loader parameters. We do not pretend
-        // to resolve those expressions with a shell tokenizer.
-        add(lineNumber, "process");
+        // Without a parse, or for os.system and the like, nothing is vouched for.
+        const at = factsAt(lineNumber);
+        const parsed = at?.facts.calls.get(at.line);
+        // A call on this line that the parse did not account for, such as an
+        // os.system after a harmless one, is vouched for by nothing.
+        add(lineNumber, PROCESS_RULE[parsed && parsed.count === processCalls.length ? parsed.kind : "opaque"]);
       }
       if (aliases.names.some((name) => callsName(text, name)) || aliases.calls.some((call) => callsName(text, call))) {
         add(lineNumber, "process");
@@ -857,7 +898,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       add(lineNumber, "process");
     }
     if (text.includes(":") && (REMOTE_IMPORT_FROM.test(text) || REMOTE_IMPORT_BARE.test(text))) {
-      add(lineNumber, "remote-import");
+      add(lineNumber, onlyNpmImport(text) ? "fetch-and-run-package" : "remote-import");
     }
   };
   for (let index = 0; index < lines.length; index++) {
@@ -916,7 +957,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       line = line.replace(/`([^`\n]+)`/g, "$1");
       if (!line.trim()) inspectProse();
       else {
-        if (line.includes("://") && SETUP_LINE.test(line) && (line.match(URL_TOKEN) ?? []).some(rawDocument)) add(lineNumber, "remote-instructions");
+        if (line.includes("://") && SETUP_LINE.test(line) && (line.match(URL_TOKEN) ?? []).some((url) => rawDocument(url) && !isVendorDocs(url))) add(lineNumber, "remote-instructions");
         if (proseLength + line.length > 4096) inspectProse();
         prose.push(line); proseLength += line.length;
       }
@@ -956,8 +997,13 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         }
       }
     }
-    if (line.includes("://") && HTTP_URL.test(line) && DOWNLOAD_VERB.test(line) && EXEC_VERB.test(line)) {
-      add(lineNumber, "download-and-run");
+    if (line.includes("://") && HTTP_URL.test(line)) {
+      // "Run fetch without filters" is one step, not a download and then a run.
+      // Nor is "the source of truth" the shell's source.
+      const rest = line.split("Run fetch without").join("").split(" the source of truth").join("");
+      // Only the running is explained away: a download is still one, and any other
+      // word that runs something still counts.
+      if (DOWNLOAD_VERB.test(line) && EXEC_VERB.test(rest)) add(lineNumber, "download-and-run");
     }
   }
   inspectProse();

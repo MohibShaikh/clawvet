@@ -211,6 +211,8 @@ const INERT = new RegExp(`${NOT_CODE.source}|\\.(?:map|d\\.[mc]?ts)$`, "i");
 const PLUGIN_CODE = /\.(?:[cm]?[jt]sx?)$/i;
 const PLUGIN_RULES: Partial<Record<RuleId, RuleId>> = {
   "process": "plugin-process",
+  "known-program": "plugin-process",
+  "chosen-program": "plugin-process",
   "eval": "plugin-eval",
   "pipe-to-shell": "plugin-fetch-run",
   "download-and-run": "plugin-fetch-run",

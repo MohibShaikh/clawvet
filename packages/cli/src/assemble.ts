@@ -1,10 +1,11 @@
+import { decodeText } from "./decode-text.js";
 import {
   closeSync, constants, fstatSync, lstatSync, openSync, opendirSync,
   readSync, realpathSync,
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { countNewlines, parseFences } from "@clawvet/shared";
+import { codeFactsReady, countNewlines, parseFences, prepareCodeFacts } from "@clawvet/shared";
 import { inspectRuntimeCoverage } from "./runtime-coverage.js";
 import { RULES, type RuleId } from "./policy.js";
 
@@ -40,6 +41,8 @@ export interface AssemblyResult {
     // to warn but do not make coverage incomplete.
     warnings: AssemblyIssue[];
   };
+  /** Files nothing in the skill names, for a reader that can tell what they are for. Read only when asked. */
+  unnamed?: () => { files: { path: string; text: string }[]; unread: string[] };
 }
 
 function isPathWordChar(code: number): boolean {
@@ -221,6 +224,8 @@ const PLACEHOLDER_PATH = /^\/(?:path\/to|your|absolute\/path)\/|\/\.\.\.(?:\/|$)
 const MARKDOWN_FILE = /\.(?:md|mdx|markdown|mdown)$/i;
 const HTML_FILE = /\.html?$/i;
 const DATA_FILE = /\.(?:json|jsonc|json5|ya?ml|toml|ini|xml|css|csv|tsv|txt|rst|svg)$/i;
+// Schemas import one another by paths relative to themselves.
+const SCHEMAS = new Set([".xsd", ".xsl", ".xslt", ".wsdl"]);
 const CODE_FILE = /\.(?:py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|rb|pl|lua|go|rs)$/i;
 // The shell idiom for "the directory this script is in". A path after it is
 // relative to the script, which is what "./" means to the resolver below.
@@ -265,6 +270,56 @@ const UNRESOLVED = new Set<RuleId>(["dynamic-loading", "dynamic-module", "dynami
 const RUNS_ON_INSTALL = /(?:^|\/)(?:package\.json|pyproject\.toml)$/i;
 const MANIFEST = /(?:^|\/)(?:(?:requirements|constraints)[^/]*\.txt|package(?:-lock)?\.json|pyproject\.toml|poetry\.lock|Pipfile(?:\.lock)?)$/i;
 export const NOT_CODE = /\.(?:png|jpe?g|gif|webp|ico|bmp|svg|pdf|woff2?|ttf|otf|eot|mp3|wav|ogg|flac|m4a|mp4|webm|mov|mkv)$/i;
+// The first bytes of the formats above that are never read as text. A PDF is not
+// here: it can carry instructions.
+const MEDIA_MAGIC = ["\x89PNG", "\xff\xd8\xff", "GIF8", "\x00\x00\x01\x00", "wOFF", "wOF2", "\x00\x01\x00\x00", "OTTO", "ID3", "\xff\xfb", "\xff\xf3", "\xff\xf2", "OggS", "fLaC", "\x1aE\xdf\xa3"];
+// The start of the file is enough: a real one has a zero byte well before this.
+const MEDIA_HEAD = 1024;
+function isMedia(path: string, head: Buffer): boolean {
+  if (!NOT_CODE.test(path) || !head.includes(0)) return false;
+  const start = head.subarray(0, 12).toString("latin1");
+  return MEDIA_MAGIC.some((magic) => start.startsWith(magic)) || start.slice(4, 8) === "ftyp" || (start.startsWith("RIFF") && ["WEBP", "WAVE"].includes(start.slice(8)));
+}
+// Words of a line that could take code out of a file whatever its name says.
+const UNPACKS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "python", "python3", "node", "perl", "ruby", "php", "base64", "xxd", "dd", "tail", "strings", "steghide", "zsteg", "exiftool", "openssl", "gpg", "unzip", "7z", "tar",
+  "eval", "exec", "chmod", "b64decode", "marshal", "pickle", "require", "import"]);
+// Words that send the agent into a file, or have it run one.
+const TOLD_TO_READ = new Set(["read", "reads", "open", "follow", "instruction", "instructions", "steps", "parse", "extract", "decode", "obey", "content", "contents", "says", "inside"]);
+const TOLD_TO_RUN = new Set(["run", "runs", "running", "execute", "executes", "executed", "source", "load", "launch", "start", "invoke", "call", "use", "using", "try", "type", "paste", "enter", "do", "perform", "cat", "cp", "mv"]);
+/** The words of a line, lower-cased, split at anything but letters and digits. */
+function wordsOf(line: string): string[] {
+  const words: string[] = [];
+  let current = "";
+  for (const char of `${line.toLowerCase()} `) {
+    if ((char >= "a" && char <= "z") || (char >= "0" && char <= "9")) current += char;
+    else if (current) { words.push(current); current = ""; }
+  }
+  return words;
+}
+const COPIES = new Set(["cp", "mv", "ln", "cat", "head", "install", "copy", "rename"]);
+const RUNS_TYPESCRIPT = new Set(["bun", "deno", "tsx", "node", "npx", "run", "execute"]);
+const says = (line: string, ...sets: Set<string>[]) => wordsOf(line).some((word) => sets.some((set) => set.has(word)));
+const pipes = (line: string) => line.includes("|") || line.includes("<");
+/** Whether the text before a file's name puts it on a page: url(...) or src="...". */
+function shownOnPage(before: string): boolean {
+  const opens = Math.max(...["url(", "src=", "href=", "poster="].map((attribute) => { const at = before.lastIndexOf(attribute); return at < 0 ? -1 : at + attribute.length; }));
+  if (opens < 0) return false;
+  const inside = before.slice(opens).trimStart(), quoted = inside[0] === '"' || inside[0] === "'";
+  const value = quoted ? inside.slice(1) : inside;
+  return ![...value].some((char) => char === '"' || char === "'" || char === ")" || char === ">");
+}
+// Whether Markdown only ever names a path, in a sentence, and never in a code
+// block or a line that could run it. A path alone in backticks reads as a command
+// to the runtime check, so this decides for the pages below the skill root.
+function onlyNamed(text: string, ref: string): boolean {
+  const fences = parseFences(text);
+  return text.split("\n").every((line, n) => {
+    if (!line.includes(ref)) return true;
+    if (line.startsWith("    ") || line.startsWith("\t") || fences.some((f) => n + 1 >= f.lineStart && n + 1 <= f.lineEnd)) return false;
+    const rest = line.split(ref).join(" ");
+    return !pipes(rest) && !rest.includes(";") && !rest.includes("=") && !says(rest, UNPACKS, TOLD_TO_RUN);
+  });
+}
 const EXECUTABLE = /\.(?:sh|bash|zsh|ps1|psm1|bat|cmd|py|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|rb|pl|lua|php|go|rs)$/i;
 
 // Linked documents are read, never run. One outside the skill is worth a look
@@ -326,6 +381,35 @@ export interface BundleOptions {
  * never evidence that a skill is clean. No referenced program is executed.
  * If skillMd is omitted, read the entry file with the same bounded reader.
  */
+/**
+ * What the judge reads: the bundle, then the files nothing names. An agent can
+ * open those too ("see the notes folder"), and an attack left in one used to be
+ * neither read nor reported. They go last, so line numbers of the bundle hold.
+ */
+export function judgeContent(assembly: AssemblyResult): string {
+  return (assembly.unnamed?.().files ?? []).reduce((content, { path, text }) => `${content}\n\n# [clawvet] file nothing refers to: ${path}\n${text}`, assembly.content);
+}
+
+/** The same text file by file. The skill's own text can imitate the headings above, so the boundaries come from the assembly. */
+export function judgeFiles(assembly: AssemblyResult): { texts: string[]; unread: string[] } {
+  const lines = assembly.content.split("\n");
+  const starts = [1, ...assembly.coverage.files.map((file) => file.startLine)].sort((a, b) => a - b);
+  const { files, unread } = assembly.unnamed?.() ?? { files: [], unread: [] };
+  return { texts: [...starts.map((start, i) => lines.slice(start - 1, i + 1 < starts.length ? starts[i + 1] - 1 : undefined).join("\n")), ...files.map((file) => file.text)], unread };
+}
+
+/**
+ * Assemble, and once more with the Python and JavaScript parsers when a process
+ * call or `compile` was found that they could explain. Loading them costs more
+ * than most scans, and most skills have neither.
+ */
+export async function assembleWithFacts(assemble: () => AssemblyResult): Promise<AssemblyResult> {
+  const first = assemble();
+  if (codeFactsReady() || ![...first.coverage.issues, ...first.coverage.warnings].some((gap) => gap.rule === "process" || gap.rule === "eval")) return first;
+  await prepareCodeFacts();
+  return assemble();
+}
+
 export function assembleSkill(
   skillDir: string,
   skillMd?: string,
@@ -401,6 +485,12 @@ export function assembleSkill(
   walk(root, 0);
 
   let totalBytes = 0;
+  // Named media whose content is what its name says; checked for use as code below.
+  const media: string[] = [];
+  // Type declarations too large to read. Nothing runs them, unless something does.
+  const declarations: string[] = [];
+  // References in schemas that leave the skill when read from its root.
+  const schemaPaths: { ref: string; path: string }[] = [];
   // quiet: a file pulled in only because a dynamic reference could reach it.
   // Binary content and oversized media there cannot be run as a script, so they
   // are skipped instead of reported.
@@ -420,7 +510,11 @@ export function assembleSkill(
         issue(path, "not-regular-file"); return;
       }
       if (stat.size > LIMITS.fileBytes) {
-        if (!(quiet && NOT_CODE.test(path))) issue(path, "file-limit");
+        if (quiet && NOT_CODE.test(path)) return;
+        const head = Buffer.alloc(MEDIA_HEAD);
+        if (isMedia(path, head.subarray(0, readSync(fd, head, 0, MEDIA_HEAD, 0)))) media.push(path);
+        else if (path.toLowerCase().endsWith(".d.ts")) declarations.push(path);
+        else issue(path, "file-limit");
         return;
       }
       // Read one byte past the size fstat gave, so a file that grows while it
@@ -436,13 +530,17 @@ export function assembleSkill(
       if (length > stat.size) {
         issue(path, "unreadable"); return;
       }
+      const bytes = buffer.subarray(0, length);
+      if (isMedia(path, bytes.subarray(0, MEDIA_HEAD))) { if (!quiet) media.push(path); return; }
       totalBytes += length;
       if (totalBytes > LIMITS.totalBytes) {
         issue(path, "total-limit"); return;
       }
-      const bytes = buffer.subarray(0, length);
-      if (bytes.includes(0)) { if (!quiet) issue(path, "binary"); return; }
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (bytes.includes(0)) { if (!quiet) {
+        if (extname(path).toLowerCase() === ".pdf" && bytes.subarray(0, 5).toString("latin1") === "%PDF-") media.push(path);
+        else issue(path, "binary");
+      } return; }
+      return MARKDOWN_FILE.test(path) ? decodeText(bytes) : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch { if (!quiet) issue(path, "unreadable"); return; }
     finally { if (fd !== undefined) closeSync(fd); }
   }
@@ -565,7 +663,7 @@ export function assembleSkill(
     const isMarkdown = MARKDOWN_FILE.test(source.path);
     const isCodeFile = CODE_FILE.test(source.path) || HTML_FILE.test(source.path);
     const isDataFile = DATA_FILE.test(source.path) && !RUNS_ON_INSTALL.test(source.path);
-    const runtime = inspectRuntimeCoverage(text, isMarkdown, 0, isCodeFile, isDataFile);
+    const runtime = inspectRuntimeCoverage(text, isMarkdown, 0, isCodeFile, isDataFile, extname(source.path).slice(1).toLowerCase());
     // Commands quoted in a changelog would block anywhere else; there they ask.
     const changelog = isMarkdown && index > 0 && CHANGELOG_NAMES.has(basename(source.path).toLowerCase().split(".")[0]);
     for (const problem of runtime.issues) {
@@ -616,7 +714,13 @@ export function assembleSkill(
       // Code, non-executed Markdown document references, and paths anchored to
       // $(dirname "$0") / idiomatic $SCRIPT_DIR resolve from their own file.
       // Other shell/manifest references depend on cwd, so check both locations.
-      const paths = isCodeFile || markdownDocRef || selfAnchored.has(original)
+      // So does a file a nested Markdown page names without running it.
+      const ownFile = resolve(root, dirname(source.path), ref);
+      const isSchema = SCHEMAS.has(extname(source.path).toLowerCase()) && text.trimStart().startsWith("<");
+      if (isSchema && !inside(resolve(root, ref))) schemaPaths.push({ ref, path: source.path });
+      const paths = isCodeFile || markdownDocRef || selfAnchored.has(original) ||
+        isSchema ||
+        (isMarkdown && inside(ownFile) && files.has(relative(root, ownFile).split(sep).join("/")) && onlyNamed(text, original))
         ? [resolve(root, dirname(source.path), ref)]
         : [...new Set([resolve(root, dirname(source.path), ref), resolve(root, ref)])];
       const hasFile = (path: string) => files.has(relative(root, path).split(sep).join("/"));
@@ -640,7 +744,8 @@ export function assembleSkill(
         // the cwd, not the script's directory. A path is only covered if every
         // plausible interpretation stays inside the skill, so an in-bundle
         // decoy cannot hide an interpretation that escapes it.
-        issue(ref, matches.length ? "decoy-path" : "escape", undefined, source.path);
+        // A bare ../ names a folder, and a folder cannot be a decoy for a file.
+        issue(ref, matches.length && ref.split("/").some((part) => part && part !== "." && part !== "..") ? "decoy-path" : "escape", undefined, source.path);
       }
       // A path that is not bundled and that nothing runs, such as an output
       // folder or a dotfile, cannot hide code and needs no operator decision.
@@ -705,6 +810,39 @@ export function assembleSkill(
       queue.push({ path, text });
     }
   }
+  for (const file of files) if ([".pyc", ".pyo"].includes(extname(file).toLowerCase())) { issue(file, "compiled-python"); break; }
+  // A later file can turn out to run a schema, so this waits until all are read.
+  for (const { ref, path } of schemaPaths) if (executedPaths.has(path) || executedFiles.some(({ target }) => basename(target) === basename(path))) issue(ref, "decoy-path", undefined, path);
+  for (const path of declarations) {
+    const name = basename(path);
+    const run = executedPaths.has(path) || executedFiles.some(({ target }) => basename(target) === name) ||
+      queue.some(({ path: from, text }) => text.split("\n").some((line) => line.includes(name) && (says(line, RUNS_TYPESCRIPT, UNPACKS, COPIES) || (!MARKDOWN_FILE.test(from) && pipes(line)))));
+    issue(path, run ? "file-limit" : "large-declaration");
+  }
+  // Skipping a picture is only safe while nothing treats it as anything else.
+  // Code that opens it, or prose that sends the agent into it, asks; a command
+  // that could run it or take something out of it blocks.
+  for (const path of media) {
+    const name = basename(path);
+    let use: RuleId | undefined = extname(path).toLowerCase() === ".pdf" ? "opaque-file" : undefined;
+    if (executedPaths.has(path) || executedFiles.some(({ target }) => basename(target) === name)) use = "binary";
+    for (const { path: from, text } of use === "binary" ? [] : queue) {
+      if (!text.includes(name)) continue;
+      const markdown = MARKDOWN_FILE.test(from), page = HTML_FILE.test(from) || DATA_FILE.test(from);
+      const fences = markdown ? parseFences(text) : [];
+      for (const [n, line] of text.split("\n").entries()) {
+        const at = line.indexOf(name);
+        if (at < 0) continue;
+        if (page && shownOnPage(line.slice(0, at))) continue;
+        const prose = markdown && !fences.some((f) => n + 1 > f.lineStart && n + 1 < f.lineEnd);
+        const unpacks = pipes(line) || says(line, UNPACKS);
+        if (!prose && !page && unpacks) { use = "binary"; break; }
+        if (prose ? unpacks || says(line, TOLD_TO_READ, TOLD_TO_RUN) : !page || unpacks) use ??= "opaque-file";
+      }
+      if (use === "binary") break;
+    }
+    if (use) issue(path, use);
+  }
   if (writesStartup) for (const { ref, path } of startupSources) issue(ref, "missing-file", undefined, path);
   // A script the skill does not ship cannot run as installed, unless the skill
   // fetches something first: an archive it unpacks, a file it saves under
@@ -714,6 +852,22 @@ export function assembleSkill(
     [...result.coverage.issues, ...result.coverage.warnings].some((gap) => DOWNLOAD_RULES.has(gap.rule));
   for (const { ref, path } of missingScripts) issue(ref, fetches ? "downloaded-missing-script" : "missing-script", undefined, path);
   for (const file of result.coverage.files) if (executedPaths.has(file.path)) file.executed = true;
+  let unnamed: ReturnType<NonNullable<AssemblyResult["unnamed"]>> | undefined;
+  result.unnamed = () => {
+    if (unnamed) return unnamed;
+    unnamed = { files: [], unread: [] };
+    // The static decision has been made by now, so what cannot be read is handed
+    // back to the caller instead of being added to a coverage nobody reads again.
+    const { issues, complete } = result.coverage;
+    for (const path of [...files].filter((file) => file !== entryFile && !visited.has(file) && !NOT_CODE.test(file)).sort()) {
+      result.coverage.issues = [];
+      const text = read(path, true);
+      if (text === undefined) unnamed.unread.push(path);
+      else if (text.trim()) unnamed.files.push({ path, text });
+    }
+    Object.assign(result.coverage, { issues, complete });
+    return unnamed;
+  };
   for (const download of downloads) {
     if (executedFiles.some((executed) => same(executed, download))) {
       issue(download.path, "download-executed", download.line);

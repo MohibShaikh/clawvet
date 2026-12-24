@@ -6,7 +6,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareShellFacts, scanSkill, type ScanResult } from "@clawvet/shared";
-import { assembleSkill, ASSEMBLY_LIMITS } from "./assemble.js";
+import { assembleSkill, assembleWithFacts, ASSEMBLY_LIMITS } from "./assemble.js";
 import { applyCoverage } from "./local-scan.js";
 
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -129,7 +129,7 @@ export async function createReview(target: string, blockAt = 76): Promise<Review
   const root = skillRoot(target);
   const before = snapshot(root);
   await prepareShellFacts();
-  const assembly = assembleSkill(root);
+  const assembly = await assembleWithFacts(() => assembleSkill(root));
   // Approving a skill should mean all of it was inspected, so review is strict.
   const scan = applyCoverage(await scanSkill(assembly.content, { skipCache: true, skillName: basename(root), files: assembly.coverage.files }), assembly, "strict");
   const after = snapshot(root);

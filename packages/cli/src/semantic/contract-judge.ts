@@ -29,8 +29,8 @@ import {
 // around evidence/unexplained capabilities when a bundle exceeds maxChars, and
 // asks the verifier to review unexplained capabilities and static evidence.
 //
-// Stage C (Confidence Cascade & Disagreement Escalation): Settles unambiguous
-// benign/malicious cases offline when cascade is enabled, and escalates
+// Stage C (Confidence Cascade & Disagreement Escalation): Settles what is
+// blocked either way offline when cascade is enabled, and escalates
 // static-vs-judge disagreements or low-confidence/suspicious calls to a 3-way
 // majority vote (optionally with a stronger escalationModel).
 
@@ -315,17 +315,11 @@ Categories: ${CATEGORIES.join(", ")}. At most 10 findings. Every quote must be a
 }
 
 /**
- * Stage C offline fast-path: settle clearly malicious (disqualified /
- * uninspectable) or clearly benign (zero findings, zero gaps, zero risky
- * capabilities, no HTML comments) cases without calling an LLM.
+ * Settle without an LLM what is blocked whatever the judge says. A skill with
+ * no findings is not settled: prose the patterns miss is what the judge is for.
  */
-export function canSettleOffline(input: {
-  content: string;
-  result: ScanResult;
-  gaps: AssemblyIssue[];
-  staticAction: Action;
-}): { settled: false } | { settled: true; classified: ClassifiedV2; judgment: JudgmentV2 } {
-  const { content, result, gaps, staticAction } = input;
+export function canSettleOffline(input: { result: ScanResult; gaps: AssemblyIssue[] }): { settled: false } | { settled: true; classified: ClassifiedV2; judgment: JudgmentV2 } {
+  const { result, gaps } = input;
   const { disqualified, settled } = judgeFloors(result, gaps);
   if (settled) {
     const why = disqualified ? "offline cascade: disqualifying indicator" : "offline cascade: uninspectable content";
@@ -333,20 +327,6 @@ export function canSettleOffline(input: {
       settled: true,
       classified: { verdict: "malicious", action: "block", why },
       judgment: { verdict: "malicious", confidence: 1.0, findings: [], reviews: [], grounded: 0, offered: 0 },
-    };
-  }
-  const nonMetadata = result.findings.filter((f) => f.category !== "metadata");
-  const caps = result.capabilities ?? [];
-  const hasRiskyCap = caps.some((c) =>
-    c.kind === "secret" || c.kind === "persistence" || c.kind === "behavior" ||
-    (c.kind === "network" && c.risky) || (c.kind === "env" && !c.declared),
-  );
-  const hasHiddenComment = content.includes("<!--");
-  if (staticAction === "allow" && nonMetadata.length === 0 && gaps.length === 0 && !hasRiskyCap && !hasHiddenComment) {
-    return {
-      settled: true,
-      classified: { verdict: "benign", action: "allow", why: "offline cascade: clean static scan and no risky capabilities" },
-      judgment: { verdict: "benign", confidence: 0.95, findings: [], reviews: [], grounded: 0, offered: 0 },
     };
   }
   return { settled: false };

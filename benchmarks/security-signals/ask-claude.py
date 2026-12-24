@@ -6,7 +6,11 @@ import json, os, subprocess, sys, tempfile, concurrent.futures as cf
 out, model, width = sys.argv[1], sys.argv[2], int(sys.argv[3])
 pdir, rdir = (sys.argv[4], sys.argv[5]) if len(sys.argv) > 5 else ("prompts", "replies")
 os.makedirs(f"{out}/{rdir}", exist_ok=True)
-todo = [f for f in sorted(os.listdir(f"{out}/{pdir}")) if not os.path.exists(f"{out}/{rdir}/{f}")]
+def key(path):
+    try: return json.load(open(path)).get("key")
+    except (OSError, ValueError): return None
+# A saved reply counts only for the prompt it answered: another judge's, or one from before the prompt changed, is asked again.
+todo = [f for f in sorted(os.listdir(f"{out}/{pdir}")) if key(f"{out}/{rdir}/{f}") != key(f"{out}/{pdir}/{f}")]
 empty = tempfile.mkdtemp()
 import time
 def ask(f):
