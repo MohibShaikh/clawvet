@@ -308,7 +308,10 @@
       "type": "object",
       "required": [
         "level",
-        "reasons"
+        "title",
+        "items",
+        "notChecked",
+        "minor"
       ],
       "properties": {
         "level": {
@@ -318,11 +321,104 @@
             "clear"
           ]
         },
-        "reasons": {
+        "title": {
+          "type": "string"
+        },
+        "items": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "object",
+            "required": [
+              "what",
+              "check",
+              "severity",
+              "places",
+              "morePlaces"
+            ],
+            "properties": {
+              "what": {
+                "type": "string"
+              },
+              "check": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "places": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "file"
+                  ],
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "morePlaces": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "code": {
+                "type": "string"
+              }
+            }
           }
+        },
+        "notChecked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "why",
+              "places",
+              "morePlaces"
+            ],
+            "properties": {
+              "why": {
+                "type": "string"
+              },
+              "places": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "file"
+                  ],
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "morePlaces": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

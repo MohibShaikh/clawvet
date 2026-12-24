@@ -4,12 +4,12 @@ import chalk from "chalk";
 import { discoverAuditTargets, type AuditEcosystem, type AuditTarget } from "../skill-dirs.js";
 import { failsAt, type FailOn } from "../local-scan.js";
 import {
-  printCompactAuditRow,
   printMachinePermissionsSummary,
   scanAuditTarget,
   summarizeAuditPermissions,
   type AuditScanEntry,
 } from "../audit-scanners.js";
+import { printAuditReport } from "../output/audit-report.js";
 import { printScanResult } from "../output/terminal.js";
 
 const isDirectory = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
@@ -18,7 +18,7 @@ export interface AuditOptions {
   dir?: string;
   format?: "terminal" | "json";
   failOn?: FailOn;
-  summary?: boolean;
+  all?: boolean;
   ecosystem?: AuditEcosystem;
   env?: NodeJS.ProcessEnv;
   cwd?: string;
@@ -62,13 +62,6 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
   }
 
   const skills: AuditScanEntry[] = [];
-  log(
-    chalk.bold(
-      options.dir
-        ? `\nClawVet Audit — Scanning skills in ${options.dir}\n`
-        : "\nClawVet Audit — Scanning installed agent skills, rules, hooks, plugins & MCP configs\n",
-    ),
-  );
 
   let totalScanned = 0;
   let totalThreats = 0;
@@ -85,13 +78,7 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
       grades[entry.riskGrade] = (grades[entry.riskGrade] ?? 0) + 1;
     }
 
-    if (!json) {
-      if (options.summary) {
-        printCompactAuditRow(entry);
-      } else {
-        printScanResult(entry);
-      }
-    }
+    if (!json && options.all) printScanResult(entry, { all: true });
   }
 
   const permissions = summarizeAuditPermissions(skills);
@@ -101,11 +88,12 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
       log(chalk.dim("  No installed skills, agent rules, hooks, plugins, or MCP configs found."));
       log(chalk.dim("  Tip: pass --dir <path> to scan a specific folder, or run 'clawvet init' to protect OpenClaw, Claude Code, Codex & Cursor.\n"));
     } else {
-      printMachinePermissionsSummary(skills, permissions, grades, totalThreats);
+      if (options.all) printMachinePermissionsSummary(skills, permissions, grades, totalThreats);
+      printAuditReport(skills);
     }
   }
 
-  if (incomplete) console.error(`${incomplete} item(s) could not be fully inspected; review required.`);
+  if (incomplete && json) console.error(`${incomplete} item(s) could not be fully inspected; review required.`);
 
   if (json) {
     console.log(

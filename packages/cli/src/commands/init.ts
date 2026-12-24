@@ -583,9 +583,9 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
   // 6. Instant payoff: run a compact multi-agent audit right away
   if (options.audit !== false && !dryRun) {
     console.log(chalk.bold("Running immediate audit of your installed skills, rules, hooks & MCP configs..."));
-    await auditCommand({ summary: true, env, cwd });
+    await auditCommand({ env, cwd });
   } else if (dryRun) {
-    console.log(chalk.dim("[dry-run] Skipped audit execution. Run 'clawvet audit --summary' any time to inspect your machine.\n"));
+    console.log(chalk.dim("[dry-run] Skipped audit execution. Run 'clawvet audit' any time to inspect your machine.\n"));
   }
 
   return summary;

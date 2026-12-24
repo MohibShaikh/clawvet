@@ -15,6 +15,9 @@
 - That is a looser check on malicious skills. It fails 79% of them, against 99%
   with `--fail-on high`. It lists most of the rest for review and finds nothing
   in 1.5%.
+- Those are skills from the collection the scanner was tuned on. On 622 malicious
+  skills from other sources it fails 23.5%, lists 30.4% for review and finds
+  nothing in 46.1%. It fails 3.1% of 1,066 safe ones. See `docs/benchmarks.md`.
 - The GitHub Action and the pre-commit hook now use `attack` by default. Set
   `fail-on: high` to keep the old behaviour. The Action has a new `outcome`
   output, and warns when a build passes with something to review.
@@ -23,31 +26,50 @@
   to date.
 - JSON reports have a new `outcome` field. Nothing else in them changed, and
   `scan` and `audit` keep their exit codes unless you pass `--fail-on attack`.
+- The report is shorter. It starts with what to open first, with the file, the
+  line and what to check there, and says each thing once. Smaller findings are
+  only counted. `--all` prints every finding. On 666 published skills, 98% of
+  reports fit in 40 lines and none leaves out a critical or high finding.
+- `clawvet ./my-skill` works without `scan`. Given a folder of skills, it checks
+  them all. A GitHub address downloads the skill first.
+- `clawvet audit` says how many items need you and lists only those. It used to
+  print a row or a full report for each one. `--all` still does. `--summary`
+  does nothing now, and scripts that pass it keep working.
+- Reports use plain words, such as "Reads your SSH or private keys". JSON
+  findings, SARIF and ignore files keep the old titles.
+- The grade and score show only with `--all`. JSON, badges and pull request
+  comments still have them.
+- `clawvet --help` starts with the three commands most people need. The README
+  is a quarter of its old length, and the rest moved to `docs/`.
+- Apps can use ClawVet directly. `createChecker()` from the `clawvet` package
+  scans in a worker thread, and `clawvet serve` answers JSON lines for apps in
+  other languages. See `docs/embed.md`.
+- An app that checks an unchanged skill again gets the remembered result.
+  ClawVet compares the files' contents first. On 666 published skills the first
+  pass took 76 seconds and the next 1.9.
+- The first check of a large skill is faster in an app. The 30 slowest published
+  skills took 39 seconds together, down from 53, with the same findings.
 - Badges for grades A and B say "low risk" instead of "safe".
 
 **AI judge (`--semantic`)**
 
-- `--semantic` has a new default judge. The old one asked the model for one
-  overall opinion, and most of its false alarms were remarks about sloppy code.
-  The new one stops an install only for hostile behaviour. Other concerns are
-  notes, unless the scanner alone would have blocked the skill, and then ClawVet
-  asks. Set `CLAWVET_SEMANTIC_MODE=v2` to go back.
-- Measured with Claude Haiku 5.5. It stopped 120 of 120 malicious skills that
-  were not used for tuning (118 blocked, 2 asked), against 119 for 0.30.3. On 96
-  published skills picked at random and never looked at before, it interrupted 20
-  and blocked 9 of those. The 0.30.3 scanner without a judge interrupts 28 of the
-  same 96 and blocks 19. One published skill in five is still too many to stop.
-  Eight of the 20 are skills too long to read in full.
+- On 200 skills from sources we did not tune on, half of them malicious, the gate
+  with `--semantic` and Claude Haiku 5.5 stopped 93 of 100 malicious skills and 16
+  of 100 safe ones. The offline scan alone stopped 47 and 9. The judge works as it
+  did in 0.30.3, and now reads long skills in parts.
+- `CLAWVET_SEMANTIC_MODE=narrow` picks a new judge that stops an install only for
+  hostile behaviour. It asks less and misses more. On the same 200 it stopped 69
+  malicious skills and 5 safe ones.
+- With the narrow judge, ClawVet asks about some things whatever the model says: a
+  file that names SSH or cloud keys and also sends data out, changes to your
+  agent's global settings or memory, a skill that updates itself, instructions to
+  follow a web page that can change later, and a skill too long to read in full.
+  It also reads text files that nothing in the skill mentions.
 - Without `--semantic`, disguised attacks mostly get through. A review wrote 35
   attacks that pose as ordinary features such as backup or sync. The scanner alone
-  allowed 26 of them. With the judge, 1 was allowed.
-- ClawVet asks about some things whatever the model says: a file that names SSH
-  or cloud keys and also sends data out, changes to your agent's global settings
-  or memory, a skill that updates itself, instructions to follow a web page that
-  can change later, and a skill too long to read in full.
+  allowed 26 of them. With `--semantic`, 3 were allowed. With the narrow judge, 1.
 - The judge reads skills of up to about 580,000 characters in parts. It used to
-  read the first 60,000. It also reads text files that nothing in the skill
-  mentions.
+  read the first 60,000.
 - A reply that cannot be read is asked for once more.
 - `clawvet gate --print-config --semantic` now gives the judge 25 seconds. The
   slowest of 247 replies took 21. If you use the judge with OpenClaw, print the

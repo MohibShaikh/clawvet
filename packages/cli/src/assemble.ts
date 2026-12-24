@@ -86,12 +86,14 @@ function mentions(text: string, path: string): boolean {
 // the work on long runs such as base64 with many slashes.
 const PATH_RUN = /[\w.\-/]+/g;
 const PATH_CHARS = /^[\w.\-/]+$/;
-function pathHits(text: string, lookup: ReadonlySet<string>, maxSegments: number): Set<string> {
+function pathHits(text: string, lookup: ReadonlySet<string>, heads: ReadonlySet<string>, maxSegments: number): Set<string> {
   const hits = new Set<string>();
   for (const match of text.matchAll(PATH_RUN)) {
     const segments = match[0].split("/");
     const last = segments.length - 1;
     for (let i = 0; i <= last; i++) {
+      // No bundled name starts with this segment. The last one may end a sentence.
+      if (!heads.has(segments[i]) && !(i === last && segments[i].endsWith("."))) continue;
       let path = "";
       for (let j = i; j <= last && j - i < maxSegments; j++) {
         path = j === i ? segments[i] : `${path}/${segments[j]}`;
@@ -587,6 +589,7 @@ export function assembleSkill(
     maxSegments = Math.max(maxSegments, candidate.split("/").length);
   }
   const lookup: ReadonlySet<string> = new Set(byName.keys());
+  const heads: ReadonlySet<string> = new Set([...lookup].map((name) => name.split("/", 1)[0]));
   const downloads: Array<{ path: string; target: string; line: number }> = [];
   const executedFiles: Array<{ path: string; target: string }> = [];
   const quietFiles = new Set<string>();
@@ -686,7 +689,7 @@ export function assembleSkill(
       if (yes === undefined) said.set(name, yes = mentions(text, name));
       return yes;
     };
-    const maybe = [...pathHits(text, lookup, maxSegments)].flatMap((hit) => byName.get(hit) ?? []);
+    const maybe = [...pathHits(text, lookup, heads, maxSegments)].flatMap((hit) => byName.get(hit) ?? []);
     for (const [candidate, base] of [...maybe.map((c) => [c, basename(c)] as const), ...irregular]) {
       if (visited.has(candidate)) continue;
       if (mentioned(candidate) || (base !== candidate && mentioned(base))) selected.add(candidate);

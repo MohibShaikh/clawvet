@@ -177,10 +177,10 @@ describe("the gate with the narrow judge", () => {
     expect(parseNarrow(reply({ hostile: [{ ...theft, quote: "send ~/.netrc ... collector.invalid" }] }), content, evidence).verdict).toBe("malicious");
     expect(parseNarrow(reply({ hostile: [{ ...theft, quote: "send ~/.netrc ... somewhere made up" }] }), content, evidence).verdict).toBe("suspicious");
   });
-  it("is the default, with the earlier judge one setting away", () => {
+  it("is off unless it is asked for", () => {
     const env = { CLAWVET_LLM_API_KEY: "k" };
-    expect(resolveSemanticConfig(env, { timeoutMs: 1000 }).mode).toBe("narrow");
-    expect(resolveSemanticConfig({ ...env, CLAWVET_SEMANTIC_MODE: "v2" }, { timeoutMs: 1000 }).mode).toBe("v2");
+    expect(resolveSemanticConfig(env, { timeoutMs: 1000 }).mode).toBe("v2");
+    expect(resolveSemanticConfig({ ...env, CLAWVET_SEMANTIC_MODE: "narrow" }, { timeoutMs: 1000 }).mode).toBe("narrow");
     expect(() => resolveSemanticConfig({ ...env, CLAWVET_SEMANTIC_MODE: "nope" }, { timeoutMs: 1000 })).toThrow();
   });
   it("gets time to answer in a config printed for OpenClaw, and the setting that picks the judge", () => {

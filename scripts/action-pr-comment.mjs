@@ -105,7 +105,8 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
   const score = Math.round(Number(headResult.riskScore ?? 0));
   // Reports from before `outcome` existed only have the gate's recommendation.
   const level = headResult.outcome?.level ?? ({ block: "attack", warn: "review", approve: "clear" }[headResult.recommendation] ?? "review");
-  const reasons = Array.isArray(headResult.outcome?.reasons) ? headResult.outcome.reasons : [];
+  const at = (entry) => (entry.places ?? []).map((p) => `${p.file}${p.line ? `:${p.line}` : ""}`).join(", ");
+  const reasons = (headResult.outcome?.items ?? []).slice(0, 6).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}. ${escapeMdCell(item.check)}`);
   const label = GRADE_LABELS[grade] || "review";
   const color = GRADE_COLORS[grade] || "lightgrey";
   const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${encodeURIComponent(label)}-${color}`;
@@ -118,7 +119,7 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
     "",
     `[![ClawVet ${grade}](${badgeUrl})](${repoLink}) &nbsp; **Grade ${grade}** (risk **${score}/100**) &nbsp;|&nbsp; Result: **${OUTCOME_LABELS[level] ?? OUTCOME_LABELS.review}**`,
     "",
-    ...(reasons.length ? [...reasons.map((reason) => `- ${escapeMdCell(reason)}`), ""] : []),
+    ...(reasons.length ? [...reasons.map((reason) => `- ${reason}`), ""] : []),
     ...(level === "clear" ? ["ClawVet found nothing to flag. That is not proof the skill is safe.", ""] : []),
   ];
 

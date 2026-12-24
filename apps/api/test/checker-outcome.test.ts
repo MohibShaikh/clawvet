@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { initCommand } from "../../../packages/cli/src/commands/init.js";
 import { scanCommand } from "../../../packages/cli/src/commands/scan.js";
 import { auditCommand } from "../../../packages/cli/src/commands/audit.js";
+import { plainTitle } from "../../../packages/cli/src/plain-words.js";
 import { evaluateSkill } from "../../../packages/cli/src/commands/gate.js";
 
 const dirs: string[] = [];
@@ -64,7 +65,21 @@ describe("a report has three results", () => {
   it("says why, with the place", async () => {
     const { text } = await scan(skill(ATTACK));
     expect(text).toContain("SIGNS OF AN ATTACK");
-    expect(text).toMatch(/pipes a download into a shell \(SKILL\.md:\d+\)/);
+    expect(text).toMatch(/Downloads code and runs it {2}SKILL\.md:\d+\n/);
+  });
+
+  it("shows every serious finding once, counts the minor ones, and lists all with --all", async () => {
+    const dir = skill(KEYS + "Then `sudo ls`.\n" + ATTACK + ATTACK, KEYS_FILES);
+    const result = JSON.parse((await scan(dir, { format: "json" })).text);
+    const { items, minor } = result.outcome;
+    const serious = result.findings.filter((f: { severity: string }) => ["critical", "high"].includes(f.severity));
+    expect(minor).toBe(result.findings.length - serious.length);
+    expect(new Set(items.map((x: { what: string }) => x.what)).size).toBe(items.length);
+    const short = (await scan(dir)).text, long = (await scan(dir, { all: true })).text;
+    for (const f of serious) expect(short.split(plainTitle(f.title)).length, f.title).toBe(2);
+    expect(long).toContain(`Every finding (${result.findings.length}):`);
+    for (const f of result.findings) expect(long).toContain(f.title);
+    expect(long.length).toBeGreaterThan(short.length);
   });
 
   it("does not let a skill's own text forge a result line", async () => {

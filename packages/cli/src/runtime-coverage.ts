@@ -322,7 +322,7 @@ function tokenize(line: string): Token[] {
     }
     if (char === "'" || char === '"') { quote = char; continue; }
     if (char === "`" || char === "$" || char === "*" || char === "?" || char === "[") dynamic = true;
-    if (/\s/.test(char)) { flush(); continue; }
+    if ((char <= " " || char > "~") && /\s/.test(char)) { flush(); continue; }
     if ("|;&<>()".includes(char)) {
       flush(); tokens.push({ value: char, dynamic: false, operator: true }); continue;
     }
@@ -332,17 +332,19 @@ function tokenize(line: string): Token[] {
   return tokens;
 }
 
-// Whether a shell line ends inside a quoted string.
-function unclosedQuote(line: string): boolean {
-  let quote = "";
-  for (let i = 0; i < line.length; i++) {
+// The quote a shell line ends inside, or "". `open` is the state the line before
+// it ended in: a quote, and a backslash when that also escapes the line break.
+function openQuote(line: string, open = ""): string {
+  let quote = open[0] ?? "";
+  if (!quote && !line.includes("'") && !line.includes('"')) return "";
+  for (let i = open.length > 1 ? 1 : 0; i < line.length; i++) {
     const char = line[i];
-    if (char === "\\" && quote !== "'") { i++; continue; }
+    if (char === "\\" && quote !== "'") { if (++i === line.length) return quote && `${quote}\\`; continue; }
     if (quote) { if (char === quote) quote = ""; }
     else if (char === "'" || char === '"') quote = char;
-    else if (char === "#" && (i === 0 || /\s/.test(line[i - 1]))) return false;
+    else if (char === "#" && (i === 0 || /\s/.test(line[i - 1]))) return "";
   }
-  return quote !== "";
+  return quote;
 }
 
 // Read one literal argument without evaluating JavaScript, Python or shell.
@@ -408,23 +410,25 @@ function namesDirectory(line: string, start: number, token: string, ran = false)
   return BEFORE_PATH_NOUN.test(before) || AFTER_PATH_NOUN.test(line.slice(start + token.length).replace(/^`/, ""));
 }
 
+const firstWord = (text: string) => { const trimmed = text.trim(), end = trimmed.search(/\s/); return end < 0 ? trimmed : trimmed.slice(0, end); };
 function proseCommands(line: string, dataFile = false): string[] {
   const commands: string[] = [];
   const starts = (text: string) => {
-    const first = (text.trim().split(/\s+/)[0] ?? "").replace(/^["']|["']$/g, "");
+    const first = firstWord(text).replace(/^["']|["']$/g, "");
     return PROSE_COMMAND.test(first) && !(dataFile && /^\.{1,2}\//.test(first));
   };
-  for (const span of line.matchAll(/`([^`\n]+)`/g)) {
+  const ticks = line.includes("`");
+  for (const span of ticks ? line.matchAll(/`([^`\n]+)`/g) : []) {
     if (namesDirectory(line, span.index! + 1, span[1])) continue;
     if (starts(span[1])) commands.push(span[1]);
   }
-  const lead = line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1))
+  const lead = (ticks ? line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1)) : line)
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)*/, "")
     .replace(/^(?:step\s+\d+\s*:\s*)?/i, "")
     // Sequencing words lead into a command as often as an imperative does.
     .replace(/^(?:(?:and\s+)?then|next|finally|afterwards|now)\b,?\s*/i, "");
   const rest = lead.replace(IMPERATIVE, "");
-  const first = rest.trim().split(/\s+/)[0] ?? "";
+  const first = firstWord(rest);
   if (starts(rest) && !commands.includes(rest) && !namesDirectory(rest.trim(), 0, first, rest !== lead)) commands.push(rest);
   return commands;
 }
@@ -627,7 +631,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       const reads = [...sentence.matchAll(/\b(?:read|open|retrieve|fetch|download|visit|consult|load|get)\s+(?:(?:the|file|page|document|contents|of|from|at)\s+){0,4}/gi)]
         .map(match => ({ index: match.index!, target: proseReference(sentence.slice(match.index! + match[0].length)) }))
         .filter((read): read is { index: number; target: string } => instructionResource(read.target));
-      for (const use of sentence.matchAll(new RegExp(INSTRUCTION_USE.source, "gi"))) {
+      for (const use of INSTRUCTION_USE.test(sentence) ? sentence.matchAll(new RegExp(INSTRUCTION_USE.source, "gi")) : []) {
         const location = sentence.slice(use.index! + use[0].length).match(/^\s+(?:in|from|at|inside)\s+/i);
         const explicit = location ? proseReference(sentence.slice(use.index! + use[0].length + location[0].length)) : undefined;
         const priorRead = reads.filter(read => read.index < use.index!).at(-1)?.target;
@@ -942,8 +946,15 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     if (shell && !data) {
       line = line.replace(/^\s*(?:\$|>|PS [^>\n]*>)\s+/, "");
       // A quoted argument can span lines, such as a JSON request body.
-      while (unclosedQuote(line) && index + 1 < lines.length && !/^\s*(`{3,}|~{3,})/.test(lines[index + 1])) {
-        line += "\n" + lines[++index];
+      let open = openQuote(line);
+      if (open) {
+        const parts = [line];
+        while (open && index + 1 < lines.length && !/^\s*(`{3,}|~{3,})/.test(lines[index + 1])) {
+          const next = "\n" + lines[++index];
+          parts.push(next);
+          open = openQuote(next, open);
+        }
+        line = parts.join("");
       }
       heredoc = line.match(/<<-?\s*(["']?)([A-Za-z_]\w*)\1/)?.[2];
     }

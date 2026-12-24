@@ -2,6 +2,61 @@
 
 All untrusted skill evaluations run inside the no-network Docker sandbox ([benchmarks/capability-diff/sandbox.sh](../benchmarks/capability-diff/sandbox.sh)).
 
+## Skills from sources we did not tune on (unreleased)
+
+Measured on 2026-12-23. We wrote the scoring rules down before the first run and did not open the missed cases.
+
+The set has 622 malicious and 1,066 safe skills:
+
+- 1,551 come from [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench) and SkillBench-1650, without the sources we tuned on (MalSkillBench, SkillTrustBench and ClawHub Security Signals) and without any `SKILL.md` text found in our other test sets. They are the sealed half of a split made on 2026-12-02. We scored versions from that week on it too, and looked only at totals.
+- 137 come from [govbench](https://github.com/obielin/govbench) and [agent-security-benchmark](https://github.com/nofly-org/agent-security-benchmark), downloaded on the day.
+
+### Offline scan
+
+| | Attack | Attack or review |
+|---|---|---|
+| Recall | 23.5% (20.3 to 27.0) | 53.9% (49.9 to 57.7) |
+| Precision | 81.6% (75.2 to 86.6) | 53.1% (49.2 to 57.0) |
+| Safe skills flagged | 3.1% (2.2 to 4.3) | 27.8% (25.2 to 30.5) |
+| Accuracy | 69.8% (67.6 to 72.0) | 65.5% (63.2 to 67.7) |
+| F1 | 36.5% | 53.5% |
+
+The ranges are 95% Wilson intervals. On the SkillTrustBench tuning set the same scan has 79.4% recall and 96.8% precision for "attack".
+
+| Malicious skills | Attack | Attack or review |
+|---|---|---|
+| Found in the wild (88) | 58.0% | 77.3% |
+| Planted in normal skills, from SkillHarm and SkillSafetyBench (318) | 2.2% | 45.6% |
+| Other constructed cases (216) | 40.7% | 56.5% |
+
+How the same check does on other sets:
+
+| Skills | Attack | Review | Nothing found |
+|---|---|---|---|
+| 166 published skills | 12.7% | 25.3% | 62.0% |
+| 926 malicious skills (half of the SkillTrustBench tuning set) | 79.0% | 19.4% | 1.5% |
+| 35 attacks written to look like normal features | 22.9% | 14.3% | 62.9% |
+
+The first run used the benchmark's text files, which hold only `SKILL.md`, and found 21.9%. The numbers above use the authors' complete packages for the malicious skills. The safe skills have no published packages, so they stayed as one file each. Real safe skills have more files and get flagged more.
+
+The benchmark's authors [report](https://github.com/protectskills/MaliciousSkillBench/tree/main/scanner_eval) 2.5% recall for Cisco's scanner, 0% for SkillSpector and 25.3% for SkillFortify, all offline. Their split has a different mix of sources, so those are context and not a ranking.
+
+### Install gate with `--semantic`
+
+100 malicious and 100 safe skills from the same set, picked by hash in proportion to each source. Claude Haiku 5.5 at low effort, one run for each judge, no failed replies.
+
+| | Malicious stopped | Malicious blocked | Safe stopped | Safe blocked |
+|---|---|---|---|---|
+| Offline scan only | 47% (38 to 57) | 27% | 9% (5 to 16) | 3% |
+| With `--semantic` (default judge) | 93% (86 to 97) | 62% | 16% (10 to 24) | 1% |
+| With `--semantic` and `CLAWVET_SEMANTIC_MODE=narrow` | 69% (59 to 77) | 57% | 5% (2 to 11) | 0% |
+
+"Stopped" means blocked or asked about. The narrow judge was going to be the default. It asks fewer questions, and on the malicious skills we had tested before, both judges stopped nearly all of them. Here the default judge stopped 26 malicious skills that the narrow one allowed, and the narrow one stopped 2 that the default allowed. Of the 42 from SkillHarm, the default judge stopped 39 and the narrow one 23. So the narrow judge stays an option.
+
+We picked the default with this sample in view, so 93% may be a little high.
+
+On 35 attacks written to pose as ordinary features, such as backup or sync, the default judge stopped 32 and the narrow one 34. The offline scan stops 9. Neither judge stopped any of 13 harmless skills that do similar things. The narrow judge has fixed checks for such attacks, and we wrote those checks with these 35 in view. We tried the same checks with the default judge on the saved replies. They caught 1 more of the 35, changed nothing on the 200 skills above, and asked about 3 more of 175 published skills, so we left them out.
+
 ## SkillTrustBench v1.1 (held out)
 
 [SkillTrustBench](https://huggingface.co/datasets/cuhk-zhuque/SkillTrustBench) v1.1 defines a fixed 556-case leaderboard subset: 316 malicious, 74 suspicious, and 166 normal skills, with full bundles. Measured once on that subset, with the design frozen beforehand and the judge tuned only on cases outside the leaderboard subset:

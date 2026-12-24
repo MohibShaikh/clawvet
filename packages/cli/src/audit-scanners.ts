@@ -676,25 +676,6 @@ const GRADE_COLORS: Record<string, (s: string) => string> = {
   F: chalk.bgRed.white.bold,
 };
 
-export function printCompactAuditRow(entry: AuditScanEntry): void {
-  const eco = ECOSYSTEM_LABELS[entry.ecosystem] ?? entry.ecosystem;
-  const grade = entry.status === "failed" ? chalk.bgRed.white.bold(" ERR ") : (GRADE_COLORS[entry.riskGrade] ?? chalk.white)(` ${entry.riskGrade} `);
-  const score = entry.status === "failed" ? "inc " : `${String(Math.round(entry.riskScore)).padStart(3)} `;
-  const caps = entry.capabilities ?? [];
-  const highlights: string[] = [];
-  const secrets = caps.filter((c) => c.kind === "secret").map((c) => c.value);
-  const persist = caps.filter((c) => c.kind === "persistence").map((c) => c.value);
-  const riskySites = caps.filter((c) => c.kind === "network" && c.risky).map((c) => c.value);
-  if (secrets.length) highlights.push(chalk.red(`secrets:${secrets.slice(0, 2).join(",")}`));
-  if (persist.length) highlights.push(chalk.yellow(`persist:${persist.slice(0, 2).join(",")}`));
-  if (riskySites.length) highlights.push(chalk.magenta(`risky:${riskySites.slice(0, 2).join(",")}`));
-  if (!highlights.length && entry.findings.length > 0) {
-    highlights.push(chalk.dim(`${entry.findings.length} finding${entry.findings.length === 1 ? "" : "s"}`));
-  }
-  const extra = highlights.length ? `  ${highlights.join(" ")}` : "";
-  console.log(`  ${grade} ${chalk.dim(score)} ${chalk.cyan(eco.padEnd(11))} ${sanitizeTerminal(entry.skillName)}${extra}`);
-}
-
 export function printMachinePermissionsSummary(
   entries: AuditScanEntry[],
   permissions: MachinePermissionsSummary,

@@ -14,6 +14,8 @@
 
 Use `--ecosystem <name>` to audit one of them.
 
+The audit counts everything it checked and lists only what needs you, with up to two reasons each. `--all` prints the full report for every item, and what they can reach together. `--format json` has everything too.
+
 ## Edit guards
 
 `clawvet init` adds a guard hook to each agent it finds. The hook scans a file the agent just wrote when that file is a skill, rule, hook config or MCP config. For a skill, including a helper script inside its folder, it warns when the install gate would warn or block. Ordinary source files are ignored.
