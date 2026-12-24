@@ -34,7 +34,8 @@
   review, with the key and the site it goes to. A skill that sent your AWS key to
   a strange site used to get "nothing found", with the finding only counted. An
   address ClawVet cannot read is listed as that. This adds a review to 5 of 666
-  published skills. JSON findings name the sites in `sentTo`.
+  published skills. JSON findings name the sites in `sentTo`
+  and the keys in `keys`.
 - `clawvet ./my-skill` works without `scan`. Given a folder of skills, it checks
   them all. A GitHub address downloads the skill first.
 - `clawvet audit` says how many items need you and lists only those. It used to

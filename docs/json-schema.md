@@ -9,7 +9,7 @@ Read the exit code first.
 | Exit | Meaning | stdout |
 |---|---|---|
 | 0 | The scan ran and passed. | One JSON document. |
-| 1 | The scan ran and failed: inspection was incomplete (`status: "failed"`), or a finding reached `--fail-on`. With `--fail-on attack`, only `outcome.level: "attack"` exits 1. | One JSON document. |
+| 1 | The scan ran and failed: inspection was incomplete (`status: "failed"`), or a finding reached `--fail-on`. With `--fail-on attack`, only `outcome.level: "attack"` exits 1, unless `--strict` is set: then an incomplete inspection exits 1 too. | One JSON document. |
 | 1 | The skill matched a `.clawvetban` entry in the working directory. | Empty. The reason is on stderr. |
 | 2 | The scan did not run. Nothing was scanned. | Empty. The reason is on stderr. |
 
@@ -57,7 +57,7 @@ All fields below are present on every report unless marked optional.
 
 ### Findings
 
-Each finding has `category`, `severity` (`critical`, `high`, `medium`, `low`), `title`, `description` and `analysisPass`. Optional fields are `evidence`, `lineNumber` (a line in the scanned content, or `null`), `file`, `confidence` (0 to 1), `fix`, `sentTo` (the sites a key or private data is sent to, with `"unknown"` for an address ClawVet could not read), and `disqualifying` (a known-bad indicator that blocks on its own).
+Each finding has `category`, `severity` (`critical`, `high`, `medium`, `low`), `title`, `description` and `analysisPass`. Optional fields are `evidence`, `lineNumber` (a line in the scanned content, or `null`), `file`, `confidence` (0 to 1), `fix`, `sentTo` (the sites a key or private data is sent to, with `"unknown"` for an address ClawVet could not read), `keys` (the secret environment variables that send carries), and `disqualifying` (a known-bad indicator that blocks on its own).
 
 `category` and `title` are free text. Rules are added and renamed between releases, so do not gate on their exact values. Gate on `severity`, `prediction`, `verdict`, `recommendation` or `status`.
 

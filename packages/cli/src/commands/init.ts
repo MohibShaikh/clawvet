@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
-import { DEFAULT_BLOCK_AT, buildGateConfig, evaluateSkill, type BuiltGateConfig } from "./gate.js";
+import { buildGateConfig, evaluateSkill, type BuiltGateConfig } from "./gate.js";
 import { auditCommand } from "./audit.js";
 import { scanAuditTarget } from "../audit-scanners.js";
 import { sanitizeTerminal } from "../output/terminal.js";
@@ -377,12 +377,12 @@ async function applyHookPatch(opts: {
   }
 }
 
-/** Whether an OpenClaw config already runs `clawvet gate`, so init keeps it up to date. */
+/** Whether an OpenClaw config already runs `clawvet gate` (or its alias `policy`), so init keeps it up to date. */
 function hasClawVetGate(path: string): boolean {
   try {
     const { security } = readJsonObject(path) as { security?: { installPolicy?: { exec?: { args?: unknown } } } };
     const args = security?.installPolicy?.exec?.args;
-    return Array.isArray(args) && args.includes("gate") && args.some((arg) => typeof arg === "string" && arg.includes("clawvet"));
+    return Array.isArray(args) && (args.includes("gate") || args.includes("policy")) && args.some((arg) => typeof arg === "string" && arg.includes("clawvet"));
   } catch { return false; }
 }
 
@@ -414,7 +414,7 @@ export async function initCommand(options: InitOptions = {}): Promise<InitSummar
 
   // 1. OpenClaw install gate. It stops installs, so it is asked for: by name, by
   // an option that only configures it, or by already being there.
-  const wantsGate = options.installGate || options.strict || options.semantic || (options.blockAt ?? DEFAULT_BLOCK_AT) !== DEFAULT_BLOCK_AT ||
+  const wantsGate = options.installGate || options.strict || options.semantic || options.blockAt !== undefined ||
     !!options.openclawConfig || (!!targets.openclawConfig && hasClawVetGate(targets.openclawConfig.path));
   if (targets.openclawConfig && !wantsGate) {
     console.log(chalk.cyan(`Detected OpenClaw config: ${targets.openclawConfig.path}`));

@@ -25,6 +25,8 @@ export interface Finding {
   disqualifying?: boolean;
   /** Sites a secret is sent to. "unknown" stands for an address the scan could not read. */
   sentTo?: string[];
+  /** The secret environment variables a network send carries, when it sends named keys. */
+  keys?: string[];
 }
 
 export type CapabilityKind = "network" | "secret" | "env" | "persistence" | "behavior";

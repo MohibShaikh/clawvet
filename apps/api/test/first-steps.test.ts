@@ -25,6 +25,14 @@ describe("clawvet <target>", () => {
     expect(withCommand([join(one, "SKILL.md")], commands)).toEqual(["scan", join(one, "SKILL.md")]);
     expect(withCommand([root, "--fail-on", "attack"], commands)).toEqual(["audit", "--dir", root, "--fail-on", "attack"]);
   });
+  it("treats a package.json as a plugin only when it is one", () => {
+    const root = temp();
+    skill(root, "one", "Formats dates.\n");
+    writeFileSync(join(root, "package.json"), "{}");
+    expect(withCommand([root], commands)).toEqual(["audit", "--dir", root]);
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "p", openclaw: { extensions: ["./index.js"] } }));
+    expect(withCommand([root], commands)).toEqual(["scan", root]);
+  });
   it("downloads only for a web address or when told to", () => {
     expect(withCommand(["https://github.com/a/b"], commands)).toEqual(["scan", "https://github.com/a/b", "--remote"]);
     expect(withCommand(["https://github.com/a/b", "--remote"], commands)).toEqual(["scan", "https://github.com/a/b", "--remote"]);

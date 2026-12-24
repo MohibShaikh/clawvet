@@ -59,7 +59,8 @@ const CHECKS: Record<string, string> = {
 };
 // Nearly every skill that calls an API sends that API its key, and so does one
 // that steals it. The reader can tell which from the name of the site.
-const KEY_SENT = "Sensitive data flows to a network send", SENDS_KEY = "Sends a key or password over the network";
+const KEY_SENT = "Sensitive data flows to a network send";
+export const SENDS_KEY = "Sends a key or password over the network";
 const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const PLACES = 3;
 
@@ -86,13 +87,15 @@ const codeOf = (f: Finding) => {
   return words.slice(start + 1).filter((word, i, rest) => !(rest[i - 1] === "->" && isLine(word))).join(" ");
 };
 
-/** "API_KEY to api.example.com", for one key sent over the network. An address that could not be read comes first: it is the one to look for. */
-const keySent = (f: Finding) => {
+/** "api.example.com, other.example". An address that could not be read comes first: it is the one to look for. */
+const sitesOf = (f: Finding) => {
   const known = (f.sentTo ?? []).filter((site) => site !== "unknown"), shown = known.slice(0, 5);
   if (!known.length || f.sentTo?.includes("unknown")) shown.unshift("an address ClawVet could not read");
   if (known.length > 5) shown.push(`${known.length - 5} more`);
-  return `${f.evidence?.split(" env ")[1]?.split(" ")[0] ?? "A key"} to ${shown.join(", ")}`;
+  return shown.join(", ");
 };
+/** "API_KEY to api.example.com", for a key sent over the network. */
+const keySent = (f: Finding) => `${f.keys?.join(" and ") || f.evidence?.split(" env ")[1]?.split(" ")[0] || "A key"} to ${sitesOf(f)}`;
 
 export function scanOutcome(result: Result): Outcome {
   const gaps: AssemblyIssue[] = [...(result.coverage?.issues ?? []), ...(result.coverage?.warnings ?? [])];
@@ -111,7 +114,7 @@ export function scanOutcome(result: Result): Outcome {
   };
   const item = (what: string, check: string, severity: Severity, places: Place[], code?: string) => {
     let entry = items.get(what);
-    if (!entry) items.set(what, entry = { what, check, severity, places: [], morePlaces: 0, ...(code ? { code: plain(code, 160) } : {}) });
+    if (!entry) items.set(what, entry = { what, check, severity, places: [], morePlaces: 0, ...(code ? { code: plain(code, 400) } : {}) });
     if (RANK[severity] < RANK[entry.severity]) entry.severity = severity;
     add(entry, places);
   };
@@ -120,7 +123,7 @@ export function scanOutcome(result: Result): Outcome {
   const keys: string[] = [];
   for (const f of result.findings) {
     if (f.disqualifying || f.severity === "critical") attack = true;
-    if (f.disqualifying || RANK[f.severity] <= RANK.high) item(plainTitle(f.title), CHECKS[f.category] ?? "Read the lines it points to.", f.disqualifying ? "critical" : f.severity, place(f), codeOf(f));
+    if (f.disqualifying || RANK[f.severity] <= RANK.high) item(plainTitle(f.title), CHECKS[f.category] ?? "Read the lines it points to.", f.disqualifying ? "critical" : f.severity, place(f), f.sentTo ? `${codeOf(f)} -> ${sitesOf(f)}` : codeOf(f));
     else if (f.title === KEY_SENT) {
       keys.push(keySent(f));
       item(SENDS_KEY, "Check that each site is the one the key belongs to.", "medium", place(f));

@@ -106,8 +106,9 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
   const marker = commentMarker(skillPath);
   const grade = headResult.riskGrade || "F";
   const score = Math.round(Number(headResult.riskScore ?? 0));
-  // Reports from before `outcome` existed only have the gate's recommendation.
-  const level = headResult.outcome?.level ?? ({ block: "attack", warn: "review", approve: "clear" }[headResult.recommendation] ?? "review");
+  // Reports from before `outcome` existed. Their "block" can also mean a file was not read, which is no attack.
+  const level = headResult.outcome?.level ?? ((headResult.findings ?? []).some((f) => f.disqualifying || f.severity === "critical") ? "attack"
+    : headResult.recommendation === "approve" && headResult.status !== "failed" ? "clear" : "review");
   const at = (entry) => (entry.places ?? []).map((p) => `${p.file}${p.line ? `:${p.line}` : ""}`).join(", ");
   const reasons = (headResult.outcome?.items ?? []).slice(0, 6).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}${item.code ? `: ${codeSpan(item.code)}` : "."} ${escapeMdCell(item.check)}`);
   const label = GRADE_LABELS[grade] || "review";

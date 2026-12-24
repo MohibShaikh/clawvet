@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import chalk from "chalk";
 import type { AuditScanEntry } from "../audit-scanners.js";
-import { scanOutcome, type Outcome } from "../outcome.js";
+import { SENDS_KEY, scanOutcome, type Outcome } from "../outcome.js";
 import { sanitizeTerminal } from "./terminal.js";
 
 const SHOWN = 12;
@@ -11,7 +11,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 function reasons(outcome: Outcome): string[] {
   const said = [
-    ...outcome.items.map((item) => ({ text: item.what, places: item.places })),
+    // Which key goes where is what decides a send, so it is not left to --all.
+    ...outcome.items.map((item) => ({ text: item.what === SENDS_KEY && item.code ? `${item.what}: ${sanitizeTerminal(item.code)}` : item.what, places: item.places })),
     ...outcome.notChecked.map((gap) => ({ text: `Not checked: ${gap.why}`, places: gap.places })),
   ];
   const shown = said.slice(0, REASONS).map(({ text, places }) => {
@@ -50,6 +51,11 @@ export function printAuditReport(entries: AuditScanEntry[]): void {
     if (list.length > shown.length) console.log(chalk.dim(`\n  and ${list.length - shown.length} more, use --all to see them`));
   }
   console.log();
-  console.log(chalk.dim(attack.length || review.length ? "  For the full report on one of these: clawvet <its folder>" : "  Nothing to flag is not proof that something is safe."));
+  const flagged = [...attack, ...review];
+  // `clawvet <folder>` checks a skill. A rule file, hook or MCP config has no folder of its own to check.
+  const hint = flagged.every(({ entry }) => entry.kind === "skill-dir") ? "  For the full report on one of these: clawvet <its folder>"
+    : flagged.some(({ entry }) => entry.kind === "skill-dir") ? "  For the full report: clawvet <its folder> for a skill, or run this again with --all"
+    : "  For the full report, run this again with --all";
+  console.log(chalk.dim(flagged.length ? hint : "  Nothing to flag is not proof that something is safe."));
   console.log();
 }

@@ -100,5 +100,6 @@ skill's own description says it is safe.
 `clawvet audit` scans every OpenClaw skill directory. From clawvet 0.15.0 it
 also scans Claude Code's project and user skill folders; on an older version,
 pass the folder with `clawvet audit --dir <skills-dir>`. Report
-everything it lists under "Signs of an attack" and "Needs a look". Older versions
+everything it lists under "Signs of an attack" and "Needs a look". If it says there
+are more, run it again with `--all` and report those too. Older versions
 list grades instead: report every D or F.

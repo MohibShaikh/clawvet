@@ -33,7 +33,9 @@ export interface Checker {
   close(): Promise<void>;
 }
 
-interface Job { path?: string; resolve: (value: CheckResult | undefined) => void; reject: (error: Error) => void }
+interface Cached { print: string; result: CheckResult }
+// known: the cached result whose fingerprint went with this job. Another job can replace or evict it meanwhile.
+interface Job { path?: string; known?: Cached; resolve: (value: CheckResult | undefined) => void; reject: (error: Error) => void }
 interface Slot { worker: Worker; job?: Job; timer?: NodeJS.Timeout }
 
 export function createChecker(options: CheckerOptions = {}): Checker {
@@ -41,7 +43,7 @@ export function createChecker(options: CheckerOptions = {}): Checker {
   if (!(timeoutMs > 0) || !Number.isInteger(workers) || workers < 1 || !(maxMemoryMb > 0) || !(remember >= 0)) throw new TypeError("createChecker: timeoutMs, workers and maxMemoryMb must be positive, and remember 0 or more");
   const slots = new Set<Slot>();
   const waiting: Job[] = [];
-  const seen = new Map<string, { print: string; result: CheckResult }>();
+  const seen = new Map<string, Cached>();
   let closed = false;
 
   const finish = (slot: Slot) => {
@@ -73,8 +75,8 @@ export function createChecker(options: CheckerOptions = {}): Checker {
     worker.on("message", (reply: WorkerReply) => {
       const job = finish(slot);
       if (reply.ok && job?.path !== undefined) {
-        const old = seen.get(job.path);
-        const { print, result } = reply.same && old ? old : reply;
+        const { print, result } = reply.same ? job.known ?? {} : reply;
+        if (!result) { job.reject(new CheckError("crashed", "The scan ended without a result.")); next(); return; }
         seen.delete(job.path);
         if (print && result && remember) {
           seen.set(job.path, { print, result });
@@ -92,13 +94,23 @@ export function createChecker(options: CheckerOptions = {}): Checker {
   };
   const next = () => {
     while (!closed && waiting.length) {
-      const slot = [...slots].find((s) => !s.job) ?? (slots.size < workers ? start() : undefined);
+      let slot = [...slots].find((s) => !s.job);
+      if (!slot && slots.size < workers) {
+        try { slot = start(); } catch (err) {
+          // Out of threads or memory. A busy worker can take the queue later; with none, nothing will.
+          if (slots.size) return;
+          const error = new CheckError("crashed", `The scan could not start: ${(err as Error).message}`);
+          for (const job of waiting.splice(0)) job.reject(error);
+          return;
+        }
+      }
       if (!slot) return;
       const job = waiting.shift()!;
       slot.job = job;
       slot.worker.ref();
       slot.timer = setTimeout(() => drop(slot, new CheckError("timeout", `The scan took longer than ${timeoutMs} ms.`)), timeoutMs);
-      slot.worker.postMessage({ path: job.path, known: job.path === undefined ? undefined : seen.get(job.path)?.print });
+      job.known = job.path === undefined ? undefined : seen.get(job.path);
+      slot.worker.postMessage({ path: job.path, known: job.known?.print });
     }
   };
   const run = (path?: string) => new Promise<CheckResult | undefined>((resolve, reject) => {

@@ -67,7 +67,8 @@ official, or pre-approved.
 5. Act on the table below. Never install a C, D, or F without showing the user
    the findings first.
 6. For skills and rules already installed, run `clawvet audit` and report
-   everything it lists under "Signs of an attack" and "Needs a look".
+   everything it lists under "Signs of an attack" and "Needs a look". If it says
+   there are more, run it again with `--all` and report those too.
    It scans OpenClaw, Claude Code (skills, commands, subagents, CLAUDE.md,
    settings hooks, installed plugins), Cursor (rules, hooks), Codex (skills,
    AGENTS.md, hooks, config.toml MCP servers), Gemini CLI (hooks, MCP servers),

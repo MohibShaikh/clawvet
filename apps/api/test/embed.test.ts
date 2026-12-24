@@ -43,6 +43,8 @@ describe("createChecker", { timeout: 60_000 }, () => {
     const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 5);
     const started = performance.now();
     await c.check(skill(SLOW));
+    // A blocked thread can resolve before the overdue beat runs, so count the last gap too.
+    longest = Math.max(longest, performance.now() - last);
     clearInterval(beat);
     expect(performance.now() - started).toBeGreaterThan(longest);
     expect(longest).toBeLessThan(250);
@@ -67,6 +69,18 @@ describe("createChecker", { timeout: 60_000 }, () => {
     const dirs = Array.from({ length: 12 }, (_, i) => skill(i % 3 ? "Formats dates.\n" : ATTACK, {}, `skill-${i}`));
     const results = await Promise.all(dirs.map((dir) => c.check(dir)));
     results.forEach((r, i) => expect(r).toMatchObject({ name: `skill-${i}`, level: i % 3 ? "clear" : "attack" }));
+  });
+
+  it("answers an unchanged skill even when another check pushes it out of memory", async () => {
+    const c = checker({ workers: 2, remember: 1 });
+    const a = skill(ATTACK, {}, "skill-a");
+    for (let round = 0; round < 6; round++) {
+      await c.check(a);
+      const b = skill("Formats dates.\n", {}, `skill-b-${round}`);
+      const [first, second] = await Promise.all([c.check(b), c.check(a)]);
+      expect(first).toMatchObject({ name: `skill-b-${round}`, level: "clear" });
+      expect(second).toMatchObject({ name: "skill-a", level: "attack" });
+    }
   });
 
   it("rejects what is waiting when it is closed", async () => {

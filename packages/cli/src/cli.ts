@@ -90,7 +90,8 @@ export function runCli(version: string): void {
     .option("-y, --yes", "Apply detected config changes without interactive prompts")
     .option("--strict", "Set up the OpenClaw install gate with --strict coverage")
     .option("--semantic", "Set up the OpenClaw install gate with the --semantic LLM judge")
-    .option("--block-at <score>", "Risk score at or above which the gate blocks installs", parseBlockAt, 76)
+    // No default here: giving --block-at at all, even 76, asks for the gate.
+    .option("--block-at <score>", "Risk score at or above which the gate blocks installs (default: 76)", parseBlockAt)
     .option("--fix-permissions", "Automatically run chmod go-w on group/world-writable paths for OpenClaw")
     .option("--openclaw-config <path>", "Explicit path to OpenClaw openclaw.json / config.json")
     .option("--claude-settings <path>", "Explicit path to Claude Code settings.json")

@@ -405,19 +405,23 @@ function startupWrite(event: Event): { targets: string[]; written: string[] } | 
 
 /** Notes more sites on a finding, so a second address for one key is not lost. */
 export function addSites(f: Finding, more: string[] = []): Finding {
-  f.sentTo = [...new Set([...(f.sentTo ?? []), ...more])].slice(0, 32);
+  const all = new Set([...(f.sentTo ?? []), ...more]), unread = all.delete("unknown");
+  // The cap is on named sites. An unreadable one is the one to look for, so it always stays.
+  f.sentTo = [...[...all].slice(0, 32), ...(unread ? ["unknown"] : [])];
   return f;
 }
-/** The sites an event's address names. A command keeps its address in its text. */
+/** The sites an event's address names. For a command, that is its whole text. */
 function sites(event: Event): string[] {
   const named = (strings: string[]) => strings.flatMap((text) => [..."\"'`\n\t"].reduce((rest, mark) => rest.replaceAll(mark, " "), text).split(" ")).flatMap((word) => {
     const at = word.indexOf("://");
     if (at < 0) return [];
-    // An address with a gap in it ("https:///v1") names no site.
+    // An address with a gap in it ("https:///v1") names no site, though URL would read "v1" as one.
+    if (word[at + 3] === "/" || word[at + 3] === "\\") return [];
     try { return [new URL(word.slice(Math.max(0, word.lastIndexOf("http", at)))).hostname].filter(Boolean); } catch { return []; }
   });
-  const target = named(event.target.strings);
-  const found = target.length ? target : named(event.data.strings);
+  // Only the address names a site. A URL elsewhere in the call may be payload, and
+  // naming it would tell the reader the key goes somewhere it may not.
+  const found = named(event.target.strings);
   return found.length ? found : ["unknown"];
 }
 
@@ -472,6 +476,8 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
         const earlier = keysSent.get(key);
         if (earlier) { addSites(earlier, sites(event)); continue; }
         const sent = addSites(finding(sourceFile, event, credential ? "credential_theft" : "data_exfiltration", singleEnv ? "medium" : "critical", credential ? "Credential data flows to a network send" : "Sensitive data flows to a network send", trace), sites(event));
+        const names = [...new Set(sources.filter((t) => t.kind === "environment").map((t) => t.detail.slice(t.detail.indexOf(" ") + 1, 120)))].sort().slice(0, 8);
+        if (names.length) sent.keys = names;
         if (key) keysSent.set(key, sent);
         findings.push(sent);
       }

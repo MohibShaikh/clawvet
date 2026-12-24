@@ -1,6 +1,6 @@
 # Use ClawVet inside another app
 
-If your app shows or installs agent skills, it can ask ClawVet about each one. There are two ways in. Both read the skill's files and nothing else. They don't run the skill, use the network or write any files.
+If your app shows or installs agent skills, it can ask ClawVet about each one. There are two ways in. Both read the skill's files and nothing else. They don't run the skill, use the network, change the skill's files or save results to disk. The one thing written is Node's cache of ClawVet's own compiled code, in Node's usual cache folder, so later starts are faster.
 
 ## From JavaScript or TypeScript
 
