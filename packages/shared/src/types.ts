@@ -23,6 +23,8 @@ export interface Finding {
    * not a heuristic to be averaged against benign signal.
    */
   disqualifying?: boolean;
+  /** Sites a secret is sent to. "unknown" stands for an address the scan could not read. */
+  sentTo?: string[];
 }
 
 export type CapabilityKind = "network" | "secret" | "env" | "persistence" | "behavior";

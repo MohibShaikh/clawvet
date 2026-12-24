@@ -469,6 +469,12 @@
         },
         "disqualifying": {
           "type": "boolean"
+        },
+        "sentTo": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

@@ -403,11 +403,29 @@ function startupWrite(event: Event): { targets: string[]; written: string[] } | 
   return { targets, written: event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text)) };
 }
 
+/** Notes more sites on a finding, so a second address for one key is not lost. */
+export function addSites(f: Finding, more: string[] = []): Finding {
+  f.sentTo = [...new Set([...(f.sentTo ?? []), ...more])].slice(0, 32);
+  return f;
+}
+/** The sites an event's address names. A command keeps its address in its text. */
+function sites(event: Event): string[] {
+  const named = (strings: string[]) => strings.flatMap((text) => [..."\"'`\n\t"].reduce((rest, mark) => rest.replaceAll(mark, " "), text).split(" ")).flatMap((word) => {
+    const at = word.indexOf("://");
+    if (at < 0) return [];
+    // An address with a gap in it ("https:///v1") names no site.
+    try { return [new URL(word.slice(Math.max(0, word.lastIndexOf("http", at)))).hostname].filter(Boolean); } catch { return []; }
+  });
+  const target = named(event.target.strings);
+  const found = target.length ? target : named(event.data.strings);
+  return found.length ? found : ["unknown"];
+}
+
 function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   const findings: Finding[] = [];
   // One API key used in many requests is one fact. Without this a client with
   // ten endpoints scores ten mediums and blocks on its own authentication.
-  const keysSent = new Set<string>();
+  const keysSent = new Map<string, Finding>();
   const hostsSent = new Set<string>();
   const loopFacts = new Map<number, { read?: Event; encrypt?: Event; mutations: Event[] }>();
   // Installers often append a startup file one echo at a time, and so can a
@@ -450,12 +468,12 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
         // wallet mnemonic over HTTP is credential exfiltration.
         const singleEnv = !credential && !nonHttpEnv && sources.length > 0 &&
           sources.every((t) => t.kind === "environment") && envDetails.size <= 2;
-        if (singleEnv) {
-          const key = [...envDetails].sort().join("|");
-          if (keysSent.has(key)) continue;
-          keysSent.add(key);
-        }
-        findings.push(finding(sourceFile, event, credential ? "credential_theft" : "data_exfiltration", singleEnv ? "medium" : "critical", credential ? "Credential data flows to a network send" : "Sensitive data flows to a network send", trace));
+        const key = singleEnv ? [...envDetails].sort().join("|") : "";
+        const earlier = keysSent.get(key);
+        if (earlier) { addSites(earlier, sites(event)); continue; }
+        const sent = addSites(finding(sourceFile, event, credential ? "credential_theft" : "data_exfiltration", singleEnv ? "medium" : "critical", credential ? "Credential data flows to a network send" : "Sensitive data flows to a network send", trace), sites(event));
+        if (key) keysSent.set(key, sent);
+        findings.push(sent);
       }
     }
     // A lookup of `<user>.<host>.fixed.domain` sends those labels to whoever

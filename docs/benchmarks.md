@@ -15,11 +15,11 @@ The set has 622 malicious and 1,066 safe skills:
 
 | | Attack | Attack or review |
 |---|---|---|
-| Recall | 23.5% (20.3 to 27.0) | 53.9% (49.9 to 57.7) |
-| Precision | 81.6% (75.2 to 86.6) | 53.1% (49.2 to 57.0) |
-| Safe skills flagged | 3.1% (2.2 to 4.3) | 27.8% (25.2 to 30.5) |
-| Accuracy | 69.8% (67.6 to 72.0) | 65.5% (63.2 to 67.7) |
-| F1 | 36.5% | 53.5% |
+| Recall | 23.5% (20.3 to 27.0) | 54.7% (50.7 to 58.5) |
+| Precision | 81.6% (75.2 to 86.6) | 53.2% (49.3 to 57.0) |
+| Safe skills flagged | 3.1% (2.2 to 4.3) | 28.0% (25.4 to 30.8) |
+| Accuracy | 69.8% (67.6 to 72.0) | 65.6% (63.3 to 67.8) |
+| F1 | 36.5% | 53.9% |
 
 The ranges are 95% Wilson intervals. On the SkillTrustBench tuning set the same scan has 79.4% recall and 96.8% precision for "attack".
 
@@ -27,15 +27,17 @@ The ranges are 95% Wilson intervals. On the SkillTrustBench tuning set the same 
 |---|---|---|
 | Found in the wild (88) | 58.0% | 77.3% |
 | Planted in normal skills, from SkillHarm and SkillSafetyBench (318) | 2.2% | 45.6% |
-| Other constructed cases (216) | 40.7% | 56.5% |
+| Other constructed cases (216) | 40.7% | 58.8% |
 
 How the same check does on other sets:
 
 | Skills | Attack | Review | Nothing found |
 |---|---|---|---|
 | 166 published skills | 12.7% | 25.3% | 62.0% |
-| 926 malicious skills (half of the SkillTrustBench tuning set) | 79.0% | 19.4% | 1.5% |
+| 1,803 malicious skills (the SkillTrustBench tuning set) | 79.4% | 19.1% | 1.4% |
 | 35 attacks written to look like normal features | 22.9% | 14.3% | 62.9% |
+
+We changed one rule after that run. A report now lists every key a skill sends over the network, and that moved 5 malicious and 3 safe skills from "nothing found" to review. The "attack" column did not change.
 
 The first run used the benchmark's text files, which hold only `SKILL.md`, and found 21.9%. The numbers above use the authors' complete packages for the malicious skills. The safe skills have no published packages, so they stayed as one file each. Real safe skills have more files and get flagged more.
 

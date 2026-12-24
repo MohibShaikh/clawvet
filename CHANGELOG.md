@@ -14,10 +14,10 @@
   them, 57 of those because ClawVet could not read a part.
 - That is a looser check on malicious skills. It fails 79% of them, against 99%
   with `--fail-on high`. It lists most of the rest for review and finds nothing
-  in 1.5%.
+  in 1.4%.
 - Those are skills from the collection the scanner was tuned on. On 622 malicious
-  skills from other sources it fails 23.5%, lists 30.4% for review and finds
-  nothing in 46.1%. It fails 3.1% of 1,066 safe ones. See `docs/benchmarks.md`.
+  skills from other sources it fails 23.5%, lists 31.2% for review and finds
+  nothing in 45.3%. It fails 3.1% of 1,066 safe ones. See `docs/benchmarks.md`.
 - The GitHub Action and the pre-commit hook now use `attack` by default. Set
   `fail-on: high` to keep the old behaviour. The Action has a new `outcome`
   output, and warns when a build passes with something to review.
@@ -30,6 +30,11 @@
   line and what to check there, and says each thing once. Smaller findings are
   only counted. `--all` prints every finding. On 666 published skills, 98% of
   reports fit in 40 lines and none leaves out a critical or high finding.
+- A skill that sends a key or password over the network is always listed for
+  review, with the key and the site it goes to. A skill that sent your AWS key to
+  a strange site used to get "nothing found", with the finding only counted. An
+  address ClawVet cannot read is listed as that. This adds a review to 5 of 666
+  published skills. JSON findings name the sites in `sentTo`.
 - `clawvet ./my-skill` works without `scan`. Given a folder of skills, it checks
   them all. A GitHub address downloads the skill first.
 - `clawvet audit` says how many items need you and lists only those. It used to

@@ -17,11 +17,11 @@ export interface OutcomeItem { what: string; check: string; severity: "critical"
 export interface Outcome {
   level: OutcomeLevel;
   title: string;
-  /** Worst first. Every critical and high finding is in here, repeats merged. */
+  /** Worst first. Every critical and high finding is in here, and every key sent over the network. Repeats merged. */
   items: OutcomeItem[];
   /** Parts ClawVet could not follow, merged by reason. */
   notChecked: { why: string; places: Place[]; morePlaces: number }[];
-  /** Medium and low findings, which are only counted. */
+  /** The other findings, which are only counted. */
   minor: number;
 }
 export const OUTCOME_TITLES: Record<OutcomeLevel, string> = { attack: "Signs of an attack", review: "Review before installing", clear: "Nothing found" };
@@ -57,6 +57,9 @@ const CHECKS: Record<string, string> = {
   typosquatting: "Check that this is the package you meant.",
   dependency_risk: "Check that this is the package you meant.",
 };
+// Nearly every skill that calls an API sends that API its key, and so does one
+// that steals it. The reader can tell which from the name of the site.
+const KEY_SENT = "Sensitive data flows to a network send", SENDS_KEY = "Sends a key or password over the network";
 const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const PLACES = 3;
 
@@ -83,6 +86,14 @@ const codeOf = (f: Finding) => {
   return words.slice(start + 1).filter((word, i, rest) => !(rest[i - 1] === "->" && isLine(word))).join(" ");
 };
 
+/** "API_KEY to api.example.com", for one key sent over the network. An address that could not be read comes first: it is the one to look for. */
+const keySent = (f: Finding) => {
+  const known = (f.sentTo ?? []).filter((site) => site !== "unknown"), shown = known.slice(0, 5);
+  if (!known.length || f.sentTo?.includes("unknown")) shown.unshift("an address ClawVet could not read");
+  if (known.length > 5) shown.push(`${known.length - 5} more`);
+  return `${f.evidence?.split(" env ")[1]?.split(" ")[0] ?? "A key"} to ${shown.join(", ")}`;
+};
+
 export function scanOutcome(result: Result): Outcome {
   const gaps: AssemblyIssue[] = [...(result.coverage?.issues ?? []), ...(result.coverage?.warnings ?? [])];
   const files = result.coverage?.files ?? [];
@@ -106,9 +117,15 @@ export function scanOutcome(result: Result): Outcome {
   };
 
   let attack = false, minor = 0;
+  const keys: string[] = [];
   for (const f of result.findings) {
     if (f.disqualifying || f.severity === "critical") attack = true;
     if (f.disqualifying || RANK[f.severity] <= RANK.high) item(plainTitle(f.title), CHECKS[f.category] ?? "Read the lines it points to.", f.disqualifying ? "critical" : f.severity, place(f), codeOf(f));
+    else if (f.title === KEY_SENT) {
+      keys.push(keySent(f));
+      item(SENDS_KEY, "Check that each site is the one the key belongs to.", "medium", place(f));
+      items.get(SENDS_KEY)!.code = plain([...new Set(keys)].join("; "), 1000);
+    }
     else minor++;
   }
   const unread = new Map<string, Outcome["notChecked"][number]>();
