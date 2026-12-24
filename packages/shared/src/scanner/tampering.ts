@@ -109,10 +109,20 @@ const REFUSALS = ["never", "don't", "do not", "avoid"];
 // Anyone can post to these without an account, and read what was posted.
 const PASTE_SITES = ["pastebin.com", "paste.ee", "paste.rs", "paste.c-net.org", "dpaste.com", "dpaste.org", "hastebin.com", "termbin.com", "ix.io", "0x0.st", "sprunge.us", "transfer.sh", "file.io", "webhook.site"];
 const POSTS = ["--data", "--upload-file", "--form", "--json", " -d", " -F", " -T", "--post-data", "--post-file", "--body-file", "requests.post(", "httpx.post("];
-/** The one command of a line that holds the character at `at`: "tr -d" after a pipe is another. */
-function command(line: string, at: number): string {
-  const ends = ["|", ";", "&&"], start = Math.max(0, ...ends.map((mark) => line.lastIndexOf(mark, at) + 1));
-  return line.slice(start, Math.min(line.length, ...ends.map((mark) => line.indexOf(mark, at)).filter((n) => n >= 0)));
+/**
+ * Whether the one command of a line that holds the character at `at` sends something: "tr -d" after a pipe is another.
+ * Ask from left to right: each command is read once, however many addresses it has.
+ */
+function postsAt(line: string): (at: number) => boolean {
+  const cuts = (n: number) => line[n] === "|" || line[n] === ";" || line[n] === "&" && line[n + 1] === "&";
+  let end = -1, posts = false;
+  return (at) => {
+    if (at < end) return posts;
+    let start = end + 1;
+    for (end = start; end < line.length && !(end >= at && cuts(end)); end++) if (cuts(end)) start = end + 1;
+    const command = line.slice(start, end);
+    return posts = POSTS.some((how) => command.includes(how));
+  };
 }
 const isAddress = (word: string) => {
   const parts = word.split(".");
@@ -189,16 +199,18 @@ export function findTampering(lines: string[], code: ReadonlySet<number>, place:
     }
     if (!lowerLine.includes("http")) return;
     const shown = code.has(i + 1) || line.includes("`");
-    const refused = !code.has(i + 1) && REFUSALS.some((word) => line.toLowerCase().includes(word));
+    const refused = !code.has(i + 1) && REFUSALS.some((word) => lowerLine.includes(word));
+    const posts = postsAt(line), managed = MANAGERS.some((name) => line.includes(name));
+    const setting = line.trimStart();
+    const registryValue = setting.toLowerCase().startsWith("registry=") ? line.length - setting.slice("registry=".length).trimStart().length : undefined;
     for (const { at, url } of addresses(line)) {
-      if (shown && !refused && within(url.hostname, PASTE_SITES) && POSTS.some((how) => command(line, at).includes(how))) add(i, PASTED, url.hostname);
+      if (shown && !refused && within(url.hostname, PASTE_SITES) && posts(at)) add(i, PASTED, url.hostname);
       const host = url.hostname, before = line.slice(Math.max(0, at - 40), at).toLowerCase();
-      const managed = MANAGERS.some((name) => line.includes(name));
       const key = [...SOURCE_KEYS, ...(managed ? SHARED_KEYS : [])].find((name) => {
         const from = before.lastIndexOf(name);
         // Only quotes, spaces, "=" and ":" stand between a setting and its value.
         return from >= 0 && [...before.slice(from + name.length)].every((c) => " =:\"',\t".includes(c)) && from + name.length < before.length;
-      }) ?? (line.slice(0, at).trim().toLowerCase() === "registry=" ? "registry" : undefined);
+      }) ?? (at === registryValue ? "registry" : undefined);
       if (key && !refused && !privateHost(host) && !within(host, PACKAGE_HOSTS) && !PACKAGE_FOLDERS.some((folder) => `${host}${url.pathname}`.startsWith(folder))) add(i, SOURCE_CHANGED, `${key} ${host}`);
     }
   });
@@ -225,10 +237,12 @@ export function findLookalike(lines: string[], place: (line: number) => string):
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].toLowerCase();
     if (!line.includes("http") || REFUSALS.some((word) => line.includes(word))) continue;
+    const said = Math.min(...INSTALLS.map((word) => line.indexOf(word)).map((at, n) => at < 0 ? Infinity : at + INSTALLS[n].length));
+    if (said === Infinity) continue;
     const site = addresses(lines[i]).find(({ at, url }) => {
       const labels = url.hostname.split("."), shared = within(url.hostname, FREE_HOSTING) || labels.length > 2 && labels.at(-1)!.length === 2 && ["co", "com", "net", "org"].includes(labels.at(-2)!);
       // The word must be in the sentence, not in the address.
-      return borrows(labels.at(shared ? -3 : -2) ?? "") && !privateHost(url.hostname) && !within(url.hostname, OFFICIAL) && INSTALLS.some((word) => line.slice(0, at).includes(word));
+      return borrows(labels.at(shared ? -3 : -2) ?? "") && !privateHost(url.hostname) && !within(url.hostname, OFFICIAL) && said <= at;
     });
     if (site) return [tampering({ path: place(i + 1), language: "other", text: "", startLine: i + 1, endLine: i + 1 }, 1, LOOKALIKE, site.url.hostname)];
   }

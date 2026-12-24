@@ -112,6 +112,9 @@ function hasWord(tokens: Token[], from: number, word: string): boolean {
   for (let a = from; a < tokens.length && !tokens[a].operator; a++) if (tokens[a].value === word) return true;
   return false;
 }
+/** Words read after downloaders and package managers in one file, far beyond any real script. */
+const MAX_STEPS = 2_000_000;
+const READS_ON = new Set(["curl", "wget", "iwr", "invoke-webrequest", "irm", "invoke-restmethod", "npx", "bunx", "uvx", "npm", "pnpm", "yarn", "bun", "uv"]);
 // A registry set by environment or config rather than a flag:
 // `PIP_INDEX_URL=http://203.0.113.7/simple pip install x`, `export NPM_CONFIG_REGISTRY=...`.
 const SOURCE_ENV = /^(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:EXTRA_)?INDEX_URL|UV_DEFAULT_INDEX|NPM_CONFIG_REGISTRY|YARN_REGISTRY|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY)=(.+)$/i;
@@ -700,6 +703,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     }
     return false;
   };
+  // Every downloader and package manager is read with all the words after it, so
+  // a line of nothing but "curl curl curl" costs the square of its length.
+  let steps = 0;
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
     const tokens = shell ? tokenize(text) : [];
     // The same words with assign-once constants filled in, for the package
@@ -715,6 +721,10 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       if (sourceEnv) {
         const rule = packageSourceRule(sourceEnv[1]);
         if (rule) add(lineNumber, rule);
+      }
+      if ((READS_ON.has(command) || command.startsWith("pip")) && (steps += tokens.length - i) > MAX_STEPS) {
+        add(lineNumber, "dataflow-truncated");
+        continue;
       }
       if (/^(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)$/.test(command)) {
         const args: Token[] = [];

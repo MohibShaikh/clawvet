@@ -25,7 +25,7 @@ export interface CheckerOptions {
   maxMemoryMb?: number;
 }
 export interface Checker {
-  /** Check a skill folder, or its SKILL.md. Rejects with a CheckError. Never runs anything from the skill, writes nothing and uses no network. */
+  /** Check a skill folder, or its SKILL.md. Rejects with a CheckError. Never runs anything from the skill, writes no files but Node's compile cache, and uses no network. */
   check(path: string): Promise<CheckResult>;
   /** Load the scanner now, so the first check does not wait for it. */
   warm(): Promise<void>;

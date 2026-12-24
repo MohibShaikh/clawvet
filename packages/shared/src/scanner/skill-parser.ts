@@ -12,7 +12,8 @@ const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
 const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})([^\n]*)$/;
 const URL_RE = /https?:\/\/[^\s"'<>\])+]+/gi;
 const IP_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
-const DOMAIN_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b/gi;
+// A name has at most 127 parts. Without that limit "a.a.a." took a time that grew with the square of its length.
+const DOMAIN_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,126}[a-z]{2,}\b/gi;
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const names = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : undefined);

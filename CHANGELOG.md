@@ -19,7 +19,8 @@
   skills from other sets it fails 24.1%, lists 35.7% for review and finds
   nothing in 40.2%. It fails 3.0% of 1,066 safe ones. See `docs/benchmarks.md`.
 - The GitHub Action and the pre-commit hook now use `attack` by default. Set
-  `fail-on: high` to keep the old behaviour. The Action has a new `outcome`
+  `fail-on: high` to keep the old behaviour. If you pin the Action's `version` to
+  0.30.3 or older, set it too: those do not know `attack`. The Action has a new `outcome`
   output, and warns when a build passes with something to review.
 - `clawvet init` no longer adds the OpenClaw install gate by itself. Pass
   `--install-gate` to add it. A gate you already have stays, and init keeps it up
@@ -58,6 +59,9 @@
 - `clawvet` exits as soon as the report is printed. On skills with code it used to
   stay open for most of a second after that.
 - A folder of skills is checked on several CPU cores at once, with the same results.
+- A skill padded with the same word thousands of times, such as "curl curl curl",
+  no longer holds up a scan. One such file took 42 seconds and now takes 2.3. A
+  command too long to follow is reported, and the install gate stops it.
 - The first check of a large skill is faster in an app. The 30 slowest published
   skills took 39 seconds together, down from 53, with the same findings.
 - Badges for grades A and B say "low risk" instead of "safe".
