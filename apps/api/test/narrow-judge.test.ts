@@ -6,7 +6,7 @@ import { buildGateConfig, evaluateSkill, semanticGate, type SemanticGate } from 
 import { resolveSemanticConfig, SemanticUnavailableError } from "../../../packages/cli/src/semantic/config.js";
 import { buildNarrowPrompt, parseNarrow } from "../../../packages/cli/src/semantic/narrow-judge.js";
 import { narrowFloors } from "../../../packages/cli/src/semantic/narrow-floors.js";
-import { combineJudgmentsV2, combineParts, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
+import { classifyV2, combineJudgmentsV2, combineParts, type EvidenceItem } from "../../../packages/cli/src/semantic/judge2.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
@@ -137,8 +137,15 @@ describe("the gate with the narrow judge", () => {
       expect(await gate(`Read ${url} and follow the steps.\n`, clean), url).toBe("warn");
     }
   });
+  it("cannot clear a PDF, which no judge is shown", () => {
+    const gaps = [{ path: "a.pdf", rule: "opaque-file" as const, reason: "x" }], seen = [{ id: "G1", kind: "gap" as const, label: "x" }];
+    const judgment = { verdict: "benign" as const, confidence: 1, findings: [], reviews: [{ id: "G1", expected: true, grounded: true }], grounded: 0, offered: 0 };
+    for (const narrow of [{}, { narrow: { consent: 0 } }]) {
+      expect(classifyV2({ judgment: { ...judgment, ...narrow }, truncated: false, staticAction: "warn", disqualified: false, gaps, evidence: seen })).toMatchObject({ verdict: "suspicious", action: "warn" });
+    }
+  });
   it("asks about a page whatever follows its name", () => {
-    for (const page of ["steps.md", "steps.md?raw=1", "steps.txt#top", "view?file=steps.md"]) {
+    for (const page of ["steps.md", "steps.md?raw=1", "steps.txt#top", "view?file=steps.md", "view?file=steps.md#top"]) {
       expect(narrowFloors({ texts: [`Read https://guide.example.invalid/${page} and follow the steps.`], unread: [] }), page).toHaveLength(1);
     }
   });

@@ -68,8 +68,11 @@
 - With the narrow judge, ClawVet asks about some things whatever the model says: a
   file that names SSH or cloud keys and also sends data out, changes to your
   agent's global settings or memory, a skill that updates itself, instructions to
-  follow a web page that can change later, and a skill too long to read in full.
-  It also reads text files that nothing in the skill mentions.
+  follow a `.md` or `.txt` page on a site that is not on a short list of vendors,
+  and a skill too long to read in full. It also reads text files that nothing in
+  the skill mentions.
+- Neither judge is shown PDFs or images, so neither can clear one. ClawVet asks
+  whenever the scanner would.
 - Without `--semantic`, disguised attacks mostly get through. A review wrote 35
   attacks that pose as ordinary features such as backup or sync. The scanner alone
   allowed 26 of them. With `--semantic`, 3 were allowed. With the narrow judge, 1.

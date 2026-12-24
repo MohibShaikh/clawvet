@@ -95,6 +95,8 @@ export function classifyV2(input: {
   const { judgment, truncated, staticAction, disqualified, gaps, evidence } = input;
   const uninspectable = gaps.some((g) => UNINSPECTABLE.has(g.rule));
   const remote = gaps.some((g) => REMOTE_CODE.has(g.rule));
+  // The judge is never shown these, so it cannot speak for them.
+  const unseen = gaps.some((g) => g.rule === "opaque-file");
   const fromStatic: Verdict = staticAction === "block" ? "malicious" : staticAction === "warn" ? "suspicious" : "benign";
   if (disqualified) return { verdict: "malicious", action: "block", why: "disqualifying indicator" };
   if (!judgment) return { verdict: fromStatic, action: staticAction, why: "judge unavailable; static decision" };
@@ -131,6 +133,7 @@ export function classifyV2(input: {
     why = "judge saw a truncated bundle; keeping static block";
   }
   if (uninspectable && verdict === "benign") { verdict = "suspicious"; why += "; part of the skill could not be read"; }
+  else if (unseen && verdict === "benign") { verdict = "suspicious"; why += "; the judge cannot read a document or image the skill uses"; }
   // The skill's author writes the text the judge reads, so a prompt injection
   // can win a benign verdict whose quotes all check out. It can never turn what
   // the static findings would block into a silent install; the operator decides.

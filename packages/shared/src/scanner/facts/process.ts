@@ -17,7 +17,7 @@ export type ProcessKind = "known" | "chosen" | "opaque";
 export interface CodeFacts {
   /** The process calls that start on a line (from 1): how many, and the worst kind among them. */
   calls: Map<number, { kind: ProcessKind; count: number }>;
-  /** A function called `compile` is written out in this source, so calls to it are not Python's builtin. */
+  /** Every call to `compile` in this source reaches a function written out in it, and nothing else has that name. */
   definesCompile: boolean;
 }
 
@@ -149,6 +149,34 @@ function jsCall(call: Node, context: Context): ProcessKind {
   return judge(items, plain, context);
 }
 
+// Where the name `compile` may appear without giving it another meaning.
+const NAME_USES = new Set(["arguments", "export_specifier", "return_statement"]);
+/**
+ * Whether each `compile(...)` reaches a function of that name written out here.
+ * A decoy in some other scope, or a second meaning such as `compile = Function`,
+ * makes the answer no for the whole source.
+ */
+function ownCompile(names: Node[]): boolean {
+  const scopes = new Set<number>(), calls: Node[] = [];
+  for (const name of names) {
+    const parent = name.parent;
+    if (!parent) return false;
+    const is = (field: string) => parent.childForFieldName(field)?.id === name.id;
+    const value = parent.type === "variable_declarator" && parent.parent?.type === "lexical_declaration" ? parent.childForFieldName("value")?.type : undefined;
+    if (is("name") && (parent.type === "function_declaration" || value === "arrow_function" || value === "function_expression")) {
+      const statement = value ? parent.parent!.parent : parent.parent;
+      const scope = statement?.type === "export_statement" ? statement.parent : statement;
+      if (!scope) return false;
+      scopes.add(scope.id);
+    } else if (parent.type === "call_expression" && is("function")) calls.push(name);
+    else if (!NAME_USES.has(parent.type)) return false;
+  }
+  return calls.every((call) => {
+    for (let node: Node | null = call; node; node = node.parent) if (scopes.has(node.id)) return true;
+    return false;
+  });
+}
+
 const WORST: Record<ProcessKind, number> = { known: 0, chosen: 1, opaque: 2 };
 
 /** Undefined when the parser is not prepared or the text does not parse: nothing in it is vouched for. */
@@ -162,7 +190,8 @@ export function codeFacts(text: string, language: CodeLanguage): CodeFacts | und
     const python = language === "python";
     const context: Context = { shell: false, path: false };
     const found: Node[] = [];
-    let definesCompile = false;
+    const compileNames: Node[] = [];
+    let escapedName = false;
     const stack: Node[] = [tree.rootNode];
     while (stack.length) {
       const node = stack.pop()!;
@@ -173,10 +202,10 @@ export function codeFacts(text: string, language: CodeLanguage): CodeFacts | und
           context.path ||= value === "PATH";
         }
       } else if (node.type === "property_identifier") context.path ||= node.text === "PATH";
-      else if (node.type === "function_declaration") definesCompile ||= node.childForFieldName("name")?.text === "compile";
-      else if (node.type === "variable_declarator" && node.childForFieldName("name")?.text === "compile") {
-        const value = node.childForFieldName("value")?.type;
-        definesCompile ||= value === "arrow_function" || value === "function_expression";
+      else if (node.type === "identifier" || node.type === "shorthand_property_identifier_pattern") {
+        if (node.text === "compile") compileNames.push(node);
+        // `c\u006fmpile` is the same name to JavaScript.
+        else escapedName ||= node.text.includes("\\");
       } else if (node.type === (python ? "call" : "call_expression")) found.push(node);
       for (const child of kids(node)) stack.push(child);
     }
@@ -196,6 +225,6 @@ export function codeFacts(text: string, language: CodeLanguage): CodeFacts | und
         if (name && JS_CALLS.has(name)) add(call, jsCall(call, context));
       }
     }
-    return { calls, definesCompile };
+    return { calls, definesCompile: !python && !escapedName && compileNames.length > 0 && ownCompile(compileNames) };
   } finally { tree?.delete(); }
 }

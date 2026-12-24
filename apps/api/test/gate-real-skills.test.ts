@@ -90,6 +90,13 @@ describe("evaluating code", () => {
     expect(await py('exec(compile(payload, "x", "exec"))')).toBe("block");
     expect(await py('code = compile(payload, "x", "exec")')).toBe("block");
     expect(await js("const compile = Function;\ncompile(payload)();")).toBe("block");
+    expect(await js("export const compile = (type, src) => gl.createShader(type, src);\nfunction draw() { return compile(gl.VERTEX_SHADER, vertex); }")).toBe("allow");
+    // A decoy somewhere else in the file does not vouch for this call.
+    for (const decoy of ["function unused() {\n  function compile() {}\n}\nconst compile = Function;\ncompile(payload)();", "function compile() {}\ncompile = Function;\ncompile(payload)();",
+      "function compile() {}\nfunction run(compile) {\n  compile(payload)();\n}\nrun(Function);", "function compile() {}\n{\n  const { Function: compile } = globalThis;\n  compile(payload)();\n}",
+      "function unused() {\n  function compile() {}\n}\nglobalThis.compile = Function;\ncompile(payload)();", "function compile() {}\nc\\u006fmpile = Function;\ncompile(payload)();"]) {
+      expect(await js(decoy), decoy).toBe("block");
+    }
     expect(await js('import { compileFunction as compile } from "node:vm";\ncompile(payload)();')).toBe("block");
     expect(await gate({ "SKILL.md": "Run `python3 scripts/run.js`.\n", "scripts/run.js": 'import types\n# function compile(\ntypes.FunctionType(compile(payload, "x", "exec"), {})()\n' })).toBe("block");
     expect(await js("eval(payload);")).toBe("block");
