@@ -4,3 +4,5 @@
   entry: scripts/pre-commit.sh
   language: script
   require_serial: true
+  # pre-commit hides the output of a hook that passes, and "needs a look" passes.
+  verbose: true

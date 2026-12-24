@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import type { BundledFile, Capability, ScanResult, Severity } from "@clawvet/shared";
 import type { AssemblyResult } from "../assemble.js";
+import { scanOutcome, type OutcomeLevel, type Place } from "../outcome.js";
 import { locateCapabilities, PERMISSION_LABELS } from "../capabilities.js";
 export { locateCapabilities } from "../capabilities.js";
 
@@ -24,14 +25,11 @@ function formatLocation(lineNumber: number, files?: BundledFile[]): string {
 }
 
 
-function printPermissions(capabilities: Capability[] | undefined): void {
-  if (!capabilities) return;
-  console.log("  Permissions (what the code can do):");
-  if (!capabilities.length) {
-    console.log(`    ${chalk.green("No network, secret, persistence or high-risk behaviour found in code.")}`);
-    console.log();
-    return;
-  }
+/** What the code reaches. Risky behaviour is already in the list above it, so only --all repeats it here. */
+function printPermissions(all: Capability[] | undefined, everything?: boolean): void {
+  const capabilities = everything ? all : all?.filter((c) => c.kind !== "behavior");
+  if (!capabilities?.length) return;
+  console.log("  What its code can reach:");
   for (const kind of Object.keys(PERMISSION_LABELS) as Capability["kind"][]) {
     const items = capabilities.filter((c) => c.kind === kind);
     if (!items.length) continue;
@@ -61,95 +59,56 @@ const GRADE_COLORS: Record<string, (s: string) => string> = {
   F: chalk.bgRed.white.bold,
 };
 
-export function printScanResult(result: ScanResult & { coverage?: AssemblyResult["coverage"] }): void {
-  const files = result.coverage?.files;
+const OUTCOME_COLORS: Record<OutcomeLevel, (s: string) => string> = { attack: chalk.bgRed.white.bold, review: chalk.bgYellow.black.bold, clear: chalk.bgGreen.black.bold };
+const at = ({ file, line }: Place) => `${file}${line ? `:${line}` : ""}`;
+const places = (entry: { places: Place[]; morePlaces: number }) => entry.places.map(at).join(", ") + (entry.morePlaces ? ` and ${entry.morePlaces} more` : "");
+const NOT_CHECKED = 3;
+
+/** The report people read: the result, what is worth opening, and what was not checked. `all` adds every finding. */
+export function printScanResult(result: ScanResult & { coverage?: AssemblyResult["coverage"] }, options: { all?: boolean } = {}): void {
+  const outcome = scanOutcome(result);
+  const label = (result as { target?: string }).target === "plugin" ? "plugin" : "skill";
+  const version = result.skillVersion ? ` ${sanitizeTerminal(String(result.skillVersion))}` : "";
   console.log();
-  console.log(chalk.bold("━".repeat(60)));
-  console.log(chalk.bold("  ClawVet Scan Report"));
-  console.log(chalk.bold("━".repeat(60)));
+  console.log(chalk.bold(`  ClawVet: ${label} ${sanitizeTerminal(String(result.skillName ?? "unknown"))}${version}`));
+  console.log(`  Result: ${OUTCOME_COLORS[outcome.level](` ${outcome.title.toUpperCase()} `)}`);
+  if (outcome.level === "clear") console.log(chalk.dim("  ClawVet found nothing to flag. That is not proof the skill is safe."));
   console.log();
 
-  const label = (result as { target?: string }).target === "plugin" ? "Plugin: " : "Skill:  ";
-  console.log(`  ${label} ${chalk.bold(sanitizeTerminal(String(result.skillName ?? "unknown")))}`);
-  if (result.skillVersion) {
-    console.log(`  Version: ${sanitizeTerminal(String(result.skillVersion))}`);
+  for (const item of outcome.items) {
+    const where = places(item);
+    console.log(`  ${SEVERITY_COLORS[item.severity](item.what)}${where ? `  ${chalk.dim(where)}` : ""}`);
+    if (item.code) console.log(`    ${chalk.italic(sanitizeTerminal(item.code))}`);
+    console.log(`    ${item.check}`);
   }
-  console.log();
+  if (outcome.items.length) console.log();
 
-  if (result.status === "failed") {
-    console.log(chalk.red(`  Inspection incomplete: ${sanitizeTerminal(String(result.summary || "Could not inspect all referenced files.")).replace("ClawVet inspection incomplete: ", "")}`));
-    console.log(chalk.red("  Partial results below cannot clear this skill for installation."));
+  if (outcome.notChecked.length) {
+    console.log("  Worth a look, because ClawVet could not follow them:");
+    const shown = options.all ? outcome.notChecked : outcome.notChecked.slice(0, NOT_CHECKED);
+    for (const gap of shown) console.log(`    - ${gap.why}  ${chalk.dim(places(gap))}`);
+    if (outcome.notChecked.length > shown.length) console.log(chalk.dim(`    and ${outcome.notChecked.length - shown.length} more`));
     console.log();
-  } else if (result.summary) {
-    // A gap the profile asks about lowers the verdict to warn; without this line
-    // the report reads Grade A, no findings, WARN with no reason.
-    console.log(chalk.yellow(`  ${sanitizeTerminal(String(result.summary))}`));
+  }
+
+  printPermissions(locateCapabilities(result.capabilities, result.coverage?.files), options.all);
+  if (options.all) printFindings(result);
+  const gradeColor = outcome.level === "attack" ? chalk.red.bold : GRADE_COLORS[result.riskGrade] || chalk.white;
+  // The grade adds up findings, so an attack in one short script can get an A.
+  if (options.all) console.log(`  Risk Score: ${gradeColor(`${Math.round(result.riskScore)}/100`)}  Grade: ${gradeColor(result.riskGrade)}\n`);
+  else if (outcome.minor) console.log(chalk.dim(`  ${outcome.minor} minor note${outcome.minor === 1 ? "" : "s"}, use --all to see ${outcome.minor === 1 ? "it" : "them"}\n`));
+}
+
+function printFindings(result: ScanResult & { coverage?: AssemblyResult["coverage"] }): void {
+  console.log(chalk.bold(`  Every finding (${result.findings.length}):`));
+  console.log();
+  for (const f of result.findings) {
+    const confidence = f.confidence != null ? ` ${Math.round(f.confidence * 100)}%` : "";
+    console.log(`  ${SEVERITY_COLORS[f.severity](`[${f.severity.toUpperCase()}${confidence}]`)} ${sanitizeTerminal(String(f.title))}`);
+    console.log(`    ${chalk.dim(sanitizeTerminal(String(f.description)))}`);
+    if (f.evidence) console.log(`    Evidence: ${chalk.italic(sanitizeTerminal(String(f.evidence)))}`);
+    if (f.lineNumber) console.log(`    ${formatLocation(f.lineNumber, result.coverage?.files)}`);
+    if (f.fix) console.log(`    Fix: ${chalk.green(sanitizeTerminal(String(f.fix)))}`);
     console.log();
   }
-
-  // Risk score
-  // A blocked skill can score low: one critical finding is 30, grade C. Yellow
-  // beside BLOCK reads as "probably fine", so show it in red with the reason.
-  const blocked = result.recommendation === "block" && result.riskGrade !== "F";
-  const gradeColor = blocked ? chalk.red.bold : GRADE_COLORS[result.riskGrade] || chalk.white;
-  const why = !blocked ? "" : result.findings.some((f) => f.severity === "critical") ? ", blocked: critical finding" : ", blocked";
-  console.log(
-    `  Risk Score: ${gradeColor(`${Math.round(result.riskScore)}/100`)}  Grade: ${gradeColor(`${result.riskGrade}${why}`)}`
-  );
-  console.log();
-
-  printPermissions(locateCapabilities(result.capabilities, files));
-
-  // Findings summary
-  const fc = result.findingsCount;
-  console.log("  Findings:");
-  if (fc.critical)
-    console.log(
-      `    ${SEVERITY_COLORS.critical(` CRITICAL `)} ${fc.critical}`
-    );
-  if (fc.high)
-    console.log(`    ${SEVERITY_COLORS.high("HIGH")}     ${fc.high}`);
-  if (fc.medium)
-    console.log(`    ${SEVERITY_COLORS.medium("MEDIUM")}   ${fc.medium}`);
-  if (fc.low) console.log(`    ${SEVERITY_COLORS.low("LOW")}      ${fc.low}`);
-  if (!fc.critical && !fc.high && !fc.medium && !fc.low) {
-    console.log(`    ${chalk.green("No findings in inspected content.")}`);
-  }
-  console.log();
-
-  // Detailed findings
-  if (result.findings.length > 0) {
-    console.log(chalk.bold("  Details:"));
-    console.log();
-    for (const f of result.findings) {
-      const color = SEVERITY_COLORS[f.severity];
-      const confStr = f.confidence != null ? ` ${Math.round(f.confidence * 100)}%` : "";
-      console.log(`  ${color(`[${f.severity.toUpperCase()}${confStr}]`)} ${sanitizeTerminal(String(f.title))}`);
-      console.log(`    ${chalk.dim(sanitizeTerminal(String(f.description)))}`);
-      if (f.evidence) {
-        console.log(`    Evidence: ${chalk.italic(sanitizeTerminal(String(f.evidence)))}`);
-      }
-      if (f.lineNumber) {
-        console.log(`    ${formatLocation(f.lineNumber, files)}`);
-      }
-      if (f.fix) {
-        console.log(`    Fix: ${chalk.green(sanitizeTerminal(String(f.fix)))}`);
-      }
-      console.log();
-    }
-  }
-
-  // Recommendation
-  const recColors: Record<string, (s: string) => string> = {
-    block: chalk.bgRed.white.bold,
-    warn: chalk.bgYellow.black.bold,
-    approve: chalk.bgGreen.black.bold,
-  };
-  const rec = result.recommendation || "approve";
-  console.log(
-    `  Recommendation: ${(recColors[rec] || chalk.white)(` ${rec.toUpperCase()} `)}`
-  );
-  console.log();
-  console.log(chalk.bold("━".repeat(60)));
-  console.log();
 }

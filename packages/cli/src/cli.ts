@@ -2,6 +2,7 @@ import { Command, type CommanderError, InvalidArgumentError, Option } from "comm
 import { execFile } from "node:child_process";
 import { FEEDBACK_URL, FEEDBACK_DISPLAY_URL } from "./feedback.js";
 import { EXIT_ERROR } from "./exit-codes.js";
+import { withCommand } from "./bare-target.js";
 import { playWelcome, welcome } from "./owl.js";
 
 // Open a URL in the user's browser without going through a shell. Using
@@ -58,6 +59,14 @@ function scanCrashed(err: unknown): void {
   process.exitCode = EXIT_ERROR;
 }
 
+/** The options most people use first in a command's help, and the rest under a heading. */
+function mainOptions(command: Command, names: string[]): void {
+  const rest = command.options.filter((option) => !option.hidden && !names.includes(option.long ?? ""));
+  for (const option of rest) option.hideHelp();
+  const width = Math.max(...rest.map((option) => option.flags.length)) + 2;
+  command.addHelpText("after", () => `\nAdvanced options:\n${rest.map((option) => `  ${option.flags.padEnd(width)}${option.description}`).join("\n")}`);
+}
+
 export function runCli(version: string): void {
   // Only for a person at a terminal. Piped, `clawvet` alone still prints the usage and exits 1.
   if (process.argv.length <= 2 && process.stdout.isTTY) {
@@ -69,18 +78,20 @@ export function runCli(version: string): void {
 
   program
     .name("clawvet")
-    .description("Security scanner & install gate for AI agent skills, rules, hooks & MCP configs (OpenClaw, Claude Code, Cursor, Codex, Windsurf)")
+    .description("Checks AI agent skills before you install them")
+    .usage("<skill folder or web address>\n       clawvet <command> [options]")
     .version(version)
     .addHelpText("before", ({ error }) => (!error && process.stdout.isTTY ? welcome(version, { columns: process.stdout.columns }) : ""));
 
   program
     .command("init")
-    .description("Auto-detect OpenClaw, Claude Code, Codex & Cursor, configure security hooks safely, check permissions, and audit your machine")
+    .description("Check new skills automatically as your agents write them")
     .option("--dry-run", "Show planned config changes without writing files")
     .option("-y, --yes", "Apply detected config changes without interactive prompts")
-    .option("--strict", "Configure OpenClaw install gate with --strict coverage")
-    .option("--semantic", "Configure OpenClaw install gate with --semantic LLM judge")
-    .option("--block-at <score>", "Risk score at or above which the gate blocks installs", parseBlockAt, 76)
+    .option("--strict", "Set up the OpenClaw install gate with --strict coverage")
+    .option("--semantic", "Set up the OpenClaw install gate with the --semantic LLM judge")
+    // No default here: giving --block-at at all, even 76, asks for the gate.
+    .option("--block-at <score>", "Risk score at or above which the gate blocks installs (default: 76)", parseBlockAt)
     .option("--fix-permissions", "Automatically run chmod go-w on group/world-writable paths for OpenClaw")
     .option("--openclaw-config <path>", "Explicit path to OpenClaw openclaw.json / config.json")
     .option("--claude-settings <path>", "Explicit path to Claude Code settings.json")
@@ -90,7 +101,7 @@ export function runCli(version: string): void {
     .option("--skip-claude", "Do not modify Claude Code settings")
     .option("--skip-codex", "Do not modify Codex hooks")
     .option("--skip-cursor", "Do not modify Cursor hooks")
-    .option("--install-gate", "Also add a Claude Code PreToolUse gate that judges writes into skill folders before they land (asks or denies)")
+    .option("--install-gate", "Also stop risky installs, not only warn about them")
     .option("--no-audit", "Skip the immediate audit at the end of init")
     .action(async (opts) => {
       const { initCommand } = await import("./commands/init.js");
@@ -135,11 +146,11 @@ export function runCli(version: string): void {
 
   program
     .command("scan")
-    .description("Scan a skill for security threats")
-    .argument("<target>", "Skill or plugin folder, or SKILL.md file; with --remote, a ClawHub name or GitHub URL")
+    .description("Check one skill")
+    .argument("<target>", "A skill folder or its SKILL.md. With --remote, a ClawHub name or GitHub URL")
     .addOption(new Option("--format <format>", "Output format").choices(["terminal", "json", "sarif"]).default("terminal"))
-    .addOption(new Option("--fail-on <severity>", "Exit 1 if findings at this severity or above").choices(["critical", "high", "medium", "low"]))
-    .option("--semantic", "Add an LLM judge with your own key (ANTHROPIC_API_KEY, or CLAWVET_LLM_* for OpenAI-compatible and local models)")
+    .addOption(new Option("--fail-on <severity>", "For CI: exit 1 at this level. \"attack\" means only signs of an attack").choices(["attack", "critical", "high", "medium", "low"]))
+    .option("--semantic", "Also ask an AI model, with your own key (ANTHROPIC_API_KEY, or CLAWVET_LLM_* for others). Catches far more")
     .option("--semantic-runs <n>", "Judge runs to majority-vote (1-5)", parseRuns)
     .option("--semantic-timeout <ms>", "Total judge deadline in milliseconds", parseMs)
     .option("--semantic-cache", "Cache judge verdicts by content under ~/.cache/clawvet")
@@ -149,7 +160,8 @@ export function runCli(version: string): void {
     .option("--expires <iso>", "Expiry for --write-baseline entries, e.g. 2027-01-01T00:00:00Z")
     .option("--osv", "Look up pinned dependencies on OSV.dev (network)")
     .option("--osv-cache", "Cache OSV results under ~/.cache/clawvet")
-    .option("--remote", "Download the whole bundle from ClawHub (name or owner/name) or a GitHub URL, then scan it")
+    .option("--remote", "Download the skill from ClawHub or GitHub first, then check it")
+    .option("--all", "Print every finding")
     .option("-q, --quiet", "Suppress all output, exit code only (0=pass, 1=fail, 2=could not scan)")
     .option("--strict", "Fail on every gap in inspection coverage, not only clear evidence")
     .option("--subscribe", "Open a prefilled GitHub issue to send feedback")
@@ -176,11 +188,24 @@ export function runCli(version: string): void {
         remote: opts.remote,
         quiet: opts.quiet,
         strict: opts.strict,
+        all: opts.all,
       }).catch(scanCrashed);
     });
 
   program
+    .command("serve")
+    .summary("Answer checks from another app, as JSON lines")
+    .description("Stay running and answer checks from another app, as JSON lines on stdin and stdout")
+    .option("--timeout <ms>", "Time limit for each skill in milliseconds", parseMs, 30_000)
+    .option("--workers <n>", "Skills to check at once (1-5)", parseRuns, 1)
+    .action(async (opts) => {
+      const { serveCommand } = await import("./commands/serve.js");
+      await serveCommand(version, { timeoutMs: opts.timeout, workers: opts.workers });
+    });
+
+  program
     .command("review")
+    .summary("Write a review of a skill to approve later")
     .description("Review a staged skill and compare it with an earlier approval")
     .argument("<target>", "Skill directory or SKILL.md")
     .requiredOption("--output <file>", "Write a new JSON review outside the skill directory")
@@ -193,6 +218,7 @@ export function runCli(version: string): void {
 
   program
     .command("approve")
+    .summary("Approve a skill you have reviewed")
     .description("Approve a reviewed skill after verifying that its files and analysis still match")
     .argument("<target>", "Skill directory or SKILL.md")
     .requiredOption("--review <file>", "JSON report you have reviewed")
@@ -204,6 +230,7 @@ export function runCli(version: string): void {
 
   program
     .command("gate")
+    .summary("Decide installs for OpenClaw")
     .alias("policy")
     .description("OpenClaw install-policy hook: staged install metadata on stdin, JSON verdict on stdout")
     .option("--block-at <score>", "Risk score at or above which to block the install", parseBlockAt, 76)
@@ -240,17 +267,18 @@ export function runCli(version: string): void {
 
   program
     .command("audit")
-    .description("Audit installed agent skills, rules, hooks, plugins & MCP configs across OpenClaw, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI")
-    .option("--dir <path>", "Custom skills directory to scan")
-    .option("-s, --summary", "Compact table view plus Machine Permissions Summary")
+    .description("Check every skill, rule, hook and plugin on this computer")
+    .option("--all", "Print the full report for every item")
+    .option("--dir <path>", "Check a folder of skills instead")
+    .addOption(new Option("-s, --summary", "The default since the report became a summary; kept for scripts").hideHelp())
     .addOption(new Option("--ecosystem <name>", "Limit auto-discovery to one ecosystem").choices(["openclaw", "claude-code", "cursor", "codex", "windsurf", "gemini", "mcp"]))
     .addOption(new Option("--format <format>", "Output format").choices(["terminal", "json"]).default("terminal"))
-    .addOption(new Option("--fail-on <severity>", "Exit 1 if any item has findings at this severity or above").choices(["critical", "high", "medium", "low"]))
+    .addOption(new Option("--fail-on <severity>", "For CI: exit 1 at this level. \"attack\" means only signs of an attack").choices(["attack", "critical", "high", "medium", "low"]))
     .action(async (opts) => {
       const { auditCommand } = await import("./commands/audit.js");
       await auditCommand({
         dir: opts.dir,
-        summary: opts.summary,
+        all: opts.all,
         ecosystem: opts.ecosystem,
         format: opts.format,
         failOn: opts.failOn,
@@ -259,6 +287,7 @@ export function runCli(version: string): void {
 
   program
     .command("watch")
+    .summary("Report changes to your skill files")
     .description("Monitor skill file changes and report risks (does not block installs)")
     .option("--threshold <score>", "Risk score threshold (default 50)", "50")
     .option("--dir <path>", "Custom skills directory to watch")
@@ -269,6 +298,7 @@ export function runCli(version: string): void {
 
   program
     .command("badge")
+    .summary("Make a badge for a skill's README")
     .description("Generate a trust badge for a skill's README")
     .argument("<target>", "Path to skill folder or SKILL.md file")
     .option("--md", "Output only the markdown snippet")
@@ -279,11 +309,25 @@ export function runCli(version: string): void {
 
   program
     .command("feedback")
+    .summary("Send feedback on GitHub")
     .description("Open a prefilled GitHub issue to send feedback")
     .action(async () => {
       console.log(`Opening ${FEEDBACK_DISPLAY_URL} ...`);
       openUrl(FEEDBACK_URL);
     });
 
-  program.parse();
+  const command = (name: string) => program.commands.find((c) => c.name() === name)!;
+  mainOptions(command("scan"), ["--all", "--remote", "--semantic", "--fail-on", "--format"]);
+  mainOptions(command("audit"), ["--all", "--dir", "--fail-on", "--format"]);
+  mainOptions(command("init"), ["--dry-run", "--yes", "--install-gate"]);
+  // Set apart so the four commands most people need are the ones they see.
+  const everyday = ["scan", "audit", "init"];
+  const advanced = program.commands.filter((command) => !everyday.includes(command.name()) && !(command as unknown as { _hidden?: boolean })._hidden);
+  const base = program.createHelp();
+  program.configureHelp({ visibleCommands: (command) => base.visibleCommands(command).filter((c) => command !== program || everyday.includes(c.name()) || c.name() === "help") });
+  program.addHelpText("after", () => `\nFor teams, servers and other apps:\n${advanced.map((c) => `  ${c.name().padEnd(10)}${c.summary() || c.description()}`).join("\n")}\n`);
+
+  program.showHelpAfterError("To check a skill: clawvet <its folder>. All commands: clawvet --help");
+  const commands = new Set(["help", ...program.commands.flatMap((command) => [command.name(), ...command.aliases()])]);
+  program.parse(withCommand(process.argv.slice(2), commands), { from: "user" });
 }

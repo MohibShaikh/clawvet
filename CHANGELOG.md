@@ -1,12 +1,78 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
+
+**ClawVet is a checker first**
+
+- A report now ends in one of three results: signs of an attack, review before
+  installing, or nothing found. It no longer says APPROVE, WARN or BLOCK, which
+  are the install gate's words. A backup skill that read your SSH keys used to
+  get an A and APPROVE.
+- `--fail-on attack` fails a build only on signs of an attack: a known-bad
+  indicator, a critical finding, or code that is fetched and run, hidden or built
+  while running. On 166 published skills it fails 18. `--fail-on high` fails far
+  more of them, mostly because ClawVet could not read a part.
+- That is a looser check on malicious skills. It fails 82% of them, against 99%
+  with `--fail-on high`. It lists most of the rest for review and finds nothing
+  in 1.1%.
+- Those are skills from the collection the scanner was tuned on. On 622 malicious
+  skills from other sets it fails 24.1%, lists 35.7% for review and finds
+  nothing in 40.2%. It fails 3.0% of 1,066 safe ones. See `docs/benchmarks.md`.
+- The GitHub Action and the pre-commit hook now use `attack` by default. Set
+  `fail-on: high` to keep the old behaviour. If you pin the Action's `version` to
+  0.30.3 or older, set it too: those do not know `attack`. The Action has a new `outcome`
+  output, and warns when a build passes with something to review.
+- `clawvet init` no longer adds the OpenClaw install gate by itself. Pass
+  `--install-gate` to add it. A gate you already have stays, and init keeps it up
+  to date.
+- JSON reports have a new `outcome` field. Nothing else in them changed, and
+  `scan` and `audit` keep their exit codes unless you pass `--fail-on attack`.
+- The report is shorter. It starts with what to open first, with the file, the
+  line and what to check there, and says each thing once. Smaller findings are
+  only counted. `--all` prints every finding. On 666 published skills, 98% of
+  reports fit in 40 lines and none leaves out a critical or high finding.
+- A skill that sends a key or password over the network is always listed for
+  review, with the key and the site it goes to. A skill that sent your AWS key to
+  a strange site used to get "nothing found", with the finding only counted. An
+  address ClawVet cannot read is listed as that. This adds a review to 5 of 666
+  published skills. JSON findings name the sites in `sentTo`
+  and the keys in `keys`.
+- `clawvet ./my-skill` works without `scan`. Given a folder of skills, it checks
+  them all. A GitHub address downloads the skill first.
+- `clawvet audit` says how many items need you and lists only those. It used to
+  print a row or a full report for each one. `--all` still does. `--summary`
+  does nothing now, and scripts that pass it keep working.
+- Reports use plain words, such as "Reads your SSH or private keys". JSON
+  findings, SARIF and ignore files keep the old titles.
+- The grade and score show only with `--all`. JSON and badges still have them.
+- The pull request comment starts with the result, and names each key a skill
+  sends and the site it goes to. The grade moved to the end, and the README badge
+  is offered only when nothing was found.
+- `clawvet --help` starts with the three commands most people need. The README
+  is a quarter of its old length, and the rest moved to `docs/`.
+- Apps can use ClawVet directly. `createChecker()` from the `clawvet` package
+  scans in a worker thread, and `clawvet serve` answers JSON lines for apps in
+  other languages. See `docs/embed.md`.
+- An app that checks an unchanged skill again gets the remembered result.
+  ClawVet compares the files' contents first. On 666 published skills the first
+  pass took 76 seconds and the next 1.9.
+- `clawvet` exits as soon as the report is printed. On skills with code it used to
+  stay open for most of a second after that.
+- A folder of skills is checked on several CPU cores at once, with the same results.
+- A skill padded with the same word thousands of times, such as "curl curl curl",
+  no longer holds up a scan. One such file took 42 seconds and now takes 2.3. A
+  command too long to follow is reported, and the install gate stops it. A shell
+  variable that doubles itself on every line is cut off too.
+- The first check of a large skill is faster in an app. The 30 slowest published
+  skills took 39 seconds together, down from 53, with the same findings.
+- Badges for grades A and B say "low risk" instead of "safe".
 
 **AI judge (`--semantic`)**
 
-- On 200 skills from sources we did not tune on, half of them malicious, the gate
-  with `--semantic` and Claude Haiku 5.5 stopped 93 of 100 malicious skills and 16
-  of 100 safe ones. The offline scan alone stopped 47 and 9. The judge works as it
+- On 200 skills from other sets, half of them malicious, the gate with
+  `--semantic` and Claude Haiku 5.5 stopped 95 of 100 malicious skills and 14 of
+  100 safe ones. The offline gate alone stopped 52 and 9. With the same model, NVIDIA
+  SkillSpector stopped 83 and 15, and Cisco's scanner 63 and 4. The judge works as it
   did in 0.30.3, and now reads long skills in parts.
 - `CLAWVET_SEMANTIC_MODE=narrow` picks a new judge that stops an install only for
   hostile behaviour. It asks less and misses more. On the same 200 it stopped 69
@@ -21,7 +87,7 @@
   whenever the scanner would.
 - Without `--semantic`, disguised attacks mostly get through. A review wrote 35
   attacks that pose as ordinary features such as backup or sync. The scanner alone
-  allowed 26 of them. With `--semantic`, 3 were allowed. With the narrow judge, 1.
+  allowed 24 of them. With `--semantic`, 3 were allowed. With the narrow judge, 1.
 - The judge reads skills of up to about 580,000 characters in parts. It used to
   read the first 60,000.
 - A reply that cannot be read is asked for once more.
@@ -33,10 +99,10 @@
 **Scanner**
 
 - Fewer ordinary skills are blocked. On 325 published skills, blocks fell from 57
-  to 42, and blocks and questions together from 80 to 74. On 175 others, blocks
-  and questions together fell from 48 to 36. None of the 1,803
-  malicious skills in the SkillTrustBench tuning set is newly allowed. 33 of them
-  now ask where they used to block.
+  to 43, and blocks and questions together from 80 to 75. On 175 others, blocks
+  and questions together fell from 48 to 31. None of the 1,803
+  malicious skills in the SkillTrustBench tuning set is newly allowed. At
+  most 33 of them now ask where they used to block.
 - A script that runs a known program such as `ffmpeg` or `soffice` with a plain
   argument list passes. ClawVet asks about a program it does not know or one
   chosen at run time. Shells, interpreters given code, and downloads still block.
@@ -49,7 +115,17 @@
 - Documentation on a short list of vendor sites, npm packages imported from
   jsdelivr or unpkg, and the Hugging Face CLI installer are treated like other
   official sources.
+- The offline install gate stops more attacks. On the 622 malicious and 1,066 safe
+  skills it stops 54.7% and 11.6%. We ran seven other scanners on the same skills.
+  See `docs/benchmarks.md`.
+- When the only problem is a part ClawVet could not follow, the report says "Could
+  not check everything" instead of "Review before installing".
+- The official installers of nvm, SDKMAN, pyenv, Composer, Nix, mise, Task, Deno,
+  Claude Code, NodeSource, the Azure, Stripe and Sentry tools and Genkit are
+  treated like other official sources.
 - `--strict` still blocks what ClawVet cannot resolve.
+
+clawvet-guard moves to 1.0.13.
 
 ## 0.30.3
 

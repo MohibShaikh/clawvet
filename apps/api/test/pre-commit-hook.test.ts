@@ -44,22 +44,22 @@ function run(args: string[], options: { files?: string[]; npxExit?: number } = {
 describe("pre-commit hook", () => {
   it("scans each touched skill once and skips files outside any skill", () => {
     expect(run(["skills/a/SKILL.md", "skills/a/scripts/run.sh", "skills/b/SKILL.md", "notes/readme.txt"]).commands)
-      .toEqual(["scan --fail-on high -- skills/a", "scan --fail-on high -- skills/b"]);
+      .toEqual(["scan --fail-on attack -- skills/a", "scan --fail-on attack -- skills/b"]);
   });
 
   it.each([
     [["--fail-on", "medium"], "scan --fail-on medium -- skills/a"],
     [["--fail-on=critical"], "scan --fail-on critical -- skills/a"],
-    [["--strict"], "scan --strict --fail-on high -- skills/a"],
-    [["--format", "json", "--strict"], "scan --format json --strict --fail-on high -- skills/a"],
-    [["--baseline", "base.json", "--reason", "reviewed", "--expires", "2027-01-01T00:00:00Z"], "scan --baseline base.json --reason reviewed --expires 2027-01-01T00:00:00Z --fail-on high -- skills/a"],
+    [["--strict"], "scan --strict --fail-on attack -- skills/a"],
+    [["--format", "json", "--strict"], "scan --format json --strict --fail-on attack -- skills/a"],
+    [["--baseline", "base.json", "--reason", "reviewed", "--expires", "2027-01-01T00:00:00Z"], "scan --baseline base.json --reason reviewed --expires 2027-01-01T00:00:00Z --fail-on attack -- skills/a"],
   ])("passes args %j through and keeps a threshold", (args, expected) => {
     expect(run([...args, "skills/a/SKILL.md"]).commands).toEqual([expected]);
   });
 
   it.each(["--help", "--version", "--fail-on=low"])("treats a committed file named %s as a file, not an option", (name) => {
     const { commands } = run([name, "SKILL.md"], { files: [name, "SKILL.md"] });
-    expect(commands).toEqual(["scan --fail-on high -- ."]);
+    expect(commands).toEqual(["scan --fail-on attack -- ."]);
   });
 
   it("installs outside the scanned repository, so its .npmrc cannot pick the registry", () => {
@@ -68,7 +68,7 @@ describe("pre-commit hook", () => {
 
   it("scans from the repository, where .clawvetban, .clawvetignore and relative baselines live", () => {
     const { calls, repo } = run(["--baseline", "base.json", "skills/a/SKILL.md"]);
-    expect(calls).toEqual([{ cwd: repo, command: "scan --baseline base.json --fail-on high -- skills/a" }]);
+    expect(calls).toEqual([{ cwd: repo, command: "scan --baseline base.json --fail-on attack -- skills/a" }]);
   });
 
   it("fails when a scan fails", () => {

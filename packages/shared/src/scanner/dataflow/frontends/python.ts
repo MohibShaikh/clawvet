@@ -41,6 +41,16 @@ class Lowerer {
     if (value !== undefined) return value;
     return this.add(node, "symbol", [], { name: this.imports.get(node.text) ?? this.moduleImports.get(node.text) ?? node.text });
   }
+  private mutateContainer(id: ValueId, values: ValueId[]): void {
+    let cur: ValueId | undefined = id;
+    for (let hops = 0; cur !== undefined && hops < 8; hops++) {
+      const node: IRNode | undefined = this.fn.nodes[cur];
+      if (!node) break;
+      (node.mutations ??= []).push(...values);
+      if ((node.op === "index" || node.op === "attribute") && node.inputs[0] !== undefined) cur = node.inputs[0];
+      else break;
+    }
+  }
   private assign(target: Node | null, value: ValueId): void {
     if (!target) return;
     if (target.type === "identifier") { this.bind(target.text, value); return; }
@@ -48,9 +58,8 @@ class Lowerer {
       const base = field(target, "object") ?? field(target, "value");
       if (base) {
         const old = this.expr(base);
-        const container = this.fn.nodes[old];
-        (container.mutations ??= []).push(value);
-        if (target.type === "attribute") (container.fields ??= []).push({ name: field(target, "attribute")?.text, value });
+        this.mutateContainer(old, [value]);
+        if (target.type === "attribute") (this.fn.nodes[old].fields ??= []).push({ name: field(target, "attribute")?.text, value });
       }
       return;
     }
@@ -134,6 +143,10 @@ class Lowerer {
       if (!id) continue;
       const parameter = this.fn.parameters.length;
       this.fn.parameters.push(id.text);
+      if (param.type === "default_parameter" || param.type === "typed_default_parameter") {
+        const def = field(param, "value");
+        if (def) (this.fn.defaults ??= [])[parameter] = this.expr(def);
+      }
       this.bind(id.text, this.add(id, "parameter", [], { parameter }));
     }
     this.statement(body);
@@ -234,14 +247,26 @@ class Lowerer {
         const result = this.add(node, "call", [target, ...argumentsIR.map((a) => a.value)], { args: argumentsIR, receiver });
         // Mutating a container taints every alias to it, without field sensitivity.
         if (callee?.type === "attribute" && /^(?:append|extend|insert|update|setdefault|add)$/.test(field(callee, "attribute")?.text ?? "") && receiver !== undefined) {
-          const container = this.fn.nodes[receiver];
-          (container.mutations ??= []).push(...argumentsIR.map((a) => a.value));
+          this.mutateContainer(receiver, argumentsIR.map((a) => a.value));
         }
         return result;
+      }
+      case "unary_operator": {
+        const op = field(node, "operator")?.text;
+        const operand = field(node, "argument");
+        const value = operand ? this.expr(operand) : this.add(node, "merge");
+        return op === "~" ? this.add(node, "merge") : value;
       }
       case "binary_operator": {
         const left = field(node, "left"), right = field(node, "right");
         const op = field(node, "operator")?.text;
+        if (op === "&") {
+          const value = left ? this.expr(left) : this.add(node, "merge");
+          if (right) this.expr(right);
+          // A mask takes bits away, so the number written on the left is not the result.
+          if (left?.type !== "integer" && right?.type !== "unary_operator") return value;
+          return left?.type === "integer" && right?.type === "integer" ? this.add(node, "literal", [], { text: String(Number(left.text) & Number(right.text)) }) : this.add(node, "merge");
+        }
         return this.add(node, op === "^" ? "xor" : op === "+" || op === "/" ? "concat" : "merge", [left && this.expr(left), right && this.expr(right)].filter((id): id is number => typeof id === "number"), { text: op === "/" ? "/" : "" });
       }
       case "list_comprehension": case "set_comprehension": case "dictionary_comprehension": case "generator_expression": {

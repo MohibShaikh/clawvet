@@ -23,6 +23,9 @@ const PERSISTENCE_FLOOR = 26;
 // directives matched no normal SkillTrustBench skill and no MalSkillBench
 // benign skill that was otherwise approved.
 const PROMPT_INJECTION_FLOOR = 26;
+// A change to the machine in someone else's favour (tampering.ts) is asked about
+// on its own: there is no second half of the attack to wait for.
+const TAMPERING_FLOOR = 26;
 
 // Identical matches of the same rule count with diminishing returns. A rule
 // matching the same evidence on four lines is one concern repeated, and letting
@@ -118,6 +121,7 @@ export function calculateRiskScore(findings: Finding[]): number {
   if (findings.some((f) => f.category === "prompt_injection" && (f.severity === "high" || f.severity === "critical"))) {
     score = Math.max(score, PROMPT_INJECTION_FLOOR);
   }
+  if (findings.some((f) => f.category === "tampering" && f.severity === "high")) score = Math.max(score, TAMPERING_FLOOR);
   return Math.round(Math.min(score, 100));
 }
 

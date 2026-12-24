@@ -3,6 +3,7 @@ import { prepareShellFacts, scanSkill } from "@clawvet/shared";
 import type { ScanResult } from "@clawvet/shared";
 import { assembleSkill, assembleWithFacts, coverageReason, coverageWarning, type AssemblyResult } from "./assemble.js";
 import { decide } from "./decide.js";
+import { scanOutcome } from "./outcome.js";
 import { applyProfile, missingScriptsAsFiles, withDataflowGap, type Profile } from "./policy.js";
 
 export type LocalScanResult = ScanResult & { coverage: AssemblyResult["coverage"] };
@@ -44,11 +45,12 @@ export async function scanLocalSkill(
   return applyCoverage(result, assembly, profile);
 }
 
-export type FailOn = "critical" | "high" | "medium" | "low";
+export type FailOn = "attack" | "critical" | "high" | "medium" | "low";
 const SEVERITY_ORDER = ["low", "medium", "high", "critical"];
 
-/** Whether any finding is at or above the --fail-on severity. */
+/** Whether the result fails --fail-on: a finding at that severity or above, or for "attack" any sign of one. */
 export function failsAt(result: ScanResult, failOn: FailOn): boolean {
+  if (failOn === "attack") return scanOutcome(result).level === "attack";
   const threshold = SEVERITY_ORDER.indexOf(failOn);
   return result.findings.some((f) => SEVERITY_ORDER.indexOf(f.severity) >= threshold);
 }

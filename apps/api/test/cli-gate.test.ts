@@ -267,7 +267,8 @@ describe("gate coverage enforcement", { timeout: 30000 }, () => {
     expect(badge.out).not.toContain("img.shields.io");
     const audit = await runRaw(["audit", "--dir", dir]);
     expect(audit.code).toBe(1);
-    expect(audit.out).toContain("Inspection incomplete");
+    expect(audit.out).toContain("Not checked: Mentions a script that is not in the skill");
+    expect(audit.out).toContain("missing.sh");
   });
 
 

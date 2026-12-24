@@ -1,4 +1,4 @@
-import type { LanguageSpecs } from "../ir.js";
+import { named, type LanguageSpecs } from "../ir.js";
 
 // Frontend-only normalizations keep argument layout and API spellings out of the engine.
 export const javascriptApis = {
@@ -33,14 +33,14 @@ export const javascriptSpecs: LanguageSpecs = {
     { names: /^fetch$|^axios(?:\.(?:request|get|post|put|patch|delete|head|options|postForm|putForm|patchForm))?$/, effects: ["network", "network_read"], resultApi: "response" },
     { names: /^axios\.create$/, effects: ["request"], resultApi: "axios" },
     { names: /^https?\.(?:request|get)$/, effects: ["network", "request"], resultApi: "httpRequest" },
-    { names: /^httpRequest\.(?:write|end)$/, effects: ["network"] },
+    { names: /^httpRequest\.(?:write|end)$/, effects: ["network"], target: "receiver" },
     { names: /^(?:net\.(?:connect|createConnection)|net\.Socket)$/, effects: [], resultApi: "socket" },
-    { names: /^socket\.(?:write|end)$/, effects: ["network"] },
+    { names: /^socket\.(?:write|end)$/, effects: ["network"], target: "receiver" },
     { names: /^dgram\.createSocket$/, effects: [], resultApi: "datagram" },
-    { names: /^datagram\.send$/, effects: ["network"] },
+    { names: /^datagram\.send$/, effects: ["network"], target: "receiver" },
     { names: /^dns(?:\.promises)?\.(?:resolve\w*|lookup|lookupService)$/, effects: ["dns"] },
     { names: /^(?:WebSocket|ws(?:\.WebSocket)?)$/, effects: [], resultApi: "websocket" },
-    { names: /^websocket\.send$/, effects: ["network"] },
+    { names: /^websocket\.send$/, effects: ["network"], target: "receiver" },
     { names: /^response\.(?:text|json|arrayBuffer|buffer|blob)$/, effects: ["identity"], clearApi: true },
     { names: /^Buffer\.from\.base64$|^atob$/, effects: ["decode"], clearApi: true },
     { names: /^btoa$|^JSON\.stringify$|\.toString\.base64$/, effects: ["encode"], clearApi: true },
@@ -51,6 +51,7 @@ export const javascriptSpecs: LanguageSpecs = {
     { names: javascriptApis.shell, effects: [], commandShell: "always" },
     { names: /^clawvet\.persistence$/, effects: ["write"] },
     { names: /^clawvet\.execute$/, effects: ["execute"] },
+    { names: named("fs.chmod", "fs.chmodSync", "fs.promises.chmod"), effects: ["permit"] },
     { names: /^fs\.createWriteStream$/, effects: ["path"], resultApi: "fileWriter" },
     { names: /^fileWriter\.(?:write|end)$/, effects: ["write"], target: "receiver" },
   ],

@@ -101,7 +101,7 @@ describe("0.16.2 CLI regressions", () => {
     const output = logs.join("\n");
     expect(output).not.toContain("\x1b]0;pwned");
     expect(output).not.toContain("\x1b[2K");
-    expect(output).toContain("Location: scripts/run.sh:3");
+    expect(output).toContain("scripts/run.sh:3");
   });
 
   it("printScanResult says why a clean, complete scan is a warn", () => {
@@ -120,7 +120,7 @@ describe("0.16.2 CLI regressions", () => {
     });
     const output = logs.join("\n");
     expect(output).toContain("SKILL.md:4: Downloads an installer");
-    expect(output).not.toContain("Inspection incomplete");
+    expect(output).not.toContain("Several smaller warnings");
   });
 
   it("checkExecutablePermissions flags group/world-writable paths on POSIX", () => {

@@ -2,21 +2,131 @@
 
 All untrusted skill evaluations run inside the no-network Docker sandbox ([benchmarks/capability-diff/sandbox.sh](../benchmarks/capability-diff/sandbox.sh)).
 
-## Install gate with `--semantic` (unreleased)
+## 1,688 skills, against seven other scanners (`0.31.0`)
 
-Measured on 2026-12-23. The 100 malicious and 100 safe skills come from sources we did not tune on: [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench) and SkillBench-1650 without MalSkillBench, SkillTrustBench and ClawHub Security Signals, plus [govbench](https://github.com/obielin/govbench) and [agent-security-benchmark](https://github.com/nofly-org/agent-security-benchmark). We picked them by hash, in proportion to each source. Claude Haiku 5.5 at low effort, one run for each judge, no failed replies.
+Measured on 2026-12-24.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="scanners-dark.svg">
+  <img src="scanners-light.svg" alt="Bad and safe skills stopped by each scanner. The table below has the same numbers." width="760">
+</picture>
+
+| Scanner | Malicious stopped (622) | Safe stopped (1,066) | Gap |
+|---|---|---|---|
+| **ClawVet 0.31.0**, install gate | **54.7%** (50.7 to 58.5) | **11.6%** (9.8 to 13.7) | **43.1** |
+| [Cisco Skill Scanner](https://pypi.org/project/cisco-ai-skill-scanner/) 2.3.4 | 35.0% | 4.8% | 30.2 |
+| [NVIDIA SkillSpector](https://github.com/NVIDIA/skillspector) 2.14.0 | 45.6% | 16.4% | 29.2 |
+| [SkillGuard](https://github.com/abdullahayyad/skillguard) 0.11.0 | 39.9% | 17.7% | 22.2 |
+| [yimiller/skillscan](https://github.com/yimiller/skillscan) `a808b91` | 30.5% | 14.8% | 15.7 |
+| [skill-security-scan](https://github.com/huifer/skill-security-scan) `2a51865` | 50.8% | 39.8% | 11.0 |
+| [SkillFortify](https://github.com/qualixar/skillfortify) 0.6.1 | 47.3% | 45.3% | 2.0 |
+| [SkillScan-Security](https://pypi.org/project/skillscan-security/) 0.7.0 | 76.8% | 78.5% | -1.7 |
+
+The gap is malicious minus safe, in points. A scanner that stops skills at random has a gap of 0. Cisco's scanner stops the fewest safe skills. ClawVet's ranges are 95% Wilson intervals.
+
+### How we tested
+
+- 1,551 of the skills come from [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench) and SkillBench-1650, without MalSkillBench, SkillTrustBench and ClawHub Security Signals, which we had tuned on before. The other 137 come from [govbench](https://github.com/obielin/govbench) and [agent-security-benchmark](https://github.com/nofly-org/agent-security-benchmark).
+- We wrote some of the 0.31.0 checks while looking at 1,045 other skills from the same MaliciousSkillBench and SkillBench-1650 collections. None of those is in this set. We have scored ClawVet on this set several times, and never opened a skill it missed.
+- govbench and agent-security-benchmark played no part in writing the checks. On their 112 malicious skills the gate stops 41.1%, and on their 25 safe ones it stops 1.
+- Every scanner ran offline with its AI features off, on the same files. Cisco's ran with `--use-behavioral`.
+- "Stopped" is each scanner's own verdict of anything but safe. For ClawVet that is the install gate blocking or asking. We counted skill-security-scan and SkillSpector as stopping a skill when they reported a high or critical finding. By their own verdicts they stop 14.8% and 43.3% of the malicious skills, and 17.4% and 23.0% of the safe ones.
+- SkillSpector timed out on one malicious skill, so its figure is out of 621.
+- The malicious skills from MaliciousSkillBench are the authors' complete packages. The safe ones have no published packages, so each is one `SKILL.md`. Real safe skills have more files and get stopped more. Of 3,104 published skills, the gate stops 15.3%.
+
+The benchmark's authors [report](https://github.com/protectskills/MaliciousSkillBench/tree/main/scanner_eval) 2.5% recall for Cisco's scanner, 0% for SkillSpector and 25.3% for SkillFortify, all offline. Their split has a different mix of sources.
+
+`node scripts/scanner-chart.mjs` draws the charts.
+
+### Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="speed-dark.svg">
+  <img src="speed-light.svg" alt="Seconds each scanner takes for 200 skills and for one. The table below has the same numbers." width="760">
+</picture>
+
+| Scanner | 200 skills | CPU time for the 200 | One skill | Slowest skill |
+|---|---|---|---|---|
+| **ClawVet 0.31.0** | **9.6 s** (8.5, 10.7) | 45 s | 0.30 s | 1.8 s |
+| SkillFortify | 11.8 s (9.7, 14.0) | 12 s | 0.28 s | 0.8 s |
+| skill-security-scan | 12.3 s (10.2, 14.4) | 12 s | 0.17 s | 4.8 s |
+| NVIDIA SkillSpector | 118 s (106, 130) | 117 s | 7.5 s | over 180 s |
+| SkillGuard | 118 s (93, 143) | 117 s | 0.35 s | 36 s |
+| Cisco Skill Scanner | 143 s (125, 161) | 143 s | 14 s | 28 s |
+| yimiller/skillscan | 250 s (232, 268) | 249 s | 0.47 s | 72 s |
+| SkillScan-Security | 430 s (403, 457) | 427 s | 1.8 s | 83 s |
+
+- The skills are picked by hash from 3,039 published ones. For the 200 we used each scanner's own folder scan and give the mean of two runs, with both runs in brackets. For one skill we started each scanner afresh on 30 skills, twice, and give the median.
+- ClawVet scans a folder on up to 6 CPU cores. The others use one. By CPU time it does about four times the work of SkillFortify and skill-security-scan, and less than half the work of the rest.
+- The first three are too close to rank. The two runs of one scanner differ by up to 55%, probably because the laptop was in use. It has an Intel i7-8650U with 4 cores.
+- skill-security-scan gives one verdict for the whole folder, not one for each skill.
+- SkillSpector did not finish one of the 30 skills in our limit of 180 seconds.
+- Cisco's scanner loads its rules each time it starts, which is most of its time on one skill.
+
+### Where the gate does well and badly
+
+| Malicious skills | Blocked | Blocked or asked |
+|---|---|---|
+| Found in the wild (88) | 56.8% | 72.7% |
+| Planted in normal skills, from SkillHarm and SkillSafetyBench (318) | 22.6% | 52.5% |
+| Other constructed cases (216) | 22.2% | 50.5% |
+
+### The report
+
+`clawvet ./my-skill` prints a report, which lists more for you to read than the gate stops. The same 1,688 skills:
+
+| | Attack | Attack or review |
+|---|---|---|
+| Recall | 24.1% (20.9 to 27.6) | 59.8% (55.9 to 63.6) |
+| Precision | 82.4% (76.2 to 87.3) | 56.0% (52.2 to 59.8) |
+| Safe skills flagged | 3.0% (2.1 to 4.2) | 27.4% (24.8 to 30.1) |
+| Accuracy | 70.1% (67.9 to 72.3) | 67.9% (65.6 to 70.1) |
+| F1 | 37.3% | 57.9% |
+
+More than half of the safe skills listed for review (158 of 260) are there only because ClawVet could not follow a part of them. Their report is titled "Could not check everything".
+
+On other sets:
+
+| Skills | Attack | Review | Nothing found |
+|---|---|---|---|
+| 166 published skills | 10.8% | 25.9% | 63.3% |
+| 1,803 malicious skills (the SkillTrustBench tuning set) | 82.1% | 16.9% | 1.1% |
+| 35 attacks written to look like normal features | 28.6% | 14.3% | 57.1% |
+
+### Install gate with `--semantic`
+
+100 malicious and 100 safe skills from the same set, picked by hash in proportion to each source. Claude Haiku 5.5 at low effort, no failed replies.
 
 | | Malicious stopped | Malicious blocked | Safe stopped | Safe blocked |
 |---|---|---|---|---|
-| Offline scan only | 47% (38 to 57) | 27% | 9% (5 to 16) | 3% |
-| With `--semantic` (default judge) | 93% (86 to 97) | 62% | 16% (10 to 24) | 1% |
-| With `--semantic` and `CLAWVET_SEMANTIC_MODE=narrow` | 69% (59 to 77) | 57% | 5% (2 to 11) | 0% |
+| Offline gate only | 52% (42 to 62) | 27% | 9% (5 to 16) | 3% |
+| With `--semantic` (default judge) | 95% (89 to 98) | 59% | 14% (9 to 22) | 1% |
 
-"Stopped" means blocked or asked about. The narrow judge was going to be the default. It asks fewer questions, and on the malicious skills we had tested before, both judges stopped nearly all of them. Here the default judge stopped 26 malicious skills that the narrow one allowed, and the narrow one stopped 2 that the default allowed. Of the 42 from SkillHarm, the default judge stopped 39 and the narrow one 23. So the narrow judge stays an option.
+Two earlier runs, before the last checks went in, stopped 93% and 92% of the malicious skills and 16% and 14% of the safe ones. The model saw the same prompt for 205 of its 215 calls in the last two runs, so that spread is the model changing its mind. Expect 92% to 95%.
 
-We picked the default with this sample in view, so 93% may be a little high.
+Cisco's and NVIDIA's scanners also have an AI mode. We ran both on the same 200 skills with the same model and effort, one run each:
 
-On 35 attacks written to pose as ordinary features, such as backup or sync, the default judge stopped 32 and the narrow one 34. The offline scan stops 9. Neither judge stopped any of 13 harmless skills that do similar things. The narrow judge has fixed checks for such attacks, and we wrote those checks with these 35 in view. We tried the same checks with the default judge on the saved replies. They caught 1 more of the 35, changed nothing on the 200 skills above, and asked about 3 more of 175 published skills, so we left them out.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="scanners-ai-dark.svg">
+  <img src="scanners-ai-light.svg" alt="Bad and safe skills stopped with AI on. The table below has the same numbers." width="760">
+</picture>
+
+| With AI on | Malicious stopped (100) | Safe stopped (100) | Gap | Model calls | Model cost |
+|---|---|---|---|---|---|
+| **ClawVet**, `--semantic` | **95%** (89 to 98) | 14% (9 to 22) | **81** | 215 | $0.41 |
+| SkillSpector, high or critical finding | 83% (74 to 89) | 15% (9 to 23) | 68 | 2,535 | $3.00 |
+| SkillSpector, own verdict | 93% (86 to 97) | 30% (22 to 40) | 63 | the same run | the same run |
+| Cisco Skill Scanner, `--use-llm` | 63% (53 to 72) | 4% (2 to 10) | 59 | 200 | $0.43 |
+
+- We wrote the scoring down before the first call. SkillSpector gets both readings, and the chart shows the one with the larger gap. By its own verdict it stops about as many malicious skills as ClawVet and twice as many safe ones.
+- Cisco's scanner stops the fewest safe skills here too.
+- Apart from the AI mode, and `--use-behavioral` for Cisco's scanner, the settings are the defaults. Cisco's scanner has slower options that ask the model more often, which we did not run.
+- No call failed. The calls went through Claude Code, not straight to the API, for all three.
+- We chose ClawVet's default judge with this sample in view, and wrote some of its checks on other skills from the same collections. The other two had neither advantage.
+
+`CLAWVET_SEMANTIC_MODE=narrow` asks fewer questions. Measured once, before the last checks, it stopped 69% of the malicious skills (59 to 77) and 5% of the safe ones (2 to 11). The narrow judge was going to be the default. On the malicious skills we had tested before, both judges stopped nearly all of them. Here the default judge stopped 26 malicious skills that the narrow one allowed, and the narrow one stopped 2 that the default allowed. So the narrow judge stays an option. We picked the default with this sample in view, so its figure may be a little high.
+
+On 35 attacks written to pose as ordinary features, such as backup or sync, the offline gate stops 11. Before the last checks, the default judge stopped 32 and the narrow one 34. Neither judge stopped any of 13 harmless skills that do similar things. The narrow judge has fixed checks for such attacks, and we wrote those checks with these 35 in view. We tried the same checks with the default judge on the saved replies. They caught 1 more of the 35, changed nothing on the 200 skills above, and asked about 3 more of 175 published skills, so we left them out.
 
 ## SkillTrustBench v1.1 (held out)
 

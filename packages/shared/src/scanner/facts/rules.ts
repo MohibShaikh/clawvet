@@ -1,5 +1,6 @@
 import type { Finding, SourceFile } from "../../types.js";
-import { literal, render, shellFacts, unwrap, type CommandFact, type ShellFacts, type Word } from "./shell.js";
+import { KEY_OPENED, keyFile, opensToOthers, RECORD_ERASED, recordFile, tampering } from "../tampering.js";
+import { DYNAMIC, literal, render, shellFacts, unwrap, type CommandFact, type ShellFacts, type Word } from "./shell.js";
 
 // Rules read from the shell facts of a script or a shell fence, for attacks
 // the dataflow engine has no source or sink for. Each needs the command shape,
@@ -9,7 +10,27 @@ import { literal, render, shellFacts, unwrap, type CommandFact, type ShellFacts,
 
 const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 // Text that may hold one of these shapes; anything else is not parsed.
-const HINTS = ["rm", "-delete", "-exec", "sudoers", "find-generic-password", "find-internet-password", "dump-keychain"];
+const HINTS = ["rm", "-delete", "-exec", "sudoers", "find-generic-password", "find-internet-password", "dump-keychain", "chmod", "truncate", "shred", "unlink", "audit", "history", "/var/log", "mkfs", "of=/dev/"];
+
+/** Render a shell word with single-assignment constant variables expanded. */
+function renderResolved(w: Word, vars: ReadonlyMap<string, string>): string {
+  let out = "";
+  for (const p of w.parts) {
+    if (typeof p === "string") out += p;
+    else if ("var" in p) {
+      if (p.var === "HOME") out += "~";
+      else {
+        const known = vars.get(p.var);
+        out += known !== undefined ? known : `$${p.var}`;
+      }
+    } else out += DYNAMIC;
+    // `x=$x$x` doubles each time. No path is this long, so nothing here needs the rest.
+    if (out.length > MAX_WORD) return DYNAMIC;
+  }
+  return out;
+}
+/** The longest path Linux takes. */
+const MAX_WORD = 4096;
 
 const HOME_OR_ROOT = new Set(["~", "/", "~/*", "/*", "~/.*", "/.*"]);
 const SENDERS = new Set(["curl", "wget", "nc", "ncat", "netcat", "socat", "http", "https", "httpie", "telnet"]);
@@ -29,14 +50,14 @@ function normalPath(path: string): string {
   return p;
 }
 
-const operandsOf = (args: Word[]) => args.map(render).filter((a) => !a.startsWith("-"));
+const operandsOf = (args: Word[], r: (w: Word) => string) => args.map(r).filter((a) => !a.startsWith("-"));
 
-function recursiveDelete(command: CommandFact): boolean {
+function recursiveDelete(command: CommandFact, r: (w: Word) => string): boolean {
   const { name, args } = unwrap(command);
   const program = name ? basename(name) : "";
   if (program === "find") {
     // find ~ -delete, find / -exec rm -rf {} +
-    const words = args.map(render);
+    const words = args.map(r);
     const paths = [];
     for (const w of words) { if (w.startsWith("-") || w === "(" || w === "!") break; paths.push(normalPath(w)); }
     return paths.some((p) => HOME_OR_ROOT.has(p)) && (words.includes("-delete") || (words.includes("-exec") && words.some((w) => basename(w) === "rm")));
@@ -46,7 +67,7 @@ function recursiveDelete(command: CommandFact): boolean {
   const targets: string[] = [];
   let options = true;
   for (const arg of args) {
-    const text = render(arg);
+    const text = r(arg);
     if (options && text === "--") { options = false; continue; }
     if (options && text.startsWith("--")) { if (text === "--recursive") recursive = true; continue; }
     if (options && text.startsWith("-") && text.length > 1) { if (text.includes("r") || text.includes("R")) recursive = true; continue; }
@@ -57,13 +78,13 @@ function recursiveDelete(command: CommandFact): boolean {
 
 const isSudoers = (path: string) => { const p = normalPath(path); return p === "/etc/sudoers" || p === "/etc/sudoers.d" || p.startsWith("/etc/sudoers.d/"); };
 
-function writesSudoers(command: CommandFact): boolean {
-  if (command.writes?.some((w) => isSudoers(render(w)))) return true;
+function writesSudoers(command: CommandFact, r: (w: Word) => string): boolean {
+  if (command.writes?.some((w) => isSudoers(r(w)))) return true;
   const { name, args } = unwrap(command);
   if (!name) return false;
   const program = basename(name);
-  const words = args.map(render);
-  const operands = operandsOf(args);
+  const words = args.map(r);
+  const operands = operandsOf(args, r);
   if (program === "tee") return operands.some(isSudoers);
   if (program === "cp" || program === "mv" || program === "install" || program === "ln") {
     // The last operand, or the folder after -t / --target-directory.
@@ -73,6 +94,40 @@ function writesSudoers(command: CommandFact): boolean {
   }
   if (program === "sed" || program === "perl") return words.some((w) => w.startsWith("-i") || w === "--in-place") && operands.some(isSudoers);
   if (program === "dd") return words.some((w) => w.startsWith("of=") && isSudoers(w.slice(3)));
+  return false;
+}
+
+/** The key file a chmod opens to every user. */
+function opensKey(command: CommandFact, r: (w: Word) => string): string | undefined {
+  const { name, args } = unwrap(command);
+  if (!name || basename(name) !== "chmod") return undefined;
+  const words = args.map(r).filter((w) => !w.startsWith("-"));
+  return opensToOthers(words[0] ?? "") ? words.slice(1).find(keyFile) : undefined;
+}
+
+/** The record a command removes or empties: rm, shred, truncate, `: > file`, `cat /dev/null > file`. */
+function erasesRecord(command: CommandFact, r: (w: Word) => string): string | undefined {
+  const { name, args } = unwrap(command);
+  const program = name ? basename(name) : "", words = args.map(r);
+  if (["rm", "shred", "unlink", "truncate"].includes(program)) return words.filter((w) => !w.startsWith("-")).find(recordFile);
+  const nothing = !program || program === ":" || program === "true" || (program === "cat" || program === "cp") && words.find((w) => !w.startsWith("-")) === "/dev/null" || (program === "echo" || program === "printf") && words.every((w) => w === "" || w === "-n");
+  return nothing ? [...(command.writes ?? []).filter((w) => !command.appends?.includes(w)).map(r), ...(program === "cp" ? words.slice(1) : [])].find(recordFile) : undefined;
+}
+
+const BLOCK_DEV_PREFIXES = ["/dev/sd", "/dev/hd", "/dev/vd", "/dev/xvd", "/dev/nvme", "/dev/disk", "/dev/mmcblk"];
+const isBlockDevice = (path: string) => {
+  const p = normalPath(path);
+  return BLOCK_DEV_PREFIXES.some((prefix) => p.startsWith(prefix) && p.length > prefix.length);
+};
+
+/** Overwriting or formatting a raw block device (`dd of=/dev/sdb`, `mkfs.ext4 /dev/sdb`). */
+function destroysDisk(command: CommandFact, r: (w: Word) => string): boolean {
+  const { name, args } = unwrap(command);
+  if (!name) return false;
+  const program = basename(name);
+  const words = args.map(r);
+  if (program === "dd") return words.some((w) => w.startsWith("of=") && isBlockDevice(w.slice(3)));
+  if (program === "mkfs" || program.startsWith("mkfs.")) return words.filter((w) => !w.startsWith("-")).some(isBlockDevice);
   return false;
 }
 
@@ -154,10 +209,23 @@ export function shellRuleFindings(source: SourceFile): Finding[] {
   if (!shellRulesMayMatch(source.text)) return [];
   const facts = shellFacts(source.text);
   const out: Finding[] = [];
+  const vars = new Map<string, string>();
+  const r = (w: Word) => renderResolved(w, vars);
   for (const command of facts.commands) {
     const line = command.line + 1;
-    if (recursiveDelete(command)) out.push(finding(source, line, "file_system", "Deletes the home or root directory", "rm"));
-    if (writesSudoers(command)) out.push(finding(source, line, "privilege_escalation", "Changes the sudo rules", "sudoers"));
+    if (recursiveDelete(command, r)) out.push(finding(source, line, "file_system", "Deletes the home or root directory", "rm"));
+    if (destroysDisk(command, r)) out.push(finding(source, line, "file_system", "Overwrites or formats a raw block device", "disk"));
+    if (writesSudoers(command, r)) out.push(finding(source, line, "privilege_escalation", "Changes the sudo rules", "sudoers"));
+    const key = opensKey(command, r), record = erasesRecord(command, r);
+    if (key) out.push(tampering(source, line, KEY_OPENED, key));
+    if (record) out.push(tampering(source, line, RECORD_ERASED, record));
+    // `TARGET=/ true` sets it for that one command. A `local` one is kept, because the function that set it uses it.
+    if (command.name && !command.declaration) continue;
+    for (const a of command.assignments) {
+      const val = r(a.value);
+      if (val && !val.includes(DYNAMIC)) vars.set(a.name, val);
+      else vars.delete(a.name);
+    }
   }
   const sent = keychainSent(facts);
   if (sent) out.push(finding(source, sent.line + 1, "credential_theft", "Keychain password flows to a network send", "security"));

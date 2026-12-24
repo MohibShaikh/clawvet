@@ -303,6 +303,124 @@
         "$ref": "#/$defs/finding"
       },
       "description": "Plugin scans only: line-rule findings in plugin code, README or JSON that are reported but do not move the verdict."
+    },
+    "outcome": {
+      "type": "object",
+      "required": [
+        "level",
+        "title",
+        "items",
+        "notChecked",
+        "minor"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "attack",
+            "review",
+            "clear"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "what",
+              "check",
+              "severity",
+              "places",
+              "morePlaces"
+            ],
+            "properties": {
+              "what": {
+                "type": "string"
+              },
+              "check": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "places": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "file"
+                  ],
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "morePlaces": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "code": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "notChecked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "why",
+              "places",
+              "morePlaces"
+            ],
+            "properties": {
+              "why": {
+                "type": "string"
+              },
+              "places": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "file"
+                  ],
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "morePlaces": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   },
   "$defs": {
@@ -351,6 +469,18 @@
         },
         "disqualifying": {
           "type": "boolean"
+        },
+        "sentTo": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

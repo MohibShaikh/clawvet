@@ -72,11 +72,26 @@ const TRUSTED_INSTALLERS: Array<{ host: string; path?: string; exact?: string }>
   { host: "bun.sh" },
   { host: "ollama.com" },
   { host: "deb.nodesource.com" },
+  { host: "rpm.nodesource.com" },
   { host: "raw.githubusercontent.com", path: "/Homebrew/" },
+  { host: "raw.githubusercontent.com", path: "/nvm-sh/" },
   { host: "get.volta.sh" },
-  // Only this path: the rest of the site is what its users upload.
+  { host: "get.sdkman.io" },
+  { host: "pyenv.run" },
+  { host: "getcomposer.org", exact: "/installer" },
+  { host: "nixos.org", exact: "/nix/install" },
+  { host: "mise.run" },
+  { host: "taskfile.dev", exact: "/install.sh" },
+  // Only this path: the rest of these sites is, or links to, what users upload.
+  { host: "deno.land", exact: "/install.sh" },
+  { host: "claude.ai", exact: "/install.sh" },
   { host: "hf.co", exact: "/cli/install.sh" },
   { host: "huggingface.co", exact: "/cli/install.sh" },
+  { host: "aka.ms", exact: "/InstallAzureCLIDeb" },
+  { host: "aka.ms", exact: "/install-azd.sh" },
+  { host: "cli.stripe.com", exact: "/install.sh" },
+  { host: "cli.sentry.dev", exact: "/install" },
+  { host: "cli.genkit.dev" },
 ];
 
 export function isTrustedInstallerUrl(value: string): boolean {

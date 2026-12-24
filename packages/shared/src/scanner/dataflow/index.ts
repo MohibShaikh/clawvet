@@ -1,7 +1,7 @@
 import type { Finding, SourceFile } from "../../types.js";
 import type { Tree } from "web-tree-sitter";
 import { DataflowBudget, DataflowDeadline, type DataflowFrontend, type DataflowState } from "./ir.js";
-import { analyzeProgram } from "./engine.js";
+import { addSites, analyzeProgram } from "./engine.js";
 import { reverseShells } from "./reverse-shell.js";
 import { acquireParser, releaseParser } from "./parser.js";
 import { pythonFrontend } from "./frontends/python.js";
@@ -149,12 +149,13 @@ export async function analyzeDataflow(sources: SourceFile[], options: { budgetMs
     if (remaining <= 0 || budget.spent) { truncated = true; truncatedSource ??= source; break; }
   }
   // Across sources too: SKILL.md shows one API key in a dozen fenced examples.
-  const keysSent = new Set<string>();
+  const keysSent = new Map<string, Finding>();
   const unique = findings.filter((f) => {
     const key = f.severity === "medium" && f.category === "data_exfiltration" ? / env (\w+)/.exec(f.evidence ?? "")?.[1] : undefined;
     if (!key) return true;
-    if (keysSent.has(key)) return false;
-    keysSent.add(key);
+    const earlier = keysSent.get(key);
+    if (earlier) { addSites(earlier, f.sentTo, f.keys); return false; }
+    keysSent.set(key, f);
     return true;
   });
   findings.length = 0;

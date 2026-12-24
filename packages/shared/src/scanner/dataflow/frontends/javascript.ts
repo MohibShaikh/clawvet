@@ -15,6 +15,7 @@ const unquote = (text: string) => text.slice(1, -1).replace(/\\(?:u\{([\da-f]+)\
 const keyName = (node: Node) => node.type === "string" ? unquote(node.text) : node.text;
 const moduleName = (name: string) => name.replace(/^node:/, "").replaceAll("/promises", ".promises");
 
+const CHMODS = ["chmod", "chmodSync", "lchmod", "lchmodSync", "fchmod", "fchmodSync"];
 class Lowerer {
   constructor(private readonly budget = new DataflowBudget(Infinity), private readonly state: DataflowState = { incomplete: false }) {}
   readonly module: IRFunction = { name: "<module>", parameters: [], nodes: [], returns: [] };
@@ -65,6 +66,16 @@ class Lowerer {
     this.api.set(value, `${this.api.get(base) ?? ""}.${name}`);
     return value;
   }
+  private mutateContainer(id: ValueId, values: ValueId[]): void {
+    let cur: ValueId | undefined = id;
+    for (let hops = 0; cur !== undefined && hops < 8; hops++) {
+      const node: IRNode | undefined = this.fn.nodes[cur];
+      if (!node) break;
+      (node.mutations ??= []).push(...values);
+      if ((node.op === "index" || node.op === "attribute") && node.inputs[0] !== undefined) cur = node.inputs[0];
+      else break;
+    }
+  }
   private assign(target: Node | null, value: ValueId): void {
     if (!target) return;
     if (/^(?:identifier|shorthand_property_identifier_pattern)$/.test(target.type)) { this.bind(target.text, value); return; }
@@ -86,7 +97,7 @@ class Lowerer {
       const object = field(target, "object");
       if (object) {
         const base = this.expr(object);
-        (this.fn.nodes[base].mutations ??= []).push(value);
+        this.mutateContainer(base, [value]);
         const key = field(target, "property") ?? field(target, "index");
         if (key && (key.type !== "identifier" || target.type === "member_expression")) {
           const shape = this.shapes.get(base) ?? new Map<string, ValueId>();
@@ -316,7 +327,7 @@ class Lowerer {
     const result = this.add(node, "call", [target, ...args.map((arg) => arg.value), ...(receiver === undefined ? [] : [receiver])], { args, receiver });
     for (const rule of javascriptSpecs.calls) if (rule.names.test(name) && rule.resultApi) this.api.set(result, rule.resultApi);
     if (apis.write.test(name) && values.length > 1) this.files.set(this.fileKey(values[0]), values[1]);
-    if (receiver !== undefined && /\.(?:push|unshift|splice|set|add)$/.test(name)) (this.fn.nodes[receiver].mutations ??= []).push(...values);
+    if (receiver !== undefined && /\.(?:push|unshift|splice|set|add)$/.test(name)) this.mutateContainer(receiver, values);
     const callbackResults: ValueId[] = [];
     syntaxArgs.forEach((arg) => {
       if (!isFunction(arg)) return;
@@ -343,7 +354,11 @@ class Lowerer {
     switch (node.type) {
       case "identifier": case "shorthand_property_identifier": return this.lookup(node);
       case "string": return this.add(node, "literal", [], { text: unquote(node.text) });
-      case "number": case "true": case "false": case "null": case "undefined": return this.add(node, "literal", [], { text: node.text });
+      case "number":
+        // fs.chmod(path, 416) is 0o640, but the text "416" would be read as octal.
+        if (!node.text.startsWith("0") && node.parent?.type === "arguments" && CHMODS.some((end) => node.parent!.parent?.childForFieldName("function")?.text.endsWith(end)) && Number.isInteger(Number(node.text))) return this.add(node, "literal", [], { text: `0o${Number(node.text).toString(8)}` });
+        return this.add(node, "literal", [], { text: node.text });
+      case "true": case "false": case "null": case "undefined": return this.add(node, "literal", [], { text: node.text });
       case "member_expression": {
         const object = field(node, "object"), property = field(node, "property");
         return object && property ? this.property(node, this.expr(object), property.text) : this.add(node, "merge");
@@ -414,7 +429,7 @@ function compact(program: IRProgram, api: Map<IRFunction, Map<ValueId, string>>,
     calls.set(fn, entries); roots.set(fn, []);
     for (const { node, name } of entries) {
       // Sockets and their pipes carry no taint, but reverse-shell.ts follows them.
-      if (!name || name.startsWith(".") || name === "socket.pipe" || javascriptSpecs.calls.some((rule) => rule.resultApi === "socket" && rule.names.test(name)) || javascriptSpecs.calls.some((rule) => rule.names.test(name) && rule.effects.some((effect) => ["network", "dns", "execute", "command", "write", "mutate"].includes(effect)))) {
+      if (!name || name.startsWith(".") || name === "socket.pipe" || javascriptSpecs.calls.some((rule) => rule.resultApi === "socket" && rule.names.test(name)) || javascriptSpecs.calls.some((rule) => rule.names.test(name) && rule.effects.some((effect) => ["network", "dns", "execute", "command", "write", "mutate", "permit"].includes(effect)))) {
         roots.get(fn)!.push(node.id); effectful.add(fn.name);
       }
     }

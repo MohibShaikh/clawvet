@@ -1,13 +1,20 @@
 {
   "name": "clawvet",
-  "version": "0.30.3",
+  "version": "0.31.0",
   "description": "Security scanner & install gate for AI agent skills, rules, hooks, and MCP configs (OpenClaw, Claude Code, Cursor, Codex, Windsurf). Detects credential theft, RCE, prompt injection, and rug-pull updates offline.",
   "type": "module",
   "bin": {
     "clawvet": "dist/index.js"
   },
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "dist/client.js",
+  "types": "dist/client.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
     "README.md",

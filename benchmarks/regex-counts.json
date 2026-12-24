@@ -34,7 +34,7 @@
   "packages/cli/src/plugin.ts": 17,
   "packages/cli/src/remote.ts": 11,
   "packages/cli/src/review.ts": 3,
-  "packages/cli/src/runtime-coverage.ts": 156,
+  "packages/cli/src/runtime-coverage.ts": 155,
   "packages/cli/src/semantic/cache.ts": 1,
   "packages/cli/src/semantic/contract-judge.ts": 7,
   "packages/cli/src/semantic/judge.ts": 1,

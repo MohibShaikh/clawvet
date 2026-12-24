@@ -138,7 +138,7 @@ describe("multi-agent discovery & Machine Permissions Summary", () => {
     expect(mcpEntry.riskScore).toBeGreaterThanOrEqual(26);
   });
 
-  it("prints compact --summary output with Machine Permissions Summary", async () => {
+  it("prints what everything can reach together with --all", async () => {
     const home = makeTree({
       ".openclaw/skills/alpha/SKILL.md":
         "---\nname: alpha\ndescription: Formats dates cleanly.\n---\nFormats dates.\n",
@@ -148,7 +148,7 @@ describe("multi-agent discovery & Machine Permissions Summary", () => {
     });
 
     const cap = captureConsole();
-    await auditCommand({ summary: true, env: { HOME: home }, cwd });
+    await auditCommand({ all: true, env: { HOME: home }, cwd });
     const text = cap.stdout();
     expect(text).toContain("Machine Permissions Summary");
     expect(text).toContain("OpenClaw: 1");

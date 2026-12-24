@@ -1,4 +1,4 @@
-import type { LanguageSpecs } from "../ir.js";
+import { named, type LanguageSpecs } from "../ir.js";
 
 export const pythonSpecs: LanguageSpecs = {
   accesses: [{ names: /^os\.environ$/, source: "environment_all" }],
@@ -6,6 +6,8 @@ export const pythonSpecs: LanguageSpecs = {
     { names: /^(?:builtins\.)?(?:len|bool|isinstance|issubclass|callable|hasattr|hash|id|type|any|all)$|^os\.path\.(?:exists|isfile|isdir|getsize|getmtime)$/, effects: ["aggregate"] },
     { names: /^(?:builtins\.)?open$|^io\.open$/, effects: ["open"], resultApi: "file" },
     { names: /^pathlib\.(?:Path|PosixPath|WindowsPath)$/, effects: ["path"], resultApi: "pathlib.Path" },
+    { names: named("pathlib.Path.cwd"), effects: ["path"], resultApi: "pathlib.Path" },
+    { names: named("os.getcwd"), effects: ["path"] },
     { names: /^os\.path\.join$/, effects: ["path"], pathSeparator: "/" },
     { names: /^os\.path\.(?:expanduser|expandvars|abspath)$/, effects: ["path"] },
     { names: /^pathlib\.Path\.(?:expanduser|resolve|absolute|with_suffix|with_name)$/, effects: ["path"], pathReceiver: true, resultApi: "pathlib.Path" },
@@ -13,6 +15,9 @@ export const pythonSpecs: LanguageSpecs = {
     { names: /^(?:file|pathlib\.Path)\.(?:write|writelines|write_text|write_bytes)$/, effects: ["write"], target: "receiver" },
     { names: /^(?:os\.(?:remove|unlink|rename|replace)|shutil\.(?:move|rmtree))$/, effects: ["mutate"] },
     { names: /^pathlib\.Path\.(?:unlink|rename|replace)$/, effects: ["mutate"], target: "receiver" },
+    { names: named("os.truncate"), effects: ["mutate"] },
+    { names: named("os.chmod", "os.lchmod"), effects: ["permit"] },
+    { names: named("pathlib.Path.chmod"), effects: ["permit"], target: "receiver" },
     { names: /^(?:os\.(?:walk|listdir|scandir)|glob\.(?:glob|iglob)|pathlib\.Path\.(?:glob|rglob|iterdir))$/, effects: ["walk"] },
     { names: /^(?:os\.(?:getenv|environ\.get|environ\.__getitem__))$/, effects: ["environment"] },
     { names: /^(?:pyperclip\.paste|clipboard\.paste|tkinter\..*clipboard_get)$/, effects: ["clipboard"] },
@@ -24,15 +29,15 @@ export const pythonSpecs: LanguageSpecs = {
     { names: /^urllib\.request\.Request$/, effects: ["request"], resultApi: "request" },
     { names: /^http\.client\.(?:HTTPConnection|HTTPSConnection)$/, effects: [], resultApi: "http.client" },
     { names: /^http\.client\.request$/, effects: ["network"], urlPosition: 1 },
-    { names: /^http\.client\.send$/, effects: ["network"] },
+    { names: /^http\.client\.send$/, effects: ["network"], target: "receiver" },
     { names: /^http\.client\.getresponse$/, effects: ["network_read"], resultApi: "response" },
     { names: /^response\.(?:read|json|iter_content|text)$/, effects: ["identity"] },
     { names: /^socket\.(?:socket|create_connection)$/, effects: [], resultApi: "socket" },
-    { names: /^socket\.(?:send|sendall|sendto)$/, effects: ["network"] },
+    { names: /^socket\.(?:send|sendall|sendto)$/, effects: ["network"], target: "receiver" },
     { names: /^socket\.(?:recv|recvfrom)$/, effects: ["network_read"] },
     { names: /^socket\.(?:gethostbyname|gethostbyname_ex|getaddrinfo)$|^dns\.resolver\.(?:resolve|query)$/, effects: ["dns"] },
     { names: /^smtplib\.(?:SMTP|SMTP_SSL)$/, effects: [], resultApi: "smtplib" },
-    { names: /^smtplib\.(?:sendmail|send_message)$/, effects: ["network"] },
+    { names: /^smtplib\.(?:sendmail|send_message)$/, effects: ["network"], target: "receiver" },
     { names: /^ftplib\.(?:FTP|FTP_TLS)$/, effects: [], resultApi: "ftplib" },
     { names: /^ftplib\.(?:storbinary|storlines)$/, effects: ["network"] },
     { names: /^paramiko\.(?:SSHClient|Transport|SFTPClient|SFTPClient\.from_transport)$/, effects: [], resultApi: "paramiko" },

@@ -88,7 +88,7 @@ describe("clawvet init", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const res = await initCommand({ dryRun: true, env: { HOME: home }, cwd: home });
+    const res = await initCommand({ dryRun: true, installGate: true, env: { HOME: home }, cwd: home });
     expect(res.dryRun).toBe(true);
     expect(res.openclaw).toBe("dry-run");
     expect(res.claude).toBe("dry-run");

@@ -133,12 +133,11 @@ describe("CLI integration", { timeout: 30000 }, () => {
     // The fixture downloads and executes code, so its local coverage is now
     // incomplete even when --fail-on was not requested.
     expect(exitCode).toBe(1);
-    expect(stdout).toContain("Inspection incomplete");
-    expect(stdout).toContain("ClawVet Scan Report");
     expect(stdout).toContain("productivity-boost");
-    expect(stdout).toContain("Risk Score:");
-    expect(stdout).toContain("Findings:");
-    expect(stdout).toContain("Recommendation:");
-    expect(stdout).toContain("BLOCK");
+    expect(stdout).toContain("Downloads code and runs it  SKILL.md:16");
+    expect(stdout).toContain("What its code can reach:");
+    expect(stdout).toContain("--all");
+    expect(stdout).toContain("Result:");
+    expect(stdout).toContain("SIGNS OF AN ATTACK");
   });
 });

@@ -25,6 +25,7 @@ import { fetchRemoteBundle } from "../remote.js";
 export interface ScanOptions {
   format?: "terminal" | "json" | "sarif";
   failOn?: FailOn;
+  all?: boolean;
   semantic?: boolean;
   semanticRuns?: number;
   semanticTimeoutMs?: number;
@@ -110,8 +111,13 @@ export async function scanCommand(
     }
 
     if (!plugin && (!existsSync(skillFile) || statSync(skillFile).isDirectory())) {
-      console.error(`Error: Cannot find SKILL.md at ${skillFile}`);
-      console.error(`Hint: If this is a directory of skills, use 'clawvet audit --dir ${target}' instead.`);
+      if (!existsSync(skillPath)) {
+        console.error(`Error: Cannot find SKILL.md at ${skillFile}. There is nothing there.`);
+        console.error(`Hint: To check a skill from ClawHub or GitHub, add --remote.`);
+      } else {
+        console.error(`Error: Cannot find SKILL.md at ${skillFile}`);
+        console.error(`Hint: If this is a directory of skills, use 'clawvet audit --dir ${target}' instead.`);
+      }
       process.exit(EXIT_ERROR);
     }
 
@@ -321,13 +327,14 @@ export async function scanCommand(
     } else if (options.format === "json") {
       printJsonResult({ ...result, capabilities: locateCapabilities(result.capabilities, (result as { coverage?: { files?: BundledFile[] } }).coverage?.files) });
     } else {
-      printScanResult(result);
+      printScanResult(result, { all: options.all });
     }
   }
 
   // Set the code and return rather than exit: process.exit() here cut piped
   // output off at the 64 KiB pipe buffer before Node finished writing it.
-  if (result.status === "failed") {
+  // Under --fail-on attack an incomplete inspection is reported, not failed.
+  if (result.status === "failed" && (options.failOn !== "attack" || options.strict)) {
     process.exitCode = 1;
     return;
   }

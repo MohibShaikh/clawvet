@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  entry: ["src/index.ts", "src/client.ts", "src/worker.ts", "src/dataflow-worker.ts", "src/audit-worker.ts"],
   format: ["esm"],
   target: "node22",
   outDir: "dist",

@@ -9,9 +9,9 @@ inputs:
     description: "Path to a skill folder or SKILL.md file"
     required: true
   fail-on:
-    description: "Minimum severity to fail on (critical, high, medium, low)"
+    description: "What fails the build. attack: only signs of an attack, and the rest is reported. critical, high, medium, low: any finding at that severity or above, and any part ClawVet could not check"
     required: false
-    default: "high"
+    default: "attack"
   format:
     description: "Output format (terminal, json, sarif). sarif is written to sarif-file"
     required: false
@@ -25,7 +25,7 @@ inputs:
     required: false
     default: "false"
   comment-pr:
-    description: "Post or update a sticky PR comment showing Grade, Permissions Diff, findings, and README trust badge (needs pull-requests: write)"
+    description: "Post or update a sticky PR comment showing the result, what to look at, the permissions diff and the findings (needs pull-requests: write)"
     required: false
     default: "false"
   github-token:
@@ -43,8 +43,11 @@ inputs:
 
 outputs:
   exit-code:
-    description: "The scan's exit code: 0 pass, 1 findings at fail-on or incomplete inspection, 2 the scan could not run"
+    description: "The scan's exit code: 0 pass, 1 failed on fail-on, 2 the scan could not run"
     value: ${{ steps.scan.outputs.exit-code }}
+  outcome:
+    description: "attack, review or clear. Empty when the scan could not run"
+    value: ${{ steps.scan.outputs.outcome }}
   sarif-file:
     description: "Path of the SARIF file, when one was written"
     value: ${{ steps.scan.outputs.sarif-file }}
@@ -75,7 +78,7 @@ runs:
         CLAWVET_EVENT_NAME: ${{ github.event_name }}
         CLAWVET_TELEMETRY: "off"
       run: |
-        case "$CLAWVET_FAIL_ON" in critical|high|medium|low) ;; *) echo "Invalid fail-on" >&2; exit 1 ;; esac
+        case "$CLAWVET_FAIL_ON" in attack|critical|high|medium|low) ;; *) echo "Invalid fail-on" >&2; exit 1 ;; esac
         case "$CLAWVET_FORMAT" in terminal|json|sarif) ;; *) echo "Invalid format" >&2; exit 1 ;; esac
         case "$CLAWVET_UPLOAD" in true|false) ;; *) echo "Invalid upload-sarif" >&2; exit 1 ;; esac
         case "$CLAWVET_COMMENT_PR" in true|false) ;; *) echo "Invalid comment-pr" >&2; exit 1 ;; esac
@@ -89,22 +92,40 @@ runs:
         npm audit signatures --prefix "$prefix" >&2 || { echo "clawvet@$version failed npm signature verification" >&2; exit 1; }
         cli="$prefix/node_modules/clawvet/dist/index.js"
         set +e
-        if [ "$CLAWVET_FORMAT" = sarif ]; then
-          node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format sarif -- "$CLAWVET_INPUT_PATH" > "$CLAWVET_SARIF_FILE"
-          code=$?
-          echo "sarif-file=$CLAWVET_SARIF_FILE" >> "$GITHUB_OUTPUT"
-        else
-          node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format "$CLAWVET_FORMAT" -- "$CLAWVET_INPUT_PATH"
-          code=$?
-        fi
+        # What a scan prints quotes the skill, and the runner obeys any line that
+        # starts with "::". Ignore those until the scans are done.
+        resume="$(node -p 'require("crypto").randomUUID()')"
+        echo "::stop-commands::$resume"
+        # One scan decides: its exit code, the outcome and the PR comment agree.
+        head_json="$(mktemp -d "$RUNNER_TEMP/clawvet-XXXXXX")/head.json"
+        node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format json -- "$CLAWVET_INPUT_PATH" > "$head_json"
+        code=$?
+        shown=0
+        case "$CLAWVET_FORMAT" in
+          json) cat "$head_json" ;;
+          sarif)
+            node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format sarif -- "$CLAWVET_INPUT_PATH" > "$CLAWVET_SARIF_FILE" 2>/dev/null
+            shown=$?
+            # Empty when the scan could not run or the skill is banned.
+            if [ -s "$CLAWVET_SARIF_FILE" ]; then echo "sarif-file=$CLAWVET_SARIF_FILE" >> "$GITHUB_OUTPUT"; fi ;;
+          *)
+            node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format terminal -- "$CLAWVET_INPUT_PATH" 2>/dev/null
+            shown=$? ;;
+        esac
+        echo
+        echo "::$resume::"
+        # The report is a second read. If it came out worse, the build does too.
+        if [ "$shown" -gt "$code" ]; then code=$shown; fi
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        # A build that passes with something to read says so. Only the level is
+        # printed: the reasons quote the skill, and this line is a command to the runner.
+        outcome="$(node "$CLAWVET_ACTION_PATH/scripts/action-pr-comment.mjs" --level "$head_json")"
+        echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+        if [ "$code" -eq 0 ] && [ "$outcome" = review ]; then echo "::warning title=ClawVet::Something in this skill needs a look before you install it. See the ClawVet report."; fi
 
-        # Capture structured JSON for head (and base ref when available) to render
-        # the sticky PR Permissions Diff comment.
-        if [ "$CLAWVET_COMMENT_PR" = true ] && [ "$CLAWVET_EVENT_NAME" = pull_request ]; then
-          head_json="$RUNNER_TEMP/clawvet-head.json"
+        # Scan the base ref too, when available, for the sticky PR Permissions Diff comment.
+        if [ "$CLAWVET_COMMENT_PR" = true ] && [ "$CLAWVET_EVENT_NAME" = pull_request ] && [ -s "$head_json" ]; then
           base_json="$RUNNER_TEMP/clawvet-base.json"
-          node "$cli" scan --format json -- "$CLAWVET_INPUT_PATH" > "$head_json" 2>/dev/null
           echo "head-json=$head_json" >> "$GITHUB_OUTPUT"
           if [ -n "$CLAWVET_BASE_REF" ] && [[ "$CLAWVET_BASE_REF" =~ ^[A-Za-z0-9._/+-]+$ ]] && [[ "$CLAWVET_BASE_REF" != -* ]]; then
             git fetch --no-tags --depth=1 origin -- "$CLAWVET_BASE_REF" >/dev/null 2>&1 || true
@@ -123,7 +144,7 @@ runs:
         fi
 
     - name: Upload SARIF
-      if: inputs.upload-sarif == 'true'
+      if: inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-file != ''
       uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
       with:
         sarif_file: ${{ steps.scan.outputs.sarif-file }}

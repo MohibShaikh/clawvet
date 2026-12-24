@@ -47,11 +47,16 @@ const isPython = (name: string) => {
 const isInterpreter = (name: string) => INTERPRETERS.has(name) || isPython(name);
 // ~/.cache/<x>, ~/.local/share/<x>, ~/.config/<app>/<x>
 const inCacheDir = (path: string) => {
-  for (const dir of ["~/.cache/", "~/.local/share/"]) if (path.startsWith(dir)) return path.length > dir.length;
-  if (!path.startsWith("~/.config/")) return false;
-  const rest = path.slice(10);
+  const p = path.startsWith("/root/") ? "~" + path.slice(5) : path;
+  for (const dir of ["~/.cache/", "~/.local/share/"]) if (p.startsWith(dir)) return p.length > dir.length;
+  if (!p.startsWith("~/.config/")) return false;
+  const rest = p.slice(10);
   const slash = rest.indexOf("/");
   return slash > 0 && slash < rest.length - 1;
+};
+const inCacheOnly = (path: string) => {
+  const p = path.startsWith("/root/") ? "~" + path.slice(5) : path;
+  return p.startsWith("~/.cache/") && p.length > 9;
 };
 const isScriptPath = (path: string) =>
   ((path.startsWith("~/") || path.startsWith("/") || path.startsWith("./") || path.startsWith("../")) && SCRIPT_EXTENSIONS.some((ext) => path.endsWith(ext)))
@@ -91,7 +96,7 @@ function commandLaunches(command: CommandFact, depth: number): boolean {
   if (wrappers.some((w) => DETACH.has(w)) || (name && DETACH.has(basename(name)))) return true;
   for (const a of assignments) {
     if (loads(a.name, a.value)) return true;
-    if (a.name === "PATH" && render(a.value).split(":").some(inTmp)) return true;
+    if (a.name === "PATH" && render(a.value).split(":").some((seg) => inTmp(seg) || inCacheOnly(seg))) return true;
   }
   if (!name || !nameWord) return false;
   // An alias body runs only when the user types the alias; what it starts is

@@ -6,6 +6,7 @@ import { checkDependencies } from "./dependency-checker.js";
 import { detectTyposquats } from "./typosquat-detector.js";
 import { applyContext, onlyTrustedInstallers } from "./context-classifier.js";
 import { detectCoercion } from "./coercion.js";
+import { findLookalike, findTampering } from "./tampering.js";
 import { calculateRiskScore, getRiskGrade, countFindings } from "./risk-scorer.js";
 import { getCached, setCached } from "./cache.js";
 import { codeLines, collectSources } from "./sources.js";
@@ -40,6 +41,12 @@ export interface ScanOptions {
    * verdict does not depend on how fast or busy the machine is.
    */
   dataflowBudgetMs?: number;
+  /**
+   * Runs the main dataflow pass somewhere else, such as another thread, while
+   * this one does the rest. Undefined, now or as the result, means it did not:
+   * the scan then runs the pass itself.
+   */
+  dataflowElsewhere?: (...args: Parameters<typeof analyzeDataflow>) => Promise<Finding[] | undefined> | undefined;
 }
 
 /** Lap timer for ScanOptions.timings: each lap is the time since the previous one. */
@@ -108,6 +115,11 @@ export async function scanSkill(
 
   const code = codeLines(skill, files, lines);
   const sources = collectSources(skill, files, lines);
+  // The author writes the frontmatter, so a skill could claim another's name and
+  // with it that skill's folder. The caller's name wins when there is one.
+  const installedAs = options.skillName ?? skill.frontmatter.name;
+  const dataflowOptions = { budgetMs: options.dataflowBudgetMs, skill: installedAs };
+  const elsewhere = options.dataflowElsewhere?.(sources, dataflowOptions)?.catch(() => undefined);
   const deob = deobfuscateSources(sources, content);
   // Shell words split by quotes or backslashes, written plainly, are read by
   // the pattern pass like a constant-folded copy (facts/normalize.ts). Dataflow
@@ -125,6 +137,8 @@ export async function scanSkill(
   allFindings.push(...runStaticAnalysis(skill, files, { code, lines }));
   allFindings.push(...analyzeDeobfuscatedStatic(normalized.length ? { ...deob, folded: [...deob.folded, ...normalized] } : deob, allFindings));
   allFindings.push(...detectCoercion(lines, code));
+  const place = (line: number) => files.find((f) => line >= f.startLine && line <= f.endLine)?.path ?? "SKILL.md";
+  allFindings.push(...findTampering(lines, code, place), ...findLookalike(lines, place));
   timer?.lap("staticAnalysis");
   allFindings.push(...validateMetadata(skill, files));
   timer?.lap("metadata");
@@ -160,10 +174,7 @@ export async function scanSkill(
   // A vendor's documented one-line installer is exempt here as it is in the
   // regex and coverage layers, so the three never disagree about `curl | sh`.
   const vendorInstaller = (f: Finding) => f.category === "remote_code_execution" && f.lineNumber != null && onlyTrustedInstallers(lines[f.lineNumber - 1] ?? "");
-  // The author writes the frontmatter, so a skill could claim another's name and
-  // with it that skill's folder. The caller's name wins when there is one.
-  const installedAs = options.skillName ?? skill.frontmatter.name;
-  const dataflow = (await analyzeDataflow(sources, { budgetMs: options.dataflowBudgetMs, skill: installedAs })).filter((f) => !ignored(f) && !vendorInstaller(f));
+  const dataflow = ((await elsewhere) ?? await analyzeDataflow(sources, dataflowOptions)).filter((f) => !ignored(f) && !vendorInstaller(f));
   const deobDataflow: Finding[] = [];
   if (deob.decoded.length > 0 || deob.folded.length > 0 || deob.dropped) {
     // Decoded and folded copies get a share of the main pass's budget. All

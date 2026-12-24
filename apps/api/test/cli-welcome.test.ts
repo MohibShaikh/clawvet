@@ -14,7 +14,7 @@ describe("start screen", () => {
     expect(out).toContain("▀");
     const plain = out.replace(/\x1b\[[0-9;]*m/g, "");
     expect(plain).toContain("ClawVet v1.2.3");
-    expect(plain).toContain("clawvet scan <skill>");
+    expect(plain).toContain("clawvet <skill>");
     for (const line of plain.split("\n")) expect(line.length).toBeLessThanOrEqual(64);
   });
 

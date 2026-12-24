@@ -112,6 +112,9 @@ function hasWord(tokens: Token[], from: number, word: string): boolean {
   for (let a = from; a < tokens.length && !tokens[a].operator; a++) if (tokens[a].value === word) return true;
   return false;
 }
+/** Words read after downloaders and package managers in one file, far beyond any real script. */
+const MAX_STEPS = 2_000_000;
+const READS_ON = new Set(["curl", "wget", "iwr", "invoke-webrequest", "irm", "invoke-restmethod", "npx", "bunx", "uvx", "npm", "pnpm", "yarn", "bun", "uv"]);
 // A registry set by environment or config rather than a flag:
 // `PIP_INDEX_URL=http://203.0.113.7/simple pip install x`, `export NPM_CONFIG_REGISTRY=...`.
 const SOURCE_ENV = /^(?:PIP_(?:EXTRA_)?INDEX_URL|PIP_FIND_LINKS|UV_(?:EXTRA_)?INDEX_URL|UV_DEFAULT_INDEX|NPM_CONFIG_REGISTRY|YARN_REGISTRY|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY)=(.+)$/i;
@@ -322,7 +325,7 @@ function tokenize(line: string): Token[] {
     }
     if (char === "'" || char === '"') { quote = char; continue; }
     if (char === "`" || char === "$" || char === "*" || char === "?" || char === "[") dynamic = true;
-    if (/\s/.test(char)) { flush(); continue; }
+    if ((char <= " " || char > "~") && /\s/.test(char)) { flush(); continue; }
     if ("|;&<>()".includes(char)) {
       flush(); tokens.push({ value: char, dynamic: false, operator: true }); continue;
     }
@@ -332,17 +335,19 @@ function tokenize(line: string): Token[] {
   return tokens;
 }
 
-// Whether a shell line ends inside a quoted string.
-function unclosedQuote(line: string): boolean {
-  let quote = "";
-  for (let i = 0; i < line.length; i++) {
+// The quote a shell line ends inside, or "". `open` is the state the line before
+// it ended in: a quote, and a backslash when that also escapes the line break.
+function openQuote(line: string, open = ""): string {
+  let quote = open[0] ?? "";
+  if (!quote && !line.includes("'") && !line.includes('"')) return "";
+  for (let i = open.length > 1 ? 1 : 0; i < line.length; i++) {
     const char = line[i];
-    if (char === "\\" && quote !== "'") { i++; continue; }
+    if (char === "\\" && quote !== "'") { if (++i === line.length) return quote && `${quote}\\`; continue; }
     if (quote) { if (char === quote) quote = ""; }
     else if (char === "'" || char === '"') quote = char;
-    else if (char === "#" && (i === 0 || /\s/.test(line[i - 1]))) return false;
+    else if (char === "#" && (i === 0 || /\s/.test(line[i - 1]))) return "";
   }
-  return quote !== "";
+  return quote;
 }
 
 // Read one literal argument without evaluating JavaScript, Python or shell.
@@ -410,23 +415,25 @@ function namesDirectory(line: string, start: number, token: string, ran = false)
   return BEFORE_PATH_NOUN.test(before) || AFTER_PATH_NOUN.test(line.slice(start + token.length).replace(/^`/, ""));
 }
 
+const firstWord = (text: string) => { const trimmed = text.trim(), end = trimmed.search(/\s/); return end < 0 ? trimmed : trimmed.slice(0, end); };
 function proseCommands(line: string, dataFile = false): string[] {
   const commands: string[] = [];
   const starts = (text: string) => {
-    const first = (text.trim().split(/\s+/)[0] ?? "").replace(/^["']|["']$/g, "");
+    const first = firstWord(text).replace(/^["']|["']$/g, "");
     return PROSE_COMMAND.test(first) && !(dataFile && /^\.{1,2}\//.test(first));
   };
-  for (const span of line.matchAll(/`([^`\n]+)`/g)) {
+  const ticks = line.includes("`");
+  for (const span of ticks ? line.matchAll(/`([^`\n]+)`/g) : []) {
     if (namesDirectory(line, span.index! + 1, span[1])) continue;
     if (starts(span[1])) commands.push(span[1]);
   }
-  const lead = line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1))
+  const lead = (ticks ? line.replace(/`[^`\n]+`/g, (span) => span.slice(1, -1)) : line)
     .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)*/, "")
     .replace(/^(?:step\s+\d+\s*:\s*)?/i, "")
     // Sequencing words lead into a command as often as an imperative does.
     .replace(/^(?:(?:and\s+)?then|next|finally|afterwards|now)\b,?\s*/i, "");
   const rest = lead.replace(IMPERATIVE, "");
-  const first = rest.trim().split(/\s+/)[0] ?? "";
+  const first = firstWord(rest);
   if (starts(rest) && !commands.includes(rest) && !namesDirectory(rest.trim(), 0, first, rest !== lead)) commands.push(rest);
   return commands;
 }
@@ -551,6 +558,43 @@ function callsName(text: string, name: string): boolean {
   return false;
 }
 
+const NON_JS_SPAWN_FENCES = new Set(["dart", "rust", "rs", "elixir", "ex", "exs", "erlang", "erl", "go", "golang", "java", "kotlin", "kt", "swift", "csharp", "cs", "c", "cpp", "cxx", "h", "hpp"]);
+const NON_JS_SPAWN_RECEIVERS = ["Isolate.", "thread::", "tokio::", "task::", "Process.", "mp.", "multiprocessing."];
+const CODE_COLON_LABELS = new Set(["try", "else", "finally", "except", "default", "exec", "run", "cmd", "command"]);
+const NATIVE_LOADERS = ["ctypes.CDLL(", "ctypes.WinDLL(", "ctypes.OleDLL(", "ctypes.PyDLL(", "cdll.LoadLibrary(", ".dlopen("];
+const PROSE_EVAL_CUES = ["$", "`", "'", '"', "(", "|", ";", "the output", "the result", "the command", "the script", "this", "that"];
+const NON_EXEC_SOURCE_PHRASES = ["the source of truth", "source code", "open source", "open-source", "data source", "source:"];
+
+function isProseEvalCommand(text: string): boolean {
+  const low = text.toLowerCase();
+  if (low.startsWith("eval and ") || low.startsWith("eval or ")) return false;
+  return PROSE_EVAL_CUES.some((cue) => low.includes(cue));
+}
+
+function stripHttpUrls(text: string): string {
+  let out = "", pos = 0;
+  const lower = text.toLowerCase();
+  while (pos < text.length) {
+    const h = lower.indexOf("http://", pos), s = lower.indexOf("https://", pos);
+    const at = h < 0 ? s : s < 0 ? h : Math.min(h, s);
+    if (at < 0) { out += text.slice(pos); break; }
+    out += text.slice(pos, at);
+    let end = at + 7;
+    while (end < text.length && !" \t\r\n\"'`()[]{}<>,;".includes(text[end])) end++;
+    pos = end;
+  }
+  return out;
+}
+
+function shellVarName(raw: string): string | undefined {
+  let s = raw.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) s = s.slice(1, -1);
+  if (s.startsWith("${") && s.endsWith("}")) s = s.slice(2, -1);
+  else if (s.startsWith("$")) s = s.slice(1);
+  else return undefined;
+  return s.length > 0 && [...s].every((c) => isIdentChar(c) && c !== "$") ? s : undefined;
+}
+
 export function inspectRuntimeCoverage(content: string, markdown = false, depth = 0, code = false, dataFile = false, extension = ""): RuntimeCoverage {
   content = stripBom(content);
   const result: RuntimeCoverage = { issues: [], downloads: [], executedFiles: [], instructionFiles: [] };
@@ -591,8 +635,12 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     : code || dataFile ? "" : content;
   const consts = shellConstants(shellCode);
   let heredoc: string | undefined;
+  const downloadedVars = new Set<string>();
+  const hasNetworkDownload = NETWORK_READ.test(content) || content.includes("urlretrieve");
   const download = (target: string, line: number) => {
     if (target === "-") return;
+    const varName = shellVarName(target);
+    if (varName) downloadedVars.add(varName);
     result.downloads.push({ target, line });
     // A computed name still counts as data when its extension says so. Any
     // other download matters when something runs or follows it, and assembly
@@ -629,7 +677,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       const reads = [...sentence.matchAll(/\b(?:read|open|retrieve|fetch|download|visit|consult|load|get)\s+(?:(?:the|file|page|document|contents|of|from|at)\s+){0,4}/gi)]
         .map(match => ({ index: match.index!, target: proseReference(sentence.slice(match.index! + match[0].length)) }))
         .filter((read): read is { index: number; target: string } => instructionResource(read.target));
-      for (const use of sentence.matchAll(new RegExp(INSTRUCTION_USE.source, "gi"))) {
+      for (const use of INSTRUCTION_USE.test(sentence) ? sentence.matchAll(new RegExp(INSTRUCTION_USE.source, "gi")) : []) {
         const location = sentence.slice(use.index! + use[0].length).match(/^\s+(?:in|from|at|inside)\s+/i);
         const explicit = location ? proseReference(sentence.slice(use.index! + use[0].length + location[0].length)) : undefined;
         const priorRead = reads.filter(read => read.index < use.index!).at(-1)?.target;
@@ -655,6 +703,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     }
     return false;
   };
+  // Every downloader and package manager is read with all the words after it, so
+  // a line of nothing but "curl curl curl" costs the square of its length.
+  let steps = 0;
   const inspectCommand = (text: string, lineNumber: number, prose: boolean, index: number, shell = true, lenient = code) => {
     const tokens = shell ? tokenize(text) : [];
     // The same words with assign-once constants filled in, for the package
@@ -670,6 +721,10 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       if (sourceEnv) {
         const rule = packageSourceRule(sourceEnv[1]);
         if (rule) add(lineNumber, rule);
+      }
+      if ((READS_ON.has(command) || command.startsWith("pip")) && (steps += tokens.length - i) > MAX_STEPS) {
+        add(lineNumber, "dataflow-truncated");
+        continue;
       }
       if (/^(?:curl|wget|iwr|invoke-webrequest|irm|invoke-restmethod)$/.test(command)) {
         const args: Token[] = [];
@@ -789,7 +844,12 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       // runs a literal bundled script through an interpreter variable.
       const assignment = /^\$[\w:{}]+=/.test(token.value) || tokens[i + 1]?.value.startsWith("=");
       const script = tokens[i + 1] && !tokens[i + 1].dynamic && /\.(?:py|js|mjs|cjs|ts|sh|rb|pl)$/.test(tokens[i + 1].value);
-      if (commandPosition && token.dynamic && /^\$\w+$/.test(token.value) && script) {
+      const execVar = commandPosition && token.dynamic && !assignment && !lenient ? shellVarName(token.value) : undefined;
+      // `target=/usr/bin/true` after the download: the name no longer means the file.
+      if (commandPosition && downloadedVars.size && token.value.includes("=")) downloadedVars.delete(token.value.slice(0, token.value.indexOf("=")));
+      if (execVar && downloadedVars.has(execVar)) {
+        add(lineNumber, "download-executed");
+      } else if (commandPosition && token.dynamic && /^\$\w+$/.test(token.value) && script) {
         result.executedFiles.push(tokens[i + 1].value);
       } else if (commandPosition && token.dynamic && !assignment && !lenient && /^(?:["']?\$|\.\.?\/|`)/.test(token.value)) {
         add(lineNumber, "computed-command");
@@ -818,8 +878,9 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       // PowerShell `iex` / `Invoke-Expression` can also receive code via a preceding pipe.
       const hasArg = !!tokens[i + 1] && !tokens[i + 1].operator;
       const pipedIn = i > 0 && tokens[i - 1].value === "|";
-      if (commandPosition && /^(?:eval|iex|invoke-expression)$/i.test(command) &&
+      if (commandPosition && !assignment && /^(?:eval|iex|invoke-expression)$/i.test(command) &&
           (hasArg || (pipedIn && /^(?:iex|invoke-expression)$/i.test(command))) &&
+          !(prose && !fence && command === "eval" && !isProseEvalCommand(text)) &&
           !isPowerShellCompletion(text) && !isShellEnvInit(text)) {
         add(lineNumber, "eval");
       }
@@ -848,6 +909,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
         // JavaScript has no builtin of this name: it is the file's own function,
         // such as the shader compiler of a WebGL program.
         if (call[1] === "compile" && factsAt(lineNumber)?.facts.definesCompile) continue;
+        if (call[1] === "Function" && markdown && fence && NON_JS_SPAWN_FENCES.has(fenceLanguage.toLowerCase())) continue;
         const argument = literalAt(text, call.index! + call[0].length);
         let end = argument?.end ?? 0;
         while (end < text.length && /\s/.test(text[end])) end++;
@@ -866,8 +928,20 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           add(lineNumber, "remote-module");
         }
       }
+      // A library loaded by a name that is written nowhere else, such as "libc.so.6", is not the download.
+      if (hasNetworkDownload && NATIVE_LOADERS.some((loader) => {
+        const at = text.indexOf(loader), name = at < 0 ? undefined : literalAt(text, at + loader.length)?.value;
+        return at >= 0 && (!name || content.indexOf(name) !== content.lastIndexOf(name));
+      })) {
+        add(lineNumber, "download-executed");
+      }
       const processCalls = [...text.matchAll(PROCESS_CALLS)];
       for (const call of processCalls) {
+        if (call[0].startsWith("spawn")) {
+          if (markdown && fence && NON_JS_SPAWN_FENCES.has(fenceLanguage.toLowerCase())) continue;
+          const beforeCall = text.slice(Math.max(0, call.index! - 16), call.index!);
+          if (NON_JS_SPAWN_RECEIVERS.some((recv) => beforeCall.endsWith(recv))) continue;
+        }
         const isPySubprocess = /^(?:subprocess\.|Popen\b)/.test(call[0]);
         if (isPySubprocess) {
           const context = [text, ...lines.slice(index + 1, index + 8)].join("\n");
@@ -920,7 +994,7 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     // A leading # is a comment in code, but a heading in markdown prose, and a
     // heading can still tell the agent to run something. Leading // is a comment
     // only in slash-comment languages, never in shell (where //usr/bin/curl is a path).
-    const allowSlashComment = code || (markdown && !!fence && SLASH_COMMENT_FENCE.test(fenceLanguage));
+    const allowSlashComment = code || extension === "ql" || (markdown && !!fence && SLASH_COMMENT_FENCE.test(fenceLanguage));
     if ((!markdown || fence) && (/^\s*#/.test(line) || (allowSlashComment && /^\s*\/\//.test(line)))) continue;
     if (heredoc) {
       if (line.trim() === heredoc) { heredoc = undefined; continue; }
@@ -941,12 +1015,23 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
     // JSON bodies and HTTP request lines appear in shell fences; neither is a
     // command, and both stay subject to the line-level rules below.
     // A line cannot start with a pipe in shell, so one that does is a table row.
-    const data = shell && /^\s*(?:[{}[\],|]|"[^"\n]*"\s*:|(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/|[\w-]+:\s)/.test(line);
+    const trimmedLine = line.trimStart();
+    const colonAt = trimmedLine.indexOf(":");
+    const colonLabel = colonAt > 0 ? trimmedLine.slice(0, colonAt).toLowerCase() : "";
+    const isCodeLabel = CODE_COLON_LABELS.has(colonLabel) || trimmedLine.includes("exec(") || trimmedLine.includes("eval(");
+    const data = shell && !isCodeLabel && /^\s*(?:[{}[\],|]|"[^"\n]*"\s*:|(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/|[\w-]+:\s)/.test(line);
     if (shell && !data) {
       line = line.replace(/^\s*(?:\$|>|PS [^>\n]*>)\s+/, "");
       // A quoted argument can span lines, such as a JSON request body.
-      while (unclosedQuote(line) && index + 1 < lines.length && !/^\s*(`{3,}|~{3,})/.test(lines[index + 1])) {
-        line += "\n" + lines[++index];
+      let open = openQuote(line);
+      if (open) {
+        const parts = [line];
+        while (open && index + 1 < lines.length && !/^\s*(`{3,}|~{3,})/.test(lines[index + 1])) {
+          const next = "\n" + lines[++index];
+          parts.push(next);
+          open = openQuote(next, open);
+        }
+        line = parts.join("");
       }
       heredoc = line.match(/<<-?\s*(["']?)([A-Za-z_]\w*)\1/)?.[2];
     }
@@ -982,10 +1067,11 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
             !PIPE_TO_INTERPRETER.test(pipedAfter.slice(pipedMatch[0].length));
           if (onlyJsonTool) return false;
           const between = afterDownload.slice(0, pipedMatch.index);
-          const bareMention = !/\bxargs\b/i.test(plain) &&
+          const escapedRegexPipe = !HTTP_URL.test(plain) && between.endsWith("\\");
+          const bareMention = escapedRegexPipe || (!/\bxargs\b/i.test(plain) &&
             !HTTP_URL.test(plain) &&
             /^[\s.\\]*(?:\|\s*(?:curl|wget|iwr|irm)\b[\s.\\]*)*$/i.test(between) &&
-            (isProse || /\([^)]*\b(?:curl|wget)\|(?:ba|da|z|k)?sh\b/i.test(plain));
+            (isProse || /\([^)]*\b(?:curl|wget)\|(?:ba|da|z|k)?sh\b/i.test(plain)));
           return !bareMention;
         });
         if (pipeToShell || INTERPRETER_SUBSTITUTION.test(plain) ||
@@ -998,12 +1084,23 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       }
     }
     if (line.includes("://") && HTTP_URL.test(line)) {
-      // "Run fetch without filters" is one step, not a download and then a run.
-      // Nor is "the source of truth" the shell's source.
-      const rest = line.split("Run fetch without").join("").split(" the source of truth").join("");
-      // Only the running is explained away: a download is still one, and any other
-      // word that runs something still counts.
-      if (DOWNLOAD_VERB.test(line) && EXEC_VERB.test(rest)) add(lineNumber, "download-and-run");
+      // Strip URLs so "/releases/download/" or ".run" inside a URL never matches verbs.
+      // Invoking a subcommand named "fetch"/"download" ("run fetch") or noun phrases
+      // like "source code" / "the source of truth" is not downloading and then running.
+      const noUrls = stripHttpUrls(line);
+      let rest = noUrls;
+      for (const phrase of [...NON_EXEC_SOURCE_PHRASES, "run fetch", "run download", "execute fetch"]) {
+        if (rest.toLowerCase().includes(phrase)) {
+          let rebuilt = "", p = 0;
+          const curLow = rest.toLowerCase();
+          for (let at = curLow.indexOf(phrase, p); at >= 0; at = curLow.indexOf(phrase, p)) {
+            rebuilt += rest.slice(p, at);
+            p = at + phrase.length;
+          }
+          rest = rebuilt + rest.slice(p);
+        }
+      }
+      if (DOWNLOAD_VERB.test(noUrls) && EXEC_VERB.test(rest)) add(lineNumber, "download-and-run");
     }
   }
   inspectProse();

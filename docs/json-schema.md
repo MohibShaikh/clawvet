@@ -9,7 +9,7 @@ Read the exit code first.
 | Exit | Meaning | stdout |
 |---|---|---|
 | 0 | The scan ran and passed. | One JSON document. |
-| 1 | The scan ran and failed: inspection was incomplete (`status: "failed"`), or a finding reached `--fail-on`. | One JSON document. |
+| 1 | The scan ran and failed: inspection was incomplete (`status: "failed"`), or a finding reached `--fail-on`. With `--fail-on attack`, only `outcome.level: "attack"` exits 1, unless `--strict` is set: then an incomplete inspection exits 1 too. | One JSON document. |
 | 1 | The skill matched a `.clawvetban` entry in the working directory. | Empty. The reason is on stderr. |
 | 2 | The scan did not run. Nothing was scanned. | Empty. The reason is on stderr. |
 
@@ -24,7 +24,7 @@ Exit 2 covers:
 
 So the rule for a consumer is short. If stdout parses as JSON, the scan ran and the JSON is the result. If the exit code is 2, the scan did not run, and the run must count as an error, never as clean.
 
-A file inside the skill that cannot be read is not an exit 2. The scan runs, reports the file as a coverage gap, and exits 1 with `status: "failed"`.
+A file inside the skill that cannot be read is not an exit 2. The scan runs, reports the file as a coverage gap, and exits 1 with `status: "failed"`. Under `--fail-on attack` it exits 0 and `outcome.level` is at least `"review"`, unless `--strict` is set.
 
 Before 0.19.0 every one of these cases exited 1. A consumer that treats any non-zero exit as a failure keeps working.
 
@@ -46,6 +46,7 @@ All fields below are present on every report unless marked optional.
 | `recommendation` | `"approve"`, `"warn"` or `"block"` | What to do with the skill. Coverage gaps can raise it past what the score alone says. |
 | `verdict` | `"clean"`, `"suspicious"` or `"malicious"` | One label for tools that want a prediction. See "Verdict" below. |
 | `prediction` | `"clean"`, `"suspicious"` or `"malicious"` | The install gate's decision as a label. Added in 0.20.0. See "Verdict" below. |
+| `outcome` | object | What the report says. `level` is `"attack"` (signs of one), `"review"` (something to read first) or `"clear"` (nothing found, which is not proof the skill is safe). `items` lists what to open first, worst first: every critical and high finding is there, and every key sent over the network, with repeats merged. `notChecked` lists the parts ClawVet could not follow, and `minor` counts the rest. File names and `code` come from the skill, so treat them as untrusted text. |
 | `summary` | string, optional | One line of explanation when coverage changed the recommendation. |
 | `capabilities` | array, optional | What the skill's code can do: network sites, secret stores, secret env vars, persistence, risky behaviour. Each has `kind`, `value`, and optionally `file`, `line`, `declared`, `severity`, `risky`. |
 | `coverage` | object | `complete` (boolean), `files` (every bundled file read, with its line range in the scanned content), `issues` (gaps that leave code uninspected) and `warnings` (reviewable gaps such as dependency installs). Each gap has `path`, `rule`, `reason`, and optionally `line` and `source`. |
@@ -56,7 +57,7 @@ All fields below are present on every report unless marked optional.
 
 ### Findings
 
-Each finding has `category`, `severity` (`critical`, `high`, `medium`, `low`), `title`, `description` and `analysisPass`. Optional fields are `evidence`, `lineNumber` (a line in the scanned content, or `null`), `file`, `confidence` (0 to 1), `fix`, and `disqualifying` (a known-bad indicator that blocks on its own).
+Each finding has `category`, `severity` (`critical`, `high`, `medium`, `low`), `title`, `description` and `analysisPass`. Optional fields are `evidence`, `lineNumber` (a line in the scanned content, or `null`), `file`, `confidence` (0 to 1), `fix`, `sentTo` (the sites a key or private data is sent to, with `"unknown"` for an address ClawVet could not read), `keys` (the secret environment variables that send carries), and `disqualifying` (a known-bad indicator that blocks on its own).
 
 `category` and `title` are free text. Rules are added and renamed between releases, so do not gate on their exact values. Gate on `severity`, `prediction`, `verdict`, `recommendation` or `status`.
 

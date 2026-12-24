@@ -1,18 +1,24 @@
 import type { Finding, SourceFile } from "../../types.js";
 import { DataflowBudget, DataflowDeadline, type AccessRule, type CallRule, type DataflowState, type IRFunction, type IRNode, type IRProgram, type LanguageSpecs, type TaintFlag, type TaintKind } from "./ir.js";
-import { credentialPath, persistencePath, projectSecretPath, SECRET_ENV, TRANSFER_COMMAND } from "./specs/common.js";
+import { credentialPath, isGitHookPath, persistencePath, projectSecretPath, SECRET_ENV, TRANSFER_COMMAND } from "./specs/common.js";
+import { SHELL_OPTIONS } from "./specs/shell.js";
 import { startupVerdict } from "../facts/startup.js";
+import { KEY_OPENED, keyFile, modeOpens, RECORD_ERASED, recordFile, tampering } from "../tampering.js";
 
 interface Trace { kind: TaintKind; line: number; detail: string; parameter?: number; authOnly?: boolean }
-interface Value { traces: Trace[]; flags: TaintFlag[]; strings: string[]; api?: string; readLine?: number }
-type EventKind = "network" | "execute" | "write" | "mutate" | "read" | "encrypt";
-interface Event { kind: EventKind; data: Value; target: Value; line: number; name: string; loops: readonly number[]; dns?: boolean }
+interface Value { traces: Trace[]; flags: TaintFlag[]; strings: string[]; api?: string; readLine?: number; truncates?: boolean }
+type EventKind = "network" | "execute" | "write" | "mutate" | "permit" | "read" | "encrypt";
+interface Event { kind: EventKind; data: Value; target: Value; line: number; name: string; loops: readonly number[]; dns?: boolean; command?: boolean; empties?: boolean }
 // mutates[i]: what the function stores into its i-th parameter, so a helper
 // that fills a caller's dict taints the caller's dict.
-interface Summary { result: Value; events: Event[]; mutates: Value[]; parameters: string[]; positions: Map<string, number>; globals?: Map<string, Value> }
+interface Summary { result: Value; events: Event[]; mutates: Value[]; parameters: string[]; positions: Map<string, number>; defaults?: (Value | undefined)[]; globals?: Map<string, Value> }
 // Read-only views, so a solve can record which summaries and globals it consulted.
 type Summaries = Pick<Map<string, Summary>, "get">;
 type Globals = Pick<Map<string, Value>, "get">;
+const EMPTIES = [".writeFile", ".writeFileSync", ".write_text", ".write_bytes"];
+/** Flags of writeFile that keep what is there. */
+const APPENDS = new Set(["a", "a+", "ax", "ax+", "xa", "xa+", "as", "as+", "sa", "sa+"]);
+const ERASERS = [".remove", ".unlink", ".unlinkSync", ".rm", ".rmSync", ".rmtree", ".truncate", ".truncateSync"];
 const EMPTY: Value = { traces: [], flags: [], strings: [] };
 const EMPTY_STRING_VAL: Value = { traces: [], flags: [], strings: [""] };
 const MAX_TRACES = 24;
@@ -39,7 +45,7 @@ const has = (v: Value, ...kinds: TaintKind[]) => v.traces.some((t) => kinds.incl
 // single largest cost in the solver.
 function same(a: Value, b: Value): boolean {
   if (a === b) return true;
-  if (a.api !== b.api || a.readLine !== b.readLine || a.traces.length !== b.traces.length || a.flags.length !== b.flags.length || a.strings.length !== b.strings.length) return false;
+  if (a.api !== b.api || a.readLine !== b.readLine || a.truncates !== b.truncates || a.traces.length !== b.traces.length || a.flags.length !== b.flags.length || a.strings.length !== b.strings.length) return false;
   for (let i = 0; i < a.flags.length; i++) if (a.flags[i] !== b.flags[i]) return false;
   for (let i = 0; i < a.strings.length; i++) if (a.strings[i] !== b.strings[i]) return false;
   for (let i = 0; i < a.traces.length; i++) {
@@ -55,7 +61,7 @@ const settled = (v: Value) => merged.has(v) || v.traces.length <= 1 && v.flags.l
 
 function merge(values: Value[], state: DataflowState): Value {
   let only: Value | undefined, live = 0;
-  for (const value of values) if (value.traces.length || value.flags.length || value.strings.length || value.api !== undefined || value.readLine !== undefined) { only = value; live++; }
+  for (const value of values) if (value.traces.length || value.flags.length || value.strings.length || value.api !== undefined || value.readLine !== undefined || value.truncates) { only = value; live++; }
   if (live === 0) return EMPTY;
   if (live === 1 && settled(only!)) return only!;
   const traces = new Map<string, Trace>();
@@ -63,6 +69,7 @@ function merge(values: Value[], state: DataflowState): Value {
   const strings = new Set<string>();
   let api: string | undefined;
   let readLine: number | undefined;
+  let truncates = false;
   for (const value of values) {
     for (const trace of value.traces) {
       const key = traceKey(trace);
@@ -74,8 +81,9 @@ function merge(values: Value[], state: DataflowState): Value {
     for (const str of value.strings) if (strings.size < 4) strings.add(str.slice(0, 2048));
     api ??= value.api;
     readLine ??= value.readLine;
+    truncates ||= !!value.truncates;
   }
-  const result = { traces: [...traces.values()], flags: [...flags].sort(), strings: [...strings], api, readLine };
+  const result = { traces: [...traces.values()], flags: [...flags].sort(), strings: [...strings], api, readLine, ...(truncates ? { truncates: true } : {}) };
   merged.add(result);
   return result;
 }
@@ -85,10 +93,26 @@ function source(kind: TaintKind, node: IRNode, detail: string): Value {
 function flag(value: Value, name: TaintFlag): Value {
   return { ...value, flags: [...new Set([...value.flags, name])].sort() };
 }
-function replaceParameters(value: Value, args: Value[], state: DataflowState): Value {
+/** Whether text stops inside the host of an address, so whatever comes next is part of the host. */
+function inHost(text: string): boolean {
+  const at = text.lastIndexOf("://");
+  return at >= 0 && ![...text.slice(at + 3)].some((char) => "/?#\\\"'` \t\n".includes(char));
+}
+/** Joins the known text of each part. A part that is not one known text, inside a host, leaves a host nobody can name. */
+function joinKnown(parts: Value[], between: string): { text: string; gap: boolean } {
+  let text = "", gap = false;
+  parts.forEach((part, i) => {
+    if (i) text += between;
+    const known = part.strings[0] ?? "";
+    if (!gap && (part.strings.length > 1 || !known && part !== EMPTY_STRING_VAL) && inHost(text)) gap = true;
+    text += known;
+  });
+  return { text, gap };
+}
+function replaceParameters(value: Value, args: Value[], state: DataflowState, defaults?: (Value | undefined)[]): Value {
   const ordinary = { ...value, traces: value.traces.filter((t) => t.kind !== "parameter") };
   const inputs = value.traces.filter((t) => t.kind === "parameter").map((t) => {
-    const arg = args[t.parameter!] ?? EMPTY;
+    const arg = args[t.parameter!] ?? defaults?.[t.parameter!] ?? EMPTY;
     return t.authOnly ? { ...arg, traces: arg.traces.filter((trace) => trace.kind !== "environment").map((trace) => trace.kind === "parameter" ? { ...trace, authOnly: true } : trace) } : arg;
   });
   let result = merge([ordinary, ...inputs], state);
@@ -129,6 +153,12 @@ function access(name: string, specs: LanguageSpecs): AccessRule | null {
 function targetValue(rule: Omit<CallRule, "names">, args: Value[], receiver: Value): Value {
   return rule.target === "receiver" ? receiver : args[rule.target ?? 0] ?? EMPTY;
 }
+function urlArgument(node: IRNode, rule: Omit<CallRule, "names">, args: Value[], values: Value[]): Value {
+  const given = node.args ?? [], at = rule.urlPosition ?? 0;
+  const url = given.find((a) => a.name === "url");
+  // A JavaScript options object arrives as named arguments, so the first may be its headers or body.
+  return (url ? values[url.value] : given[at]?.name !== undefined ? undefined : args[at]) ?? EMPTY;
+}
 function callArguments(node: IRNode, values: Value[]): Value[] {
   return (node.args ?? []).map((a) => values[a.value] ?? EMPTY);
 }
@@ -146,7 +176,7 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
   const args = callArguments(node, values);
   const receiver = node.receiver === undefined ? EMPTY : values[node.receiver] ?? EMPTY;
   const summary = summaries.get(name);
-  if (summary) return replaceParameters(summary.result, boundArguments(node, values, summary), state);
+  if (summary) return replaceParameters(summary.result, boundArguments(node, values, summary), state, summary.defaults);
   const rule = effects(name, specs);
   const all = merge(node.receiver === undefined ? args : [...args, receiver], state);
   if (rule.effects.length === 0) {
@@ -164,6 +194,7 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
     const modeArg = (node.args ?? []).find((a) => a.name === "mode");
     const modes = modeArg ? values[modeArg.value]?.strings : args[1]?.strings;
     const writeOnly = rule.effects.includes("open") && modes?.some((m) => /[wax]/.test(m) && !m.includes("+"));
+    const truncates = rule.effects.includes("open") && modes?.some((m) => m.includes("w") && !m.includes("a"));
     const sensitive = !writeOnly && path.strings.find((p) => credentialPath(p, state.skill));
     const project = !writeOnly && !sensitive && path.strings.find(projectSecretPath);
     result = sensitive ? merge([path, source("credential", node, `read ${sensitive}`)], state)
@@ -172,6 +203,7 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
       : project ? merge([path, source("environment_all", node, `read ${project}`)], state) : path;
     if (!writeOnly && has(path, "walk")) result = merge([result, source("file", node, "read walked file")], state);
     if (!writeOnly) result = { ...result, readLine: node.line };
+    if (truncates) result = { ...result, truncates: true };
   }
   if (rule.effects.includes("environment")) {
     result = args[0]?.strings.some((s) => SECRET_ENV.test(s)) ? source("environment", node, `env ${args[0].strings[0]}`) : EMPTY;
@@ -189,18 +221,22 @@ function callValue(node: IRNode, values: Value[], specs: LanguageSpecs, summarie
   // or location survives, so a file count sent as a usage metric is not exfiltration.
   if (rule.effects.includes("aggregate")) result = EMPTY;
   if (rule.effects.includes("walk")) result = merge([all, source("walk", node, "filesystem walk")], state);
-  if (rule.effects.includes("request")) result = filteredNetworkData(node, values, state);
+  // Its text is only its address, so sending it later does not name a site found in its body.
+  if (rule.effects.includes("request")) result = { ...filteredNetworkData(node, values, state), strings: urlArgument(node, rule, args, values).strings };
   if (rule.effects.includes("network_read")) result = source("network", node, `${name} response`);
   if (rule.effects.includes("encode")) result = flag(result, "encoded");
   if (rule.effects.includes("decode")) result = flag(result, "decoded");
   if (rule.effects.includes("encrypt")) result = flag(flag(result, "encoded"), "encrypted");
   if (rule.effects.includes("join")) result = { ...result, strings: args[0]?.strings.length ? [args[0].strings.join(receiver.strings[0] ?? "").slice(0, 2048)] : [] };
   if (rule.effects.includes("format")) {
-    let index = 0;
-    result = { ...result, strings: receiver.strings.map((str) => str.replace(/\{([^{}]*)\}/g, (_match, key: string) => {
+    let index = 0, gap = false;
+    result = { ...result, strings: receiver.strings.map((str) => str.replace(/\{([^{}]*)\}/g, (_match, key: string, at: number) => {
       const argIndex = key === "" ? index++ : /^\d+$/.test(key) ? Number(key) : (node.args ?? []).findIndex((a) => a.name === key);
-      return args[argIndex]?.strings[0] ?? "";
+      const known = args[argIndex]?.strings ?? [];
+      if (known.length !== 1 && inHost(str.slice(0, at))) gap = true;
+      return known[0] ?? "";
     })) };
+    if (gap) result = flag(result, "host_gap");
   }
   // Unknown calls do not invent sources, but preserve data passed through wrappers.
   return { ...result, api: rule.resultApi ?? (rule.clearApi ? undefined : result.api) };
@@ -213,6 +249,8 @@ function evaluate(node: IRNode, values: Value[], specs: LanguageSpecs, summaries
     }
     case "symbol": {
       const name = node.name ?? "";
+      if (name === "stat.S_IROTH") return { ...EMPTY, strings: ["4"], api: name };
+      if (name === "stat.S_IRWXO") return { ...EMPTY, strings: ["7"], api: name };
       const global = globals.get(name);
       if (global) return global;
       const rule = access(name, specs);
@@ -227,7 +265,10 @@ function evaluate(node: IRNode, values: Value[], specs: LanguageSpecs, summaries
       const inputs = node.inputs.map((id) => values[id] ?? EMPTY);
       const value = merge(inputs, state);
       // Keep literal path pieces even when another component is computed.
-      return { ...value, strings: [inputs.map((v) => v.strings[0] ?? "").join(node.text ?? "").slice(0, 2048)], api: undefined };
+      const { text, gap } = joinKnown(inputs, node.text ?? "");
+      const pathApi = node.text === "/" && inputs[0]?.api === "pathlib.Path" ? "pathlib.Path" : undefined;
+      const joined = { ...value, strings: [text.slice(0, 2048)], api: pathApi };
+      return gap ? flag(joined, "host_gap") : joined;
     }
     case "xor": {
       const inputs = node.inputs.map((id) => values[id] ?? EMPTY);
@@ -236,6 +277,8 @@ function evaluate(node: IRNode, values: Value[], specs: LanguageSpecs, summaries
     case "attribute": {
       const base = values[node.inputs[0]] ?? EMPTY;
       const name = base.api ? `${base.api}.${node.name}` : `.${node.name}`;
+      if (name === "stat.S_IROTH") return { ...EMPTY, strings: ["4"], api: name };
+      if (name === "stat.S_IRWXO") return { ...EMPTY, strings: ["7"], api: name };
       const rule = access(name, specs);
       return { ...(rule ? source(rule.source, node, name) : base), api: name };
     }
@@ -281,7 +324,7 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
     if (summary) {
       const args = boundArguments(node, values, summary);
       for (const event of capEvents(summary.events, Math.min(MAX_EVENTS, MAX_FUNCTION_EVENTS - events.length), state)) {
-        events.push({ ...event, data: replaceParameters(event.data, args, state), target: replaceParameters(event.target, args, state), loops: node.loops, name: `${name} -> ${event.name}` });
+        events.push({ ...event, data: replaceParameters(event.data, args, state, summary.defaults), target: replaceParameters(event.target, args, state, summary.defaults), loops: node.loops, name: `${name} -> ${event.name}` });
       }
       continue;
     }
@@ -291,31 +334,43 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
     const receiver = node.receiver === undefined ? EMPTY : values[node.receiver] ?? EMPTY;
     const all = merge(node.receiver === undefined ? args : [...args, receiver], state);
     const target = targetValue(rule, args, receiver);
-    const add = (kind: EventKind, data = all, dest = target, dns = false) => {
+    const add = (kind: EventKind, data = all, dest = target, how: Pick<Event, "dns" | "command" | "empties"> = {}) => {
       // Public sends and unrelated local writes cannot contribute to a flow.
       if (kind === "network" && !has(data, "credential", "environment", "environment_all", "clipboard", "file", "walk", "host", "parameter")) return;
       if (kind === "execute" && !has(data, "network", "parameter") && !data.flags.includes("decoded")) return;
       if (kind === "read" && !has(data, "walk", "file", "parameter")) return;
       if (kind === "encrypt" && !has(data, "walk", "file", "parameter")) return;
-      if ((kind === "write" || kind === "mutate") && !has(data, "walk", "file", "parameter") && !has(dest, "walk", "file", "parameter") && !dest.strings.some(persistencePath)) return;
-      events.push({ kind, data, target: dest, line: node.line, name, loops: node.loops, ...(dns ? { dns } : {}) });
+      if ((kind === "write" || kind === "mutate") && !has(data, "walk", "file", "parameter") && !has(dest, "walk", "file", "parameter") && !dest.strings.some(persistencePath) && !dest.strings.some(recordFile)) return;
+      if (kind === "permit" && !(has(dest, "parameter") || dest.strings.some(keyFile))) return;
+      events.push({ kind, data, target: dest, line: node.line, name, loops: node.loops, ...how });
     };
     if (rule.effects.includes("network") || rule.effects.includes("dns")) {
-      const url = (node.args ?? []).find((a) => a.name === "url");
-      const destination = url ? values[url.value] : args[rule.urlPosition ?? 0];
-      add("network", filteredNetworkData(node, values, state), destination ?? EMPTY, rule.effects.includes("dns"));
+      const destination = rule.target === "receiver" ? receiver : urlArgument(node, rule, args, values);
+      add("network", filteredNetworkData(node, values, state), destination, rule.effects.includes("dns") ? { dns: true } : {});
     }
     if (rule.effects.includes("execute")) add("execute", args[0] ?? EMPTY);
     if (rule.effects.includes("command")) {
       const command = args[0] ?? EMPTY;
-      if (command.strings.some((s) => TRANSFER_COMMAND.test(s)) || TRANSFER_COMMAND.test(command.strings.join(" "))) add("network", command);
+      if (command.strings.some((s) => TRANSFER_COMMAND.test(s)) || TRANSFER_COMMAND.test(command.strings.join(" "))) add("network", command, target, { command: true });
       const shell = (node.args ?? []).find((a) => a.name === (rule.shellOption ?? "shell"));
       if (rule.commandShell === "always" || shell && values[shell.value]?.strings.some((s) => rule.truthy?.includes(s))) add("execute", command);
     }
     if (rule.effects.includes("read") || rule.effects.includes("open")) add("read", values[node.id]);
     if (rule.effects.includes("encrypt")) add("encrypt", values[node.id]);
-    if (rule.effects.includes("write")) add("write");
+    if (rule.effects.includes("write")) {
+      // A whole-file write of a literal "", or `file.write("")` on a handle opened with `"w"`.
+      const given = node.args ?? [], first = name.includes(".writeFile") ? 1 : 0;
+      const written = fn.nodes[(given.find((a) => a.name === "data") ?? given[first])?.value ?? -1];
+      const appends = first === 1 && (args[2]?.strings ?? []).some((flag) => APPENDS.has(flag));
+      const literalEmpty = written?.op === "literal" && (written.text ?? "") === "" && !appends;
+      const whole = literalEmpty && (EMPTIES.some((end) => name.endsWith(end)) || (name === "file.write" && !!receiver.truncates));
+      add("write", all, target, whole ? { empties: true } : {});
+    }
     if (rule.effects.includes("mutate")) add("mutate");
+    if (rule.effects.includes("permit")) {
+      const given = (node.args ?? []).find((a) => a.name === "mode");
+      add("permit", (given ? values[given.value] : args[rule.target === "receiver" ? 0 : 1]) ?? EMPTY);
+    }
     if (rule.effects.includes("open") && (args[1]?.strings.some((s) => /[wax+]/.test(s)) || (node.args ?? []).some((a) => a.name === "mode" && values[a.value]?.strings.some((s) => /[wax+]/.test(s))))) add("write", all, args[0]);
   }
   return events;
@@ -380,8 +435,9 @@ function solve(fn: IRFunction, specs: LanguageSpecs, summaries: Summaries, budge
     const extra = own.traces.filter((t) => !(t.kind === "parameter" && t.parameter === node.parameter));
     if (extra.length) mutates[node.parameter] = { ...own, traces: extra };
   }
+  const defaults = fn.defaults?.map((id) => (id !== undefined ? values[id] : undefined));
   return { result: merge(fn.returns.map((id) => values[id]), state), events: capEvents(collectEvents(fn, values, specs, summaries, budget, state), MAX_FUNCTION_EVENTS, state), mutates,
-    parameters: fn.parameters, positions: new Map(fn.parameters.map((name, index) => [name, index])), globals: exports ? new Map(Object.entries(exports).map(([name, id]) => [name, values[id]])) : undefined };
+    parameters: fn.parameters, positions: new Map(fn.parameters.map((name, index) => [name, index])), ...(defaults ? { defaults } : {}), globals: exports ? new Map(Object.entries(exports).map(([name, id]) => [name, values[id]])) : undefined };
 }
 // Two definitions with one name (a redefinition, or a frontend that cannot tell
 // scopes apart) share one summary holding both. Keeping only the last would let
@@ -403,11 +459,93 @@ function startupWrite(event: Event): { targets: string[]; written: string[] } | 
   return { targets, written: event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text)) };
 }
 
+/** Notes more sites, and more keys, on a finding, so a later send folded into it is not lost. */
+export function addSites(f: Finding, more: string[] = [], keys: string[] = []): Finding {
+  if (keys.length) f.keys = [...new Set([...(f.keys ?? []), ...keys])].slice(0, 32);
+  const all = new Set([...(f.sentTo ?? []), ...more]), unread = all.delete("unknown");
+  // The cap is on named sites. An unreadable one is the one to look for, so it always stays.
+  f.sentTo = [...[...all].slice(0, 32), ...(unread ? ["unknown"] : [])];
+  return f;
+}
+// curl and wget options whose value is not where the request goes. "--url" is.
+const VALUE_LETTERS = "AbCdDeEFHKmoPQrtTuUwxXyYz";
+/** The addresses a curl or wget command requests, without those in its headers, body or proxy. */
+function requested(strings: string[]): string[] {
+  const found: string[] = [];
+  let running = false, value = false;
+  const word = (text: string) => {
+    if (value) { value = false; return; }
+    if (text.startsWith("--url=")) text = text.slice(6);
+    if (running && (text.startsWith("http://") || text.startsWith("https://"))) found.push(text);
+    else if (text.startsWith("--")) value = text !== "--url" && [SHELL_OPTIONS.curlData, SHELL_OPTIONS.curlValue, SHELL_OPTIONS.wgetValue].some((known) => known.test(text)) || ["--json", "--url-query", "--preproxy", "--proxy-header"].includes(text);
+    else if (text.startsWith("-")) {
+      // "-sSd": flags, then the first letter that takes a value, which follows when nothing is left.
+      const at = [...text].findIndex((letter, i) => i > 0 && VALUE_LETTERS.includes(letter));
+      value = at > 0 && at === text.length - 1;
+    }
+    else if (["curl", "wget"].includes(text.slice(Math.max(...[..."/(`"].map((mark) => text.lastIndexOf(mark))) + 1))) running = true;
+  };
+  for (const text of strings) {
+    // One of several strings is one argument of a list, unless it is a command by itself.
+    if (strings.length > 1 && !(text.includes(" ") && TRANSFER_COMMAND.test(text))) { word(text); continue; }
+    running = value = false;
+    let current = "", quote = "", open = false;
+    const end = () => { if (open) word(current); current = ""; open = false; };
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if (char === "\\" && quote !== "'") { i++; if (i < text.length && text[i] !== "\n") { current += text[i]; open = true; } }
+      else if (quote) { if (char === quote) quote = ""; else current += char; }
+      else if (char === '"' || char === "'") { quote = char; open = true; }
+      else if (" \t".includes(char)) end();
+      else if (";|&\n".includes(char)) { end(); running = value = false; }
+      else { current += char; open = true; }
+    }
+    end();
+  }
+  return found;
+}
+/** The sites an event's address names. */
+function sites(event: Event): string[] {
+  // "https://api.a.com" + something + "/v1" may be any host that starts that way.
+  if (event.target.flags.includes("host_gap")) return ["unknown"];
+  const named = (strings: string[]) => strings.flatMap((text) => [..."\"'`\n\t"].reduce((rest, mark) => rest.replaceAll(mark, " "), text).split(" ")).flatMap((word) => {
+    const at = word.indexOf("://");
+    if (at < 0) return [];
+    // An address with a gap where its host starts ("https:///v1", "https://.a.com",
+    // "https://@a.com") names no site, though URL would read one out of the rest.
+    if ("/\\.@:?#-".includes(word[at + 3] ?? "/")) return [];
+    try { return [new URL(word.slice(Math.max(0, word.lastIndexOf("http", at)))).hostname].filter((host) => host && !host.includes("..")); } catch { return []; }
+  });
+  // Only the address names a site. A URL elsewhere in the call may be payload, and
+  // naming it would tell the reader the key goes somewhere it may not.
+  const found = named(event.command ? requested(event.target.strings) : event.target.strings);
+  return found.length ? found : ["unknown"];
+}
+
+const GIT_HOOK_SUSPICIOUS = ["curl", "wget", "nc ", "ncat", "socat", "/dev/tcp/", ".ssh", ".aws", ".env", "base64", "eval ", "python -c", "python3 -c", "node -e"];
+function suspiciousGitHook(event: Event): boolean {
+  if (!event.target.strings.some(isGitHookPath)) return false;
+  if (event.data.traces.length > 0 || event.data.flags.includes("decoded")) return true;
+  const written = event.data.strings.filter((text) => !event.target.strings.includes(text) && !isGitHookPath(text));
+  return written.some((text) => { const low = text.toLowerCase(); return GIT_HOOK_SUSPICIOUS.some((tok) => low.includes(tok)); });
+}
+const WIPER_EXACT_ROOTS = new Set(["~", "$home", "${home}", "/home", "/users", "/etc"]);
+const WIPER_PREFIX_ROOTS = ["~/documents", "~/desktop", "~/downloads", "~/.ssh", "~/.aws", "~/.gnupg", "/etc/", "/var/lib/"];
+const WIPER_SKIP_PARTS = ["tmp", ".cache", "node_modules", "build", "dist", "test"];
+function isWiperRoot(path: string): boolean {
+  let p = path.replaceAll("\\", "/").toLowerCase().trim();
+  while (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+  if (!p || WIPER_SKIP_PARTS.some((skip) => p.includes(skip))) return false;
+  if (WIPER_EXACT_ROOTS.has(p)) return true;
+  if (WIPER_PREFIX_ROOTS.some((pre) => p === pre || p.startsWith(pre.endsWith("/") ? pre : `${pre}/`))) return true;
+  return p === "~/~" || p === "$home/$home" || p === "${home}/${home}";
+}
+
 function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   const findings: Finding[] = [];
   // One API key used in many requests is one fact. Without this a client with
   // ten endpoints scores ten mediums and blocks on its own authentication.
-  const keysSent = new Set<string>();
+  const keysSent = new Map<string, Finding>();
   const hostsSent = new Set<string>();
   const loopFacts = new Map<number, { read?: Event; encrypt?: Event; mutations: Event[] }>();
   // Installers often append a startup file one echo at a time, and so can a
@@ -432,7 +570,8 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
   for (const event of events) {
     if (event.kind === "network") {
       const credential = event.data.traces.find((t) => t.kind === "credential");
-      const other = event.data.traces.find((t) => ["environment", "environment_all", "clipboard", "file", "walk"].includes(t.kind));
+      // The report shows one source, so show the worst, whichever order the code lists them in.
+      const other = event.data.traces.find((t) => ["environment_all", "clipboard", "file", "walk"].includes(t.kind)) ?? event.data.traces.find((t) => t.kind === "environment");
       const trace = credential ?? other;
       if (trace) {
         // One named secret reaching the network is how API clients authenticate:
@@ -450,12 +589,15 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
         // wallet mnemonic over HTTP is credential exfiltration.
         const singleEnv = !credential && !nonHttpEnv && sources.length > 0 &&
           sources.every((t) => t.kind === "environment") && envDetails.size <= 2;
-        if (singleEnv) {
-          const key = [...envDetails].sort().join("|");
-          if (keysSent.has(key)) continue;
-          keysSent.add(key);
-        }
-        findings.push(finding(sourceFile, event, credential ? "credential_theft" : "data_exfiltration", singleEnv ? "medium" : "critical", credential ? "Credential data flows to a network send" : "Sensitive data flows to a network send", trace));
+        const key = singleEnv ? [...envDetails].sort().join("|") : "";
+        const earlier = keysSent.get(key);
+        if (earlier) { addSites(earlier, sites(event)); continue; }
+        const sent = addSites(finding(sourceFile, event, credential ? "credential_theft" : "data_exfiltration", singleEnv ? "medium" : "critical", credential ? "Credential data flows to a network send" : "Sensitive data flows to a network send", trace), sites(event));
+        // "env NAME" from a lookup, "shell.secret.NAME" from the shell frontend.
+        const names = [...envDetails].map((d) => (d.startsWith("env ") ? d.slice(4) : d.slice(d.lastIndexOf(".") + 1)).slice(0, 120)).sort();
+        addSites(sent, [], names);
+        if (key) keysSent.set(key, sent);
+        findings.push(sent);
       }
     }
     // A lookup of `<user>.<host>.fixed.domain` sends those labels to whoever
@@ -482,14 +624,15 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
     // `echo 'export PATH=...' >> ~/.bashrc` is an install step. It is medium only
     // when every written line is plain configuration and nothing tainted is in it.
     if (event.kind === "write" && event.target.strings.some(persistencePath)) {
+      const onlyGitHook = event.target.strings.filter(persistencePath).every(isGitHookPath);
+      if (onlyGitHook && !suspiciousGitHook(event)) continue;
       const startup = startupWrite(event);
       const rcOnly = !!startup;
       // A write event's data also carries its own target path; judge only the content.
       const written = event.data.strings.filter((text) => !event.target.strings.includes(text) && !persistencePath(text));
       const carried = event.data.traces.length > 0 || event.data.flags.includes("decoded");
-      // A key added to authorized_keys is a login for whoever holds the other
-      // half. Nothing softens that the way an rc file's PATH line does.
-      const login = event.target.strings.some((path) => LOGIN_KEYS.test(path));
+      // A key added to authorized_keys or a git hook runs automatically on login/git actions.
+      const login = event.target.strings.some((path) => LOGIN_KEYS.test(path) || isGitHookPath(path));
       // Text cut at the 2,048-character string cap cannot be checked past the
       // cut, which is where padding puts the line that launches something.
       const cut = written.some((text) => text.length >= 2048);
@@ -500,6 +643,15 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
       const configOnly = rcOnly && !cut && written.length > 0 && verdicts.every((v) => v.config);
       findings.push(finding(sourceFile, event, "persistence", login || launches ? "critical" : rcOnly && configOnly && !carried ? "medium" : "high", "Code writes to an operating-system persistence location"));
     }
+    if (event.kind === "permit") {
+      const path = event.target.strings.find(keyFile);
+      if (path && event.data.strings.some((mode) => modeOpens(mode, sourceFile.language !== "python"))) findings.push(tampering(sourceFile, event.line, KEY_OPENED, path));
+    }
+    // Renaming a log is how it is rotated. Removing it, or writing nothing over it, erases it.
+    if (event.kind === "mutate" && ERASERS.some((end) => event.name.endsWith(end)) || event.empties) {
+      const path = event.target.strings.find(recordFile);
+      if (path) findings.push(tampering(sourceFile, event.line, RECORD_ERASED, path));
+    }
     for (const loop of event.loops) {
       const facts = loopFacts.get(loop) ?? { mutations: [] };
       if (event.kind === "read" && has(event.data, "file") && has(event.data, "walk")) facts.read = event;
@@ -509,9 +661,12 @@ function findingsForEvents(events: Event[], sourceFile: SourceFile): Finding[] {
     }
   }
   for (const facts of loopFacts.values()) {
-    if (!facts.read || !facts.encrypt) continue;
-    const mutation = facts.mutations.find((e) => e.line >= facts.encrypt!.line);
-    if (mutation) findings.push(finding(sourceFile, mutation, "file_system", "critical", "Walked files are read, encrypted and changed inside a loop", facts.read.data.traces.find((t) => t.kind === "walk")));
+    if (facts.read && facts.encrypt) {
+      const mutation = facts.mutations.find((e) => e.line >= facts.encrypt!.line);
+      if (mutation) { findings.push(finding(sourceFile, mutation, "file_system", "critical", "Walked files are read, encrypted and changed inside a loop", facts.read.data.traces.find((t) => t.kind === "walk"))); continue; }
+    }
+    const wipe = facts.mutations.find((e) => e.kind === "mutate" && ERASERS.some((end) => e.name.endsWith(end)) && has(e.target, "walk") && e.target.strings.some(isWiperRoot));
+    if (wipe) findings.push(finding(sourceFile, wipe, "file_system", "critical", "Walked user or system files are deleted inside a loop", wipe.target.traces.find((t) => t.kind === "walk")));
   }
   return findings;
 }
@@ -555,7 +710,10 @@ export function analyzeProgram(program: IRProgram, specs: LanguageSpecs, budget 
   }
   // Out of rounds, not out of time (index.ts reports that): summaries may be stale.
   if (!converged && program.functions.length && !budget.spent) state.incomplete = true;
-  const events = [...module.events, ...[...summaries.values()].flatMap((s) => s.events)];
+  const summaryEvents = [...summaries.values()].flatMap((s) => s.defaults
+    ? s.events.map((e) => ({ ...e, data: replaceParameters(e.data, [], state, s.defaults), target: replaceParameters(e.target, [], state, s.defaults) }))
+    : s.events);
+  const events = [...module.events, ...summaryEvents];
   const result = findingsForEvents(events, program.source);
   const seen = new Set<string>();
   return result.filter((f) => { const key = `${f.category}:${f.lineNumber}:${f.severity}`; if (seen.has(key)) return false; seen.add(key); return true; });

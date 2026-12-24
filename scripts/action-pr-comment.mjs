@@ -15,13 +15,19 @@ const GRADE_COLORS = {
   F: "red",
 };
 
+// As in packages/cli/src/outcome.ts. Always shown: which key goes where is what decides a send.
+const SENDS_KEY = "Sends a key or password over the network";
+
 const GRADE_LABELS = {
-  A: "safe",
-  B: "safe",
+  A: "low risk",
+  B: "low risk",
   C: "review",
   D: "risky",
   F: "dangerous",
 };
+
+const OUTCOME_LABELS = { attack: "Signs of an attack", review: "Review before installing", clear: "Nothing found" };
+const UNCHECKED_LABEL = "Could not check everything";
 
 const KIND_LABELS = {
   network: "Network",
@@ -48,6 +54,9 @@ export function escapeMdCell(value) {
     .replace(/\]/g, "\\]")
     .trim();
 }
+
+/** A code span: only a backtick can end one, and only a newline can leave it. */
+const codeSpan = (value) => `\`${String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/`/g, "'").trim()}\``;
 
 export function commentMarker(skillPath) {
   const safe = String(skillPath || ".").replace(/-->/g, "").replace(/[\r\n]/g, "");
@@ -97,23 +106,37 @@ function locateFinding(finding, files = []) {
   return `${escapeMdCell(file.path)}:${finding.lineNumber - file.startLine + 1}`;
 }
 
+/** attack, review or clear. */
+export function outcomeLevel(result) {
+  if (result.outcome) return OUTCOME_LABELS[result.outcome.level] ? result.outcome.level : "review";
+  // Reports from before `outcome` existed. Their "block" can also mean a file was not read, which is no attack.
+  if ((result.findings ?? []).some((f) => f.disqualifying || f.severity === "critical")) return "attack";
+  // The other two things scanOutcome() counts as an attack.
+  if (result.semantic?.verdict === "malicious" || Number(result.riskScore ?? 0) >= 76) return "attack";
+  return result.recommendation === "approve" && result.status !== "failed" ? "clear" : "review";
+}
+
 export function renderPrComment({ skillPath, headResult, baseResult = null, baseRef = "" }) {
   const marker = commentMarker(skillPath);
   const grade = headResult.riskGrade || "F";
   const score = Math.round(Number(headResult.riskScore ?? 0));
-  const rec = String(headResult.recommendation || (headResult.status === "failed" ? "block" : "approve")).toUpperCase();
+  const level = outcomeLevel(headResult);
+  const at = (entry) => (entry.places ?? []).map((p) => `${p.file}${p.line ? `:${p.line}` : ""}`).join(", ");
+  const reasons = (headResult.outcome?.items ?? []).filter((item, i) => i < 6 || item.what === SENDS_KEY).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}${item.code ? `: ${codeSpan(item.code)}` : "."} ${escapeMdCell(item.check)}`);
   const label = GRADE_LABELS[grade] || "review";
   const color = GRADE_COLORS[grade] || "lightgrey";
-  const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${label}-${color}`;
+  const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${encodeURIComponent(label)}-${color}`;
   const repoLink = "https://github.com/MohibShaikh/clawvet";
   const name = escapeMdCell(headResult.skillName || skillPath || "skill");
 
   const lines = [
     marker,
-    `### ClawVet Security Report: \`${name}\``,
+    `### ClawVet: ${level === "review" && headResult.outcome?.title === UNCHECKED_LABEL ? UNCHECKED_LABEL : OUTCOME_LABELS[level] ?? OUTCOME_LABELS.review}`,
     "",
-    `[![ClawVet ${grade}](${badgeUrl})](${repoLink}) &nbsp; **Grade ${grade}** (risk **${score}/100**) &nbsp;|&nbsp; Verdict: **${rec}**`,
+    `Skill: \`${name}\``,
     "",
+    ...(reasons.length ? [...reasons.map((reason) => `- ${reason}`), ""] : []),
+    ...(level === "clear" ? ["ClawVet found nothing to flag. That is not proof the skill is safe.", ""] : []),
   ];
 
   if (headResult.status === "failed") {
@@ -172,7 +195,9 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
       const sev = escapeMdCell(String(f.severity || "info").toUpperCase());
       const title = escapeMdCell(f.title || f.category || "Finding");
       const loc = locateFinding(f, files) || "-";
-      const ev = f.evidence ? `\`${escapeMdCell(String(f.evidence).slice(0, 72))}\`` : "-";
+      // Dataflow evidence counts lines from the start of a code block. The location column has the real line.
+      const seen = f.analysisPass === "dataflow" ? String(f.evidence ?? "").replace(/^\S*:\d+ /, "").replace(/ -> :\d+ /, " -> ") : String(f.evidence ?? "");
+      const ev = seen ? `\`${escapeMdCell(seen.slice(0, 72))}\`` : "-";
       lines.push(`| **${sev}** | ${title} | ${loc} | ${ev} |`);
     }
     if (findings.length > 10) {
@@ -182,8 +207,10 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
   } else {
     lines.push("#### Findings", "", "No security findings detected.", "");
   }
+  // The grade only adds up findings, so it can be an A next to a bad result.
+  lines.push(`Grade ${grade}, risk ${score}/100. The grade adds up the findings. Go by the result at the top.`, "");
 
-  if (headResult.status !== "failed") {
+  if (level === "clear" && headResult.status !== "failed") {
     const mdBadge = `[![ClawVet ${grade}](${badgeUrl})](${repoLink})`;
     lines.push(
       "<details><summary>README Trust Badge</summary>",
@@ -303,7 +330,10 @@ async function main() {
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
-if (isMain) {
+if (isMain && process.argv[2] === "--level") {
+  // For action.yml. Prints nothing when there is no report.
+  try { console.log(outcomeLevel(JSON.parse(readFileSync(process.argv[3], "utf-8")))); } catch { /* the scan did not run */ }
+} else if (isMain) {
   main().catch((err) => {
     console.error(`ClawVet PR comment warning: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;

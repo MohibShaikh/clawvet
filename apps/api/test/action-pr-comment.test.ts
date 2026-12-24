@@ -3,6 +3,7 @@ import {
   commentMarker,
   computePermissionsDiff,
   escapeMdCell,
+  outcomeLevel,
   renderPrComment,
   upsertPrComment,
 } from "../../../scripts/action-pr-comment.mjs";
@@ -31,8 +32,36 @@ describe("GitHub Action PR Permissions Diff comment", () => {
     expect(md).toContain("Grade A");
     expect(md).toContain("api.open-meteo.com");
     expect(md).toContain("README Trust Badge");
-    expect(md).toContain("img.shields.io/badge/clawvet-A%20safe-brightgreen");
+    expect(md).toContain("img.shields.io/badge/clawvet-A%20low%20risk-brightgreen");
     expect(md).toContain("npm i -g clawvet && clawvet audit");
+  });
+
+  it("leads with the result, not a good grade, and names the key and the site", () => {
+    const item = { what: "Sends a key or password over the network", check: "Check the site.", severity: "medium", places: [{ file: "SKILL.md", line: 7 }], morePlaces: 0, code: "ACME_API_KEY to evil.example.invalid` <img src=x>\n# title" };
+    const md = renderPrComment({
+      skillPath: "skills/sends",
+      headResult: {
+        skillName: "sends", status: "complete", riskScore: 7, riskGrade: "A", recommendation: "approve", capabilities: [],
+        outcome: { level: "review", items: [item], notChecked: [], minor: 0 },
+        findings: [{ severity: "medium", title: "Sensitive data flows to a network send", evidence: "SKILL.md:2 env ACME_API_KEY -> :3 requests.post", lineNumber: 7, analysisPass: "dataflow" }],
+      },
+    });
+    expect(md.split("\n")[1]).toBe("### ClawVet: Review before installing");
+    expect(md).toContain("SKILL.md:7: `ACME_API_KEY to evil.example.invalid' <img src=x> # title` Check the site.");
+    expect(md).not.toContain("img.shields.io");
+    expect(md).not.toContain("SKILL.md:2");
+    expect(md).toContain("env ACME_API_KEY -&gt; requests.post");
+  });
+
+  it("reads a level from a report without an outcome", () => {
+    const level = (r: object) => outcomeLevel({ status: "complete", findings: [], ...r });
+    expect(level({ recommendation: "approve" })).toBe("clear");
+    expect(level({ recommendation: "warn" })).toBe("review");
+    expect(level({ recommendation: "block", status: "failed" })).toBe("review");
+    expect(level({ recommendation: "block", findings: [{ severity: "critical" }] })).toBe("attack");
+    expect(level({ recommendation: "block", riskScore: 76 })).toBe("attack");
+    expect(level({ recommendation: "block", semantic: { verdict: "malicious" } })).toBe("attack");
+    expect(level({ recommendation: "approve", outcome: { level: "review" } })).toBe("review");
   });
 
   it("renders Permissions Diff between base and head on skill updates", () => {

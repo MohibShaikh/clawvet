@@ -14,6 +14,8 @@
 
 Use `--ecosystem <name>` to audit one of them.
 
+The audit counts everything it checked and lists only what needs you, with up to two reasons each. `--all` prints the full report for every item, and what they can reach together. `--format json` has everything too.
+
 ## Edit guards
 
 `clawvet init` adds a guard hook to each agent it finds. The hook scans a file the agent just wrote when that file is a skill, rule, hook config or MCP config. For a skill, including a helper script inside its folder, it warns when the install gate would warn or block. Ordinary source files are ignored.
@@ -27,6 +29,10 @@ Use `--ecosystem <name>` to audit one of them.
 Codex runs a new hook only after you trust it with `/hooks`. If your Codex `config.toml` already has a `[hooks]` table, init leaves it alone and prints the block to paste, because Codex warns when one folder uses both formats. Cursor's `afterFileEdit` has no output fields, so the warning appears in Cursor's Hooks output channel. Every write keeps a timestamped `.bak` copy, a second run changes nothing, and `--dry-run` shows the plan without writing. Use `--skip-codex`, `--skip-cursor`, `--codex-hooks <path>` or `--cursor-hooks <path>` to change what it touches.
 
 On Linux and macOS, the Claude Code hooks start with `hook.sh`, a short shell script in the clawvet package. It ends the call when the edit or command names no skill, rule or agent config, and follows symlinks for the install gate. Everything else, including any call it does not recognise, goes to ClawVet in Node.
+
+## OpenClaw install gate (opt-in)
+
+`clawvet init` leaves OpenClaw alone unless you pass `--install-gate`, or an option that only configures the gate (`--strict`, `--semantic`, `--block-at`, `--openclaw-config`). A gate that is already set up is kept up to date.
 
 ## Claude Code install gate (opt-in)
 
