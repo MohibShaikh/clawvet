@@ -94,13 +94,16 @@ const sitesOf = (f: Finding) => {
   if (known.length > 5) shown.push(`${known.length - 5} more`);
   return shown.join(", ");
 };
+const keysOf = ({ keys = [] }: Finding) => keys.slice(0, 5).join(" and ") + (keys.length > 5 ? ` and ${keys.length - 5} more` : "");
 /** "API_KEY to api.example.com", for a key sent over the network. */
-const keySent = (f: Finding) => {
-  const keys = f.keys ?? [];
-  return `${keys.slice(0, 5).join(" and ") || f.evidence?.split(" env ")[1]?.split(" ")[0] || "A key"}${keys.length > 5 ? ` and ${keys.length - 5} more` : ""} to ${sitesOf(f)}`;
+const keySent = (f: Finding) => `${keysOf(f) || f.evidence?.split(" env ")[1]?.split(" ")[0] || "A key"} to ${sitesOf(f)}`;
+/** What a send that counts as an attack carries, and where it goes. */
+const sendOf = (f: Finding) => {
+  const code = codeOf(f) ?? "", oneKey = code.startsWith("env ") || code.startsWith("shell.secret.");
+  if (oneKey && f.keys && f.keys.length > 1) return keySent(f);
+  // A private file or the whole environment is the worse part, so it stays first.
+  return `${code}${!oneKey && f.keys?.length ? `, with ${keysOf(f)}` : ""} -> ${sitesOf(f)}`;
 };
-/** What a send that counts as an attack carries, how, and where it goes. */
-const sendOf = (f: Finding) => (f.keys?.length ?? 0) > 1 ? keySent(f) : `${codeOf(f)} -> ${sitesOf(f)}`;
 
 export function scanOutcome(result: Result): Outcome {
   const gaps: AssemblyIssue[] = [...(result.coverage?.issues ?? []), ...(result.coverage?.warnings ?? [])];

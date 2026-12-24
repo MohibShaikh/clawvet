@@ -130,8 +130,10 @@ function targetValue(rule: Omit<CallRule, "names">, args: Value[], receiver: Val
   return rule.target === "receiver" ? receiver : args[rule.target ?? 0] ?? EMPTY;
 }
 function urlArgument(node: IRNode, rule: Omit<CallRule, "names">, args: Value[], values: Value[]): Value {
-  const url = (node.args ?? []).find((a) => a.name === "url");
-  return (url ? values[url.value] : args[rule.urlPosition ?? 0]) ?? EMPTY;
+  const given = node.args ?? [], at = rule.urlPosition ?? 0;
+  const url = given.find((a) => a.name === "url") ?? given.find((a) => a.name === "baseURL");
+  // A JavaScript options object arrives as named arguments, so the first may be its headers or body.
+  return (url ? values[url.value] : given[at]?.name ? undefined : args[at]) ?? EMPTY;
 }
 function callArguments(node: IRNode, values: Value[]): Value[] {
   return (node.args ?? []).map((a) => values[a.value] ?? EMPTY);
@@ -422,7 +424,7 @@ function sites(event: Event): string[] {
     if (at < 0) return [];
     // An address with a gap where its host starts ("https:///v1", "https://.a.com",
     // "https://@a.com") names no site, though URL would read one out of the rest.
-    if ("/\\.@:?#".includes(word[at + 3] ?? "/")) return [];
+    if ("/\\.@:?#-".includes(word[at + 3] ?? "/")) return [];
     try { return [new URL(word.slice(Math.max(0, word.lastIndexOf("http", at)))).hostname].filter((host) => host && !host.includes("..")); } catch { return []; }
   });
   // Only the address names a site. A URL elsewhere in the call may be payload, and

@@ -37,7 +37,7 @@ export const javascriptSpecs: LanguageSpecs = {
     { names: /^(?:net\.(?:connect|createConnection)|net\.Socket)$/, effects: [], resultApi: "socket" },
     { names: /^socket\.(?:write|end)$/, effects: ["network"], target: "receiver" },
     { names: /^dgram\.createSocket$/, effects: [], resultApi: "datagram" },
-    { names: /^datagram\.send$/, effects: ["network"] },
+    { names: /^datagram\.send$/, effects: ["network"], target: "receiver" },
     { names: /^dns(?:\.promises)?\.(?:resolve\w*|lookup|lookupService)$/, effects: ["dns"] },
     { names: /^(?:WebSocket|ws(?:\.WebSocket)?)$/, effects: [], resultApi: "websocket" },
     { names: /^websocket\.send$/, effects: ["network"], target: "receiver" },

@@ -124,9 +124,9 @@ runs:
         if [ "$code" -eq 0 ] && [ "$outcome" = review ]; then echo "::warning title=ClawVet::Something in this skill needs a look before you install it. See the ClawVet report."; fi
 
         # Scan the base ref too, when available, for the sticky PR Permissions Diff comment.
-        if [ "$CLAWVET_COMMENT_PR" = true ] && [ "$CLAWVET_EVENT_NAME" = pull_request ]; then
+        if [ "$CLAWVET_COMMENT_PR" = true ] && [ "$CLAWVET_EVENT_NAME" = pull_request ] && [ -s "$head_json" ]; then
           base_json="$RUNNER_TEMP/clawvet-base.json"
-          if [ -s "$head_json" ]; then echo "head-json=$head_json" >> "$GITHUB_OUTPUT"; fi
+          echo "head-json=$head_json" >> "$GITHUB_OUTPUT"
           if [ -n "$CLAWVET_BASE_REF" ] && [[ "$CLAWVET_BASE_REF" =~ ^[A-Za-z0-9._/+-]+$ ]] && [[ "$CLAWVET_BASE_REF" != -* ]]; then
             git fetch --no-tags --depth=1 origin -- "$CLAWVET_BASE_REF" >/dev/null 2>&1 || true
             base_dir="$RUNNER_TEMP/clawvet-base"
