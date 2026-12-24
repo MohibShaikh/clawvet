@@ -5,10 +5,9 @@ import { discoverAuditTargets, type AuditEcosystem, type AuditTarget } from "../
 import { failsAt, type FailOn } from "../local-scan.js";
 import {
   printMachinePermissionsSummary,
-  scanAuditTarget,
   summarizeAuditPermissions,
-  type AuditScanEntry,
 } from "../audit-scanners.js";
+import { scanAuditTargets } from "../audit-pool.js";
 import { printAuditReport } from "../output/audit-report.js";
 import { printScanResult } from "../output/terminal.js";
 
@@ -61,16 +60,14 @@ export async function auditCommand(options: AuditOptions = {}): Promise<void> {
     });
   }
 
-  const skills: AuditScanEntry[] = [];
+  const skills = await scanAuditTargets(targets);
 
   let totalScanned = 0;
   let totalThreats = 0;
   let incomplete = 0;
   const grades: Record<string, number> = { A: 0, B: 0, C: 0, D: 0, F: 0 };
 
-  for (const target of targets) {
-    const entry = await scanAuditTarget(target);
-    skills.push(entry);
+  for (const entry of skills) {
     if (entry.status === "failed") incomplete++;
     totalScanned++;
     totalThreats += entry.findings.length;

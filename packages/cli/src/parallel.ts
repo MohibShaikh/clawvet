@@ -19,14 +19,18 @@ let helper: Worker | undefined;
 let last = 0;
 const waiting = new Map<number, (found: Finding[] | undefined) => void>();
 
-function start(): Worker {
+export function openWorker(name: "dataflow-worker" | "audit-worker"): Worker {
   // From source, in this repository's tests, the worker is TypeScript and needs a loader.
   const source = import.meta.url.endsWith(".ts");
-  const file = new URL(source ? "./dataflow-worker.ts" : "./dataflow-worker.js", import.meta.url);
+  const file = new URL(`./${name}.${source ? "ts" : "js"}`, import.meta.url);
   const heap = resourceLimits.maxOldGenerationSizeMb;
-  const worker = new Worker(source ? `import("tsx/esm/api").then((tsx) => { tsx.register(); return import(${JSON.stringify(file.href)}); })` : file, {
+  return new Worker(source ? `import("tsx/esm/api").then((tsx) => { tsx.register(); return import(${JSON.stringify(file.href)}); })` : file, {
     eval: source, execArgv: [], ...(heap ? { resourceLimits: { maxOldGenerationSizeMb: heap } } : {}),
   });
+}
+
+function start(): Worker {
+  const worker = openWorker("dataflow-worker");
   const stop = () => {
     if (helper !== worker) return;
     helper = undefined;
