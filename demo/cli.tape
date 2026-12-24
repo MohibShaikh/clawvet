@@ -11,7 +11,7 @@ Require clawvet
 Set Shell bash
 Set FontSize 18
 Set Width 1000
-Set Height 800
+Set Height 480
 Set Padding 16
 Set Theme "tokyonight-storm"
 Set Framerate 25
@@ -30,12 +30,12 @@ Sleep 3.5s
 
 Type "clear"
 Enter
-Type "clawvet scan ./tidy-notes"
+Type "clawvet ./tidy-notes"
 Enter
 Sleep 3s
 
 Type "clear"
 Enter
-Type "clawvet scan ./free-helper"
+Type "clawvet ./free-helper"
 Enter
 Sleep 6s

@@ -74,6 +74,15 @@ export const plain = (text: string, max: number) => {
 
 type Result = ScanResult & { coverage?: AssemblyResult["coverage"]; semantic?: { verdict?: string; why?: string } };
 
+// Dataflow writes "file:4 os.dup2" or "file:4 env KEY -> :9 fetch", counting lines
+// from the start of a code block. The places next to it have the real lines.
+const codeOf = (f: Finding) => {
+  if (f.analysisPass !== "dataflow" || !f.evidence) return f.evidence;
+  const isLine = (word: string) => { const at = word.lastIndexOf(":"); return at >= 0 && Number(word.slice(at + 1)) > 0; };
+  const words = f.evidence.split(" "), start = words.findIndex(isLine);
+  return words.slice(start + 1).filter((word, i, rest) => !(rest[i - 1] === "->" && isLine(word))).join(" ");
+};
+
 export function scanOutcome(result: Result): Outcome {
   const gaps: AssemblyIssue[] = [...(result.coverage?.issues ?? []), ...(result.coverage?.warnings ?? [])];
   const files = result.coverage?.files ?? [];
@@ -99,7 +108,7 @@ export function scanOutcome(result: Result): Outcome {
   let attack = false, minor = 0;
   for (const f of result.findings) {
     if (f.disqualifying || f.severity === "critical") attack = true;
-    if (f.disqualifying || RANK[f.severity] <= RANK.high) item(plainTitle(f.title), CHECKS[f.category] ?? "Read the lines it points to.", f.disqualifying ? "critical" : f.severity, place(f), f.evidence);
+    if (f.disqualifying || RANK[f.severity] <= RANK.high) item(plainTitle(f.title), CHECKS[f.category] ?? "Read the lines it points to.", f.disqualifying ? "critical" : f.severity, place(f), codeOf(f));
     else minor++;
   }
   const unread = new Map<string, Outcome["notChecked"][number]>();

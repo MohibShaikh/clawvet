@@ -11,6 +11,8 @@ It works with OpenClaw, Claude Code, Codex, Cursor, Windsurf and Gemini CLI. It'
 
 **[Try it in your browser](https://clawvet.vercel.app/)**
 
+![ClawVet demo](https://raw.githubusercontent.com/MohibShaikh/clawvet/master/clawvet-demo.gif)
+
 ## Use it
 
 ```bash

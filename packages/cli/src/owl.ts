@@ -22,7 +22,7 @@ const COLORS: Record<string, [number, number, number]> = {
 };
 
 const STARTERS: [string, string][] = [
-  ["clawvet scan <skill>", "check one skill"],
+  ["clawvet <skill>     ", "check one skill"],
   ["clawvet audit", "check everything you have"],
   ["clawvet init", "check new skills automatically"],
   ["clawvet --help", "all commands"],
