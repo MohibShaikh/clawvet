@@ -25,7 +25,7 @@ inputs:
     required: false
     default: "false"
   comment-pr:
-    description: "Post or update a sticky PR comment showing Grade, Permissions Diff, findings, and README trust badge (needs pull-requests: write)"
+    description: "Post or update a sticky PR comment showing the result, what to look at, the permissions diff and the findings (needs pull-requests: write)"
     required: false
     default: "false"
   github-token:

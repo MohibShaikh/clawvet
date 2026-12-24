@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
 
 **ClawVet is a checker first**
 
@@ -42,8 +42,10 @@
   does nothing now, and scripts that pass it keep working.
 - Reports use plain words, such as "Reads your SSH or private keys". JSON
   findings, SARIF and ignore files keep the old titles.
-- The grade and score show only with `--all`. JSON, badges and pull request
-  comments still have them.
+- The grade and score show only with `--all`. JSON and badges still have them.
+- The pull request comment starts with the result, and names each key a skill
+  sends and the site it goes to. The grade moved to the end, and the README badge
+  is offered only when nothing was found.
 - `clawvet --help` starts with the three commands most people need. The README
   is a quarter of its old length, and the rest moved to `docs/`.
 - Apps can use ClawVet directly. `createChecker()` from the `clawvet` package
@@ -104,6 +106,8 @@
   jsdelivr or unpkg, and the Hugging Face CLI installer are treated like other
   official sources.
 - `--strict` still blocks what ClawVet cannot resolve.
+
+clawvet-guard moves to 1.0.13.
 
 ## 0.30.3
 

@@ -23,7 +23,7 @@ const GRADE_LABELS = {
   F: "dangerous",
 };
 
-const OUTCOME_LABELS = { attack: "signs of an attack", review: "review before installing", clear: "nothing found" };
+const OUTCOME_LABELS = { attack: "Signs of an attack", review: "Review before installing", clear: "Nothing found" };
 
 const KIND_LABELS = {
   network: "Network",
@@ -50,6 +50,9 @@ export function escapeMdCell(value) {
     .replace(/\]/g, "\\]")
     .trim();
 }
+
+/** A code span: only a backtick can end one, and only a newline can leave it. */
+const codeSpan = (value) => `\`${String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/`/g, "'").trim()}\``;
 
 export function commentMarker(skillPath) {
   const safe = String(skillPath || ".").replace(/-->/g, "").replace(/[\r\n]/g, "");
@@ -106,7 +109,7 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
   // Reports from before `outcome` existed only have the gate's recommendation.
   const level = headResult.outcome?.level ?? ({ block: "attack", warn: "review", approve: "clear" }[headResult.recommendation] ?? "review");
   const at = (entry) => (entry.places ?? []).map((p) => `${p.file}${p.line ? `:${p.line}` : ""}`).join(", ");
-  const reasons = (headResult.outcome?.items ?? []).slice(0, 6).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}. ${escapeMdCell(item.check)}`);
+  const reasons = (headResult.outcome?.items ?? []).slice(0, 6).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}${item.code ? `: ${codeSpan(item.code)}` : "."} ${escapeMdCell(item.check)}`);
   const label = GRADE_LABELS[grade] || "review";
   const color = GRADE_COLORS[grade] || "lightgrey";
   const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${encodeURIComponent(label)}-${color}`;
@@ -115,9 +118,9 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
 
   const lines = [
     marker,
-    `### ClawVet Security Report: \`${name}\``,
+    `### ClawVet: ${OUTCOME_LABELS[level] ?? OUTCOME_LABELS.review}`,
     "",
-    `[![ClawVet ${grade}](${badgeUrl})](${repoLink}) &nbsp; **Grade ${grade}** (risk **${score}/100**) &nbsp;|&nbsp; Result: **${OUTCOME_LABELS[level] ?? OUTCOME_LABELS.review}**`,
+    `Skill: \`${name}\``,
     "",
     ...(reasons.length ? [...reasons.map((reason) => `- ${reason}`), ""] : []),
     ...(level === "clear" ? ["ClawVet found nothing to flag. That is not proof the skill is safe.", ""] : []),
@@ -179,7 +182,9 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
       const sev = escapeMdCell(String(f.severity || "info").toUpperCase());
       const title = escapeMdCell(f.title || f.category || "Finding");
       const loc = locateFinding(f, files) || "-";
-      const ev = f.evidence ? `\`${escapeMdCell(String(f.evidence).slice(0, 72))}\`` : "-";
+      // Dataflow evidence counts lines from the start of a code block. The location column has the real line.
+      const seen = f.analysisPass === "dataflow" ? String(f.evidence ?? "").replace(/^\S*:\d+ /, "").replace(/ -> :\d+ /, " -> ") : String(f.evidence ?? "");
+      const ev = seen ? `\`${escapeMdCell(seen.slice(0, 72))}\`` : "-";
       lines.push(`| **${sev}** | ${title} | ${loc} | ${ev} |`);
     }
     if (findings.length > 10) {
@@ -189,8 +194,10 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
   } else {
     lines.push("#### Findings", "", "No security findings detected.", "");
   }
+  // The grade only adds up findings, so it can be an A next to a bad result.
+  lines.push(`Grade ${grade}, risk ${score}/100. The grade adds up the findings. Go by the result at the top.`, "");
 
-  if (headResult.status !== "failed") {
+  if (level === "clear" && headResult.status !== "failed") {
     const mdBadge = `[![ClawVet ${grade}](${badgeUrl})](${repoLink})`;
     lines.push(
       "<details><summary>README Trust Badge</summary>",

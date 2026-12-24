@@ -35,6 +35,23 @@ describe("GitHub Action PR Permissions Diff comment", () => {
     expect(md).toContain("npm i -g clawvet && clawvet audit");
   });
 
+  it("leads with the result, not a good grade, and names the key and the site", () => {
+    const item = { what: "Sends a key or password over the network", check: "Check the site.", severity: "medium", places: [{ file: "SKILL.md", line: 7 }], morePlaces: 0, code: "ACME_API_KEY to evil.example.invalid` <img src=x>\n# title" };
+    const md = renderPrComment({
+      skillPath: "skills/sends",
+      headResult: {
+        skillName: "sends", status: "complete", riskScore: 7, riskGrade: "A", recommendation: "approve", capabilities: [],
+        outcome: { level: "review", items: [item], notChecked: [], minor: 0 },
+        findings: [{ severity: "medium", title: "Sensitive data flows to a network send", evidence: "SKILL.md:2 env ACME_API_KEY -> :3 requests.post", lineNumber: 7, analysisPass: "dataflow" }],
+      },
+    });
+    expect(md.split("\n")[1]).toBe("### ClawVet: Review before installing");
+    expect(md).toContain("SKILL.md:7: `ACME_API_KEY to evil.example.invalid' <img src=x> # title` Check the site.");
+    expect(md).not.toContain("img.shields.io");
+    expect(md).not.toContain("SKILL.md:2");
+    expect(md).toContain("env ACME_API_KEY -&gt; requests.post");
+  });
+
   it("renders Permissions Diff between base and head on skill updates", () => {
     const baseResult = {
       skillName: "notes-sync",

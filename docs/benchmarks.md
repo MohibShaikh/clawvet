@@ -2,7 +2,7 @@
 
 All untrusted skill evaluations run inside the no-network Docker sandbox ([benchmarks/capability-diff/sandbox.sh](../benchmarks/capability-diff/sandbox.sh)).
 
-## Skills from sources we did not tune on (unreleased)
+## Skills from sources we did not tune on (`0.31.0`)
 
 Measured on 2026-12-23. We wrote the scoring rules down before the first run and did not open the missed cases.
 

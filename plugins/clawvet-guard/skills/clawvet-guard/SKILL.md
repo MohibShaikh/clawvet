@@ -1,6 +1,6 @@
 ---
 name: clawvet-guard
-version: 1.0.12
+version: 1.0.13
 description: Scan a third-party agent skill with ClawVet and act on its result before installing, enabling, or running it. Use when the user asks to scan, vet, or check a skill they did not write, or whether a skill from ClawHub or another untrusted source is safe to install.
 author: MohibShaikh
 license: MIT

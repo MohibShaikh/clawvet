@@ -10,7 +10,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v4
-  - uses: MohibShaikh/clawvet@v0.30.3
+  - uses: MohibShaikh/clawvet@v0.31.0
     with:
       path: skills/my-skill
       comment-pr: true
@@ -22,7 +22,7 @@ Pre-commit, in `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/MohibShaikh/clawvet
-    rev: v0.30.3
+    rev: v0.31.0
     hooks:
       - id: clawvet
         # args: [--fail-on, high]   # default is --fail-on attack
@@ -35,7 +35,7 @@ If your repository holds many skills, run `clawvet audit --dir skills --format j
 ## Pin the version
 
 A tag can be moved, a commit SHA cannot. To pin both, use the full SHA the tag
-points at (`git ls-remote https://github.com/MohibShaikh/clawvet v0.30.3`) as
+points at (`git ls-remote https://github.com/MohibShaikh/clawvet v0.31.0`) as
 `rev` for pre-commit and after the `@` for the Action, and keep the tag in a
 comment. `pre-commit autoupdate --freeze` writes the SHA for you. The Action
 checks the npm registry signatures and provenance of the `clawvet` package it
