@@ -15,6 +15,7 @@ const unquote = (text: string) => text.slice(1, -1).replace(/\\(?:u\{([\da-f]+)\
 const keyName = (node: Node) => node.type === "string" ? unquote(node.text) : node.text;
 const moduleName = (name: string) => name.replace(/^node:/, "").replaceAll("/promises", ".promises");
 
+const CHMODS = ["chmod", "chmodSync", "lchmod", "lchmodSync", "fchmod", "fchmodSync"];
 class Lowerer {
   constructor(private readonly budget = new DataflowBudget(Infinity), private readonly state: DataflowState = { incomplete: false }) {}
   readonly module: IRFunction = { name: "<module>", parameters: [], nodes: [], returns: [] };
@@ -353,7 +354,11 @@ class Lowerer {
     switch (node.type) {
       case "identifier": case "shorthand_property_identifier": return this.lookup(node);
       case "string": return this.add(node, "literal", [], { text: unquote(node.text) });
-      case "number": case "true": case "false": case "null": case "undefined": return this.add(node, "literal", [], { text: node.text });
+      case "number":
+        // fs.chmod(path, 416) is 0o640, but the text "416" would be read as octal.
+        if (!node.text.startsWith("0") && node.parent?.type === "arguments" && CHMODS.some((end) => node.parent!.parent?.childForFieldName("function")?.text.endsWith(end)) && Number.isInteger(Number(node.text))) return this.add(node, "literal", [], { text: `0o${Number(node.text).toString(8)}` });
+        return this.add(node, "literal", [], { text: node.text });
+      case "true": case "false": case "null": case "undefined": return this.add(node, "literal", [], { text: node.text });
       case "member_expression": {
         const object = field(node, "object"), property = field(node, "property");
         return object && property ? this.property(node, this.expr(object), property.text) : this.add(node, "merge");

@@ -78,7 +78,7 @@ The skill chooses its name, its file names and its `code`. ClawVet removes contr
 
 ## Checking again
 
-Call `check` as often as you like. The checker remembers each result. When you ask again it reads the skill's files, compares their contents with last time, and scans only if something changed. It ignores timestamps, because a skill's own code can set those. Results stay in memory and are gone when you close the checker, so nothing on disk can be edited to hide a bad skill.
+Call `check` as often as you like. The checker remembers each result. When you ask again it reads the skill's files, compares their contents with last time, and scans only if something changed. It ignores timestamps, because a skill's own code can set those. Results stay in memory and are gone when you close the checker, so nothing on disk can be edited to hide a bad skill. Check a folder that only your app can write to: if someone can swap files while a check runs, the result may be for the other files.
 
 It scans every time when a skill has more than 20,000 files or 256 MB to compare.
 

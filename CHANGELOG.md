@@ -61,7 +61,8 @@
 - A folder of skills is checked on several CPU cores at once, with the same results.
 - A skill padded with the same word thousands of times, such as "curl curl curl",
   no longer holds up a scan. One such file took 42 seconds and now takes 2.3. A
-  command too long to follow is reported, and the install gate stops it.
+  command too long to follow is reported, and the install gate stops it. A shell
+  variable that doubles itself on every line is cut off too.
 - The first check of a large skill is faster in an app. The 30 slowest published
   skills took 39 seconds together, down from 53, with the same findings.
 - Badges for grades A and B say "low risk" instead of "safe".

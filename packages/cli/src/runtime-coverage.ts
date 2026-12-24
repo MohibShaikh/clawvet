@@ -845,6 +845,8 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
       const assignment = /^\$[\w:{}]+=/.test(token.value) || tokens[i + 1]?.value.startsWith("=");
       const script = tokens[i + 1] && !tokens[i + 1].dynamic && /\.(?:py|js|mjs|cjs|ts|sh|rb|pl)$/.test(tokens[i + 1].value);
       const execVar = commandPosition && token.dynamic && !assignment && !lenient ? shellVarName(token.value) : undefined;
+      // `target=/usr/bin/true` after the download: the name no longer means the file.
+      if (commandPosition && downloadedVars.size && token.value.includes("=")) downloadedVars.delete(token.value.slice(0, token.value.indexOf("=")));
       if (execVar && downloadedVars.has(execVar)) {
         add(lineNumber, "download-executed");
       } else if (commandPosition && token.dynamic && /^\$\w+$/.test(token.value) && script) {
@@ -926,7 +928,11 @@ export function inspectRuntimeCoverage(content: string, markdown = false, depth 
           add(lineNumber, "remote-module");
         }
       }
-      if (hasNetworkDownload && NATIVE_LOADERS.some((loader) => text.includes(loader))) {
+      // A library loaded by a name that is written nowhere else, such as "libc.so.6", is not the download.
+      if (hasNetworkDownload && NATIVE_LOADERS.some((loader) => {
+        const at = text.indexOf(loader), name = at < 0 ? undefined : literalAt(text, at + loader.length)?.value;
+        return at >= 0 && (!name || content.indexOf(name) !== content.lastIndexOf(name));
+      })) {
         add(lineNumber, "download-executed");
       }
       const processCalls = [...text.matchAll(PROCESS_CALLS)];

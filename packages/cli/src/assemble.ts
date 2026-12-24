@@ -163,8 +163,8 @@ function references(text: string): { all: string[]; markdownLinks: Set<string>; 
 // Languages of an app, in a code block that shows what to write in the user's project.
 const APP_FENCES = new Set(["js", "jsx", "javascript", "ts", "tsx", "typescript", "vue", "svelte", "css", "scss", "sass", "less"]);
 const RUNS_TS = new Set(["bun", "deno", "tsx", "ts"]);
-/** Whether a page runs code with a runtime that finds "../x" without its extension. Node does not. */
-const runsBareImports = (text: string) => text.split("\n").some((line) => says(line, RUNS_TS) && says(line, TOLD_TO_RUN));
+/** Whether a page runs code with a runtime that finds "../x" without its extension. Node only does when the file has none, so a page that feeds it the example counts too. */
+const runsBareImports = (text: string) => text.split("\n").some((line) => line.includes("--input-type") || says(line, RUNS_TS) && says(line, TOLD_TO_RUN));
 /**
  * Whether a Markdown page names `ref` only in `import x from "../x"` of example
  * app code, where it is a file of the project being written. Without an extension

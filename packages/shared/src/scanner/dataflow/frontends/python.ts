@@ -254,13 +254,19 @@ class Lowerer {
       case "unary_operator": {
         const op = field(node, "operator")?.text;
         const operand = field(node, "argument");
-        if (op === "~") return this.add(node, "merge");
-        return operand ? this.expr(operand) : this.add(node, "merge");
+        const value = operand ? this.expr(operand) : this.add(node, "merge");
+        return op === "~" ? this.add(node, "merge") : value;
       }
       case "binary_operator": {
         const left = field(node, "left"), right = field(node, "right");
         const op = field(node, "operator")?.text;
-        if (op === "&") return left ? this.expr(left) : this.add(node, "merge");
+        if (op === "&") {
+          const value = left ? this.expr(left) : this.add(node, "merge");
+          if (right) this.expr(right);
+          // A mask takes bits away, so the number written on the left is not the result.
+          if (left?.type !== "integer" && right?.type !== "unary_operator") return value;
+          return left?.type === "integer" && right?.type === "integer" ? this.add(node, "literal", [], { text: String(Number(left.text) & Number(right.text)) }) : this.add(node, "merge");
+        }
         return this.add(node, op === "^" ? "xor" : op === "+" || op === "/" ? "concat" : "merge", [left && this.expr(left), right && this.expr(right)].filter((id): id is number => typeof id === "number"), { text: op === "/" ? "/" : "" });
       }
       case "list_comprehension": case "set_comprehension": case "dictionary_comprehension": case "generator_expression": {

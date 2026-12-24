@@ -16,6 +16,8 @@ interface Summary { result: Value; events: Event[]; mutates: Value[]; parameters
 type Summaries = Pick<Map<string, Summary>, "get">;
 type Globals = Pick<Map<string, Value>, "get">;
 const EMPTIES = [".writeFile", ".writeFileSync", ".write_text", ".write_bytes"];
+/** Flags of writeFile that keep what is there. */
+const APPENDS = new Set(["a", "a+", "ax", "ax+", "xa", "xa+", "as", "as+", "sa", "sa+"]);
 const ERASERS = [".remove", ".unlink", ".unlinkSync", ".rm", ".rmSync", ".rmtree", ".truncate", ".truncateSync"];
 const EMPTY: Value = { traces: [], flags: [], strings: [] };
 const EMPTY_STRING_VAL: Value = { traces: [], flags: [], strings: [""] };
@@ -357,7 +359,10 @@ function collectEvents(fn: IRFunction, values: Value[], specs: LanguageSpecs, su
     if (rule.effects.includes("encrypt")) add("encrypt", values[node.id]);
     if (rule.effects.includes("write")) {
       // A whole-file write of a literal "", or `file.write("")` on a handle opened with `"w"`.
-      const literalEmpty = (node.args ?? []).some((a) => fn.nodes[a.value]?.op === "literal" && (fn.nodes[a.value].text ?? "") === "");
+      const given = node.args ?? [], first = name.includes(".writeFile") ? 1 : 0;
+      const written = fn.nodes[(given.find((a) => a.name === "data") ?? given[first])?.value ?? -1];
+      const appends = first === 1 && (args[2]?.strings ?? []).some((flag) => APPENDS.has(flag));
+      const literalEmpty = written?.op === "literal" && (written.text ?? "") === "" && !appends;
       const whole = literalEmpty && (EMPTIES.some((end) => name.endsWith(end)) || (name === "file.write" && !!receiver.truncates));
       add("write", all, target, whole ? { empties: true } : {});
     }

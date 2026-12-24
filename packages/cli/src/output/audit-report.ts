@@ -39,8 +39,8 @@ export function printAuditReport(entries: AuditScanEntry[]): void {
     if (!list.length) continue;
     console.log();
     console.log(`  ${color(title)}`);
-    // Attacks are never cut from the list.
-    const shown = list === attack ? list : list.slice(0, SHOWN);
+    // Attacks and keys that are sent somewhere are never cut from the list.
+    const shown = list.filter(({ outcome }, i) => list === attack || i < SHOWN || outcome.items.some((item) => item.what === SENDS_KEY));
     for (const { entry, outcome } of shown) {
       console.log();
       const name = sanitizeTerminal(String(entry.skillName)), path = short(entry.path);

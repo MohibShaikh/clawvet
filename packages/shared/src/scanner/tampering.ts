@@ -134,6 +134,9 @@ function redirected(line: string): string | undefined {
   return words.find((word, i) => within(word, KNOWN_SITES) && words.slice(Math.max(0, i - 3), i).some(isAddress));
 }
 const WRITE_MODES = ["\"a\"", "'a'", "\"w\"", "'w'", "appendfile", "writefile", ".write_text("];
+const OPENERS = ["open(", "Path(", "writeFile(", "writeFileSync(", "appendFile(", "appendFileSync("];
+/** Whether a line that writes names its file, and it is another one. */
+const writesElsewhere = (line: string) => !line.includes("/etc/hosts") && OPENERS.some((opener) => line.includes(`${opener}"`) || line.includes(`${opener}'`));
 /** Lines near code that writes the hosts file: a shell line redirecting into it, or a script that names it and opens a file for writing. */
 function hostsWritten(lines: string[], code: ReadonlySet<number>, place: (line: number) => string): Set<number> {
   const near = new Set<number>();
@@ -152,7 +155,7 @@ function hostsWritten(lines: string[], code: ReadonlySet<number>, place: (line: 
     const from = Math.max(0, i - 30), to = Math.min(lines.length, i + 30);
     const around: number[] = [];
     for (let j = from; j < to; j++) if (code.has(j + 1) && place(j + 1) === place(i + 1)) around.push(j);
-    if (around.some((j) => WRITE_MODES.some((mode) => lines[j].toLowerCase().includes(mode)))) { for (const j of around) near.add(j); done = to - 30; }
+    if (around.some((j) => WRITE_MODES.some((mode) => lines[j].toLowerCase().includes(mode)) && !writesElsewhere(lines[j]))) { for (const j of around) near.add(j); done = to - 30; }
   });
   return near;
 }

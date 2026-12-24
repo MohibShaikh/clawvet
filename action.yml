@@ -97,7 +97,7 @@ runs:
         resume="$(node -p 'require("crypto").randomUUID()')"
         echo "::stop-commands::$resume"
         # One scan decides: its exit code, the outcome and the PR comment agree.
-        head_json="$RUNNER_TEMP/clawvet-head.json"
+        head_json="$(mktemp -d "$RUNNER_TEMP/clawvet-XXXXXX")/head.json"
         node "$cli" scan --fail-on "$CLAWVET_FAIL_ON" --format json -- "$CLAWVET_INPUT_PATH" > "$head_json"
         code=$?
         shown=0

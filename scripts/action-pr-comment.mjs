@@ -15,6 +15,9 @@ const GRADE_COLORS = {
   F: "red",
 };
 
+// As in packages/cli/src/outcome.ts. Always shown: which key goes where is what decides a send.
+const SENDS_KEY = "Sends a key or password over the network";
+
 const GRADE_LABELS = {
   A: "low risk",
   B: "low risk",
@@ -119,7 +122,7 @@ export function renderPrComment({ skillPath, headResult, baseResult = null, base
   const score = Math.round(Number(headResult.riskScore ?? 0));
   const level = outcomeLevel(headResult);
   const at = (entry) => (entry.places ?? []).map((p) => `${p.file}${p.line ? `:${p.line}` : ""}`).join(", ");
-  const reasons = (headResult.outcome?.items ?? []).slice(0, 6).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}${item.code ? `: ${codeSpan(item.code)}` : "."} ${escapeMdCell(item.check)}`);
+  const reasons = (headResult.outcome?.items ?? []).filter((item, i) => i < 6 || item.what === SENDS_KEY).map((item) => `**${escapeMdCell(item.what)}** ${escapeMdCell(at(item))}${item.code ? `: ${codeSpan(item.code)}` : "."} ${escapeMdCell(item.check)}`);
   const label = GRADE_LABELS[grade] || "review";
   const color = GRADE_COLORS[grade] || "lightgrey";
   const badgeUrl = `https://img.shields.io/badge/clawvet-${grade}%20${encodeURIComponent(label)}-${color}`;

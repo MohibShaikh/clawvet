@@ -24,9 +24,13 @@ function renderResolved(w: Word, vars: ReadonlyMap<string, string>): string {
         out += known !== undefined ? known : `$${p.var}`;
       }
     } else out += DYNAMIC;
+    // `x=$x$x` doubles each time. No path is this long, so nothing here needs the rest.
+    if (out.length > MAX_WORD) return DYNAMIC;
   }
   return out;
 }
+/** The longest path Linux takes. */
+const MAX_WORD = 4096;
 
 const HOME_OR_ROOT = new Set(["~", "/", "~/*", "/*", "~/.*", "/.*"]);
 const SENDERS = new Set(["curl", "wget", "nc", "ncat", "netcat", "socat", "http", "https", "httpie", "telnet"]);
@@ -215,6 +219,8 @@ export function shellRuleFindings(source: SourceFile): Finding[] {
     const key = opensKey(command, r), record = erasesRecord(command, r);
     if (key) out.push(tampering(source, line, KEY_OPENED, key));
     if (record) out.push(tampering(source, line, RECORD_ERASED, record));
+    // `TARGET=/ true` sets it for that one command. A `local` one is kept, because the function that set it uses it.
+    if (command.name && !command.declaration) continue;
     for (const a of command.assignments) {
       const val = r(a.value);
       if (val && !val.includes(DYNAMIC)) vars.set(a.name, val);
