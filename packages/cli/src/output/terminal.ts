@@ -84,7 +84,7 @@ export function printScanResult(result: ScanResult & { coverage?: AssemblyResult
   if (outcome.items.length) console.log();
 
   if (outcome.notChecked.length) {
-    console.log("  ClawVet could not check these, so read them yourself:");
+    console.log("  Worth a look, because ClawVet could not follow them:");
     const shown = options.all ? outcome.notChecked : outcome.notChecked.slice(0, NOT_CHECKED);
     for (const gap of shown) console.log(`    - ${gap.why}  ${chalk.dim(places(gap))}`);
     if (outcome.notChecked.length > shown.length) console.log(chalk.dim(`    and ${outcome.notChecked.length - shown.length} more`));
