@@ -48,8 +48,8 @@ function draw(file, panels, rows) {
 
 // Malicious and safe skills stopped, in %, sorted by the gap between the two.
 draw("scanners", [
-  { title: "Bad skills stopped", hint: "longer is better", hintX: 141, px: 3, label: percent },
-  { title: "Safe skills stopped", hint: "shorter is better", hintX: 148, px: 3, label: percent },
+  { title: "Malicious skills stopped", hint: "longer is better", hintX: 185, px: 3, label: percent },
+  { title: "False positives", hint: "shorter is better", hintX: 119, px: 3, label: percent },
 ], [
   ["SkillScan-Security", 76.8, 78.5],
   ["ClawVet", 54.7, 11.6],
@@ -78,8 +78,8 @@ draw("speed", [
 
 // The same, with each scanner's AI mode on and the same model, on 200 of the skills.
 draw("scanners-ai", [
-  { title: "Bad skills stopped", hint: "longer is better", hintX: 141, px: 2.6, label: percent0 },
-  { title: "Safe skills stopped", hint: "shorter is better", hintX: 148, px: 2.6, label: percent0 },
+  { title: "Malicious skills stopped", hint: "longer is better", hintX: 185, px: 2.6, label: percent0 },
+  { title: "False positives", hint: "shorter is better", hintX: 119, px: 2.6, label: percent0 },
 ], [
   ["ClawVet", 95, 14],
   ["NVIDIA SkillSpector", 83, 15],

@@ -56,11 +56,11 @@ Add `--semantic` to have an AI model read the skill too, with your own key. In a
 
 ## Compared with other scanners
 
-**Offline, without AI.** The same 622 malicious and 1,066 safe skills for every scanner:
+**Offline, without AI.** The same 622 malicious and 1,066 safe skills for every scanner. A false positive is a safe skill that got stopped:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/MohibShaikh/clawvet/master/docs/scanners-dark.svg">
-  <img src="https://raw.githubusercontent.com/MohibShaikh/clawvet/master/docs/scanners-light.svg" alt="Bad skills stopped, then safe skills stopped. ClawVet 54.7% and 11.6%. Cisco Skill Scanner 35.0% and 4.8%. NVIDIA SkillSpector 45.6% and 16.4%. SkillGuard 39.9% and 17.7%. yimiller/skillscan 30.5% and 14.8%. skill-security-scan 50.8% and 39.8%. SkillFortify 47.3% and 45.3%. SkillScan-Security 76.8% and 78.5%." width="760">
+  <img src="https://raw.githubusercontent.com/MohibShaikh/clawvet/master/docs/scanners-light.svg" alt="Malicious skills stopped, then false positives (safe skills stopped). ClawVet 54.7% and 11.6%. Cisco Skill Scanner 35.0% and 4.8%. NVIDIA SkillSpector 45.6% and 16.4%. SkillGuard 39.9% and 17.7%. yimiller/skillscan 30.5% and 14.8%. skill-security-scan 50.8% and 39.8%. SkillFortify 47.3% and 45.3%. SkillScan-Security 76.8% and 78.5%." width="760">
 </picture>
 
 The order is by the gap between the two bars. "Stopped" means the scanner blocked the skill or asked about it, which for ClawVet is its install gate. The report you get from `clawvet ./my-skill` lists more to read, on safe skills too.
@@ -69,7 +69,7 @@ The order is by the gap between the two bars. "Stopped" means the scanner blocke
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/MohibShaikh/clawvet/master/docs/scanners-ai-dark.svg">
-  <img src="https://raw.githubusercontent.com/MohibShaikh/clawvet/master/docs/scanners-ai-light.svg" alt="With AI, bad skills stopped, then safe skills stopped. ClawVet 95% and 14%. NVIDIA SkillSpector 83% and 15%. Cisco Skill Scanner 63% and 4%." width="760">
+  <img src="https://raw.githubusercontent.com/MohibShaikh/clawvet/master/docs/scanners-ai-light.svg" alt="With AI, malicious skills stopped, then false positives (safe skills stopped). ClawVet 95% and 14%. NVIDIA SkillSpector 83% and 15%. Cisco Skill Scanner 63% and 4%." width="760">
 </picture>
 
 SkillSpector is counted here when it reports a serious finding. Its own verdict is stricter and stops 93% and 30%.
