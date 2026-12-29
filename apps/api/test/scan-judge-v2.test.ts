@@ -62,9 +62,13 @@ async function scanJson(dir: string) {
 describe("scan --semantic with judge v2", () => {
   it("lets the judge clear a missing script, but the scan still fails as incomplete", async () => {
     reply = benign("bash scripts/setup.sh");
-    const { report, code } = await scanJson(skill("```bash\nbash scripts/setup.sh\n```\n"));
+    const dir = skill("```bash\nbash scripts/setup.sh\n```\n");
+    const { report, code } = await scanJson(dir);
     expect(report).toMatchObject({ status: "failed", recommendation: "approve", semantic: { verdict: "benign" } });
     expect(code).toBe(1);
+    // The gate installs it, so that is what the scan predicts.
+    expect((await evaluateSkill(dir, { semantic: semanticGate({}) })).response.decision).toBe("allow");
+    expect(report.prediction).toBe("clean");
   });
 
   it("blocks on a grounded malicious verdict", async () => {

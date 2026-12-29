@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import { prepareShellFacts, scanSkill } from "@clawvet/shared";
 import type { ScanResult } from "@clawvet/shared";
 import { assembleSkill, assembleWithFacts, coverageReason, coverageWarning, type AssemblyResult } from "./assemble.js";
-import { decide } from "./decide.js";
+import { decide, type Action } from "./decide.js";
 import { scanOutcome } from "./outcome.js";
 import { applyProfile, missingScriptsAsFiles, withDataflowGap, type Profile } from "./policy.js";
 
@@ -32,6 +32,14 @@ export function applyCoverage(result: ScanResult, assembly: AssemblyResult, prof
     return { ...result, status, recommendation: "warn", summary: coverageWarning(ask), coverage: assembly.coverage };
   }
   return { ...result, status, coverage: assembly.coverage };
+}
+
+/**
+ * What the install gate would do. It takes the gaps before applyCoverage reports
+ * a missing script more strictly than the gate treats it.
+ */
+export function gateAction(result: ScanResult, assembly: AssemblyResult, profile: Profile = "default"): Action {
+  return decide({ result, coverage: applyProfile(withDataflowGap(result.findings, assembly).coverage, profile) }).action;
 }
 
 export async function scanLocalSkill(

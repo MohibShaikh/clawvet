@@ -103,7 +103,7 @@
       ]
     },
     "prediction": {
-      "description": "The install gate's decision as a label: block is malicious, warn is suspicious, allow is clean. Added in 0.20.0.",
+      "description": "The install gate's decision as a label: block is malicious, warn is suspicious, allow is clean. It can be clean when status is failed, because a scan also reports a missing script that the gate lets through. Added in 0.20.0.",
       "enum": [
         "clean",
         "suspicious",
