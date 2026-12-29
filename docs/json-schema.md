@@ -75,7 +75,7 @@ Incomplete inspection never has a `clean` verdict. A block that comes only from 
 
 `prediction` is the same decision `clawvet gate` makes, as a label: `malicious` when the gate blocks, `suspicious` when it asks, `clean` when it allows. With `--strict` it follows `clawvet gate --strict`.
 
-Do not work it out from `recommendation` and `status`, which can be stricter. A scan tells the author about a script the skill names and does not ship. The gate lets that skill in if nothing in it downloads anything that could be the script, because then it has nothing to run. Such a skill has `status: "failed"`, `recommendation: "warn"`, `verdict: "suspicious"` and `prediction: "clean"`. Before 0.31.1 its `prediction` was `suspicious`.
+Do not work it out from `recommendation` and `status`, which can be stricter. A scan tells the author about a script the skill names and does not ship. The gate lets that skill in if nothing in it downloads anything that could be the script, because then it has nothing to run. By default such a skill has `status: "failed"`, `recommendation: "warn"`, `verdict: "suspicious"` and `prediction: "clean"`. With `--strict` the gate blocks it, so `recommendation` is `block` and `prediction` is `malicious`. Before 0.31.1 its `prediction` was `suspicious`.
 
 The other difference from `verdict` is a block that comes only from a coverage gap, such as downloaded code passed to `eval` or a script piped into a shell. `verdict` calls that `suspicious`, `prediction` calls it `malicious`, because the gate stops the install. Use `prediction` when the label decides what happens to the skill, as in ClawScan, which reads `prediction` before `verdict`. Use `verdict` when you want to tell what the findings show apart from what ClawVet could not read.
 
