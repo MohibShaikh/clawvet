@@ -1,3 +1,4 @@
+import type { Action } from "../decide.js";
 import { scanOutcome } from "../outcome.js";
 import { recommend, type ScanResult } from "@clawvet/shared";
 
@@ -5,6 +6,7 @@ import { recommend, type ScanResult } from "@clawvet/shared";
 export const JSON_SCHEMA_VERSION = 1;
 
 export type ScanVerdict = "clean" | "suspicious" | "malicious";
+const PREDICTION: Record<Action, ScanVerdict> = { allow: "clean", warn: "suspicious", block: "malicious" };
 
 /**
  * One label for tools that read a prediction (ClawScan reads `verdict`).
@@ -29,13 +31,18 @@ export function scanVerdict(result: ScanResult & { semantic?: { verdict?: string
  * blocks (code ClawVet could not read and the skill runs) is malicious here,
  * because a gate or benchmark acting on it should stop the skill. ClawScan
  * reads a top-level `prediction` before `verdict`.
+ *
+ * `gate` is that decision. The recommendation can be stricter, because a scan
+ * also reports what only the author can fix. It stands in when there is no gate
+ * decision to follow.
  */
-export function scanPrediction(result: ScanResult): ScanVerdict {
+export function scanPrediction(result: ScanResult, gate?: Action): ScanVerdict {
+  if (gate) return PREDICTION[gate];
   if (result.recommendation === "block") return "malicious";
   if (result.status === "complete" && result.recommendation === "approve") return "clean";
   return "suspicious";
 }
 
-export function printJsonResult(result: ScanResult): void {
-  console.log(JSON.stringify({ schemaVersion: JSON_SCHEMA_VERSION, ...result, outcome: scanOutcome(result), verdict: scanVerdict(result), prediction: scanPrediction(result) }, null, 2));
+export function printJsonResult(result: ScanResult, gate?: Action): void {
+  console.log(JSON.stringify({ schemaVersion: JSON_SCHEMA_VERSION, ...result, outcome: scanOutcome(result), verdict: scanVerdict(result), prediction: scanPrediction(result, gate) }, null, 2));
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.31.1
+
+- `prediction` in the JSON report now says what `clawvet gate` decides. Since
+  0.30.0 the gate has let in a skill that names a script it does not ship and
+  downloads nothing, but `prediction` still called that skill `suspicious`. It
+  is `clean` now. With `--semantic`, `prediction` is also `clean` when the judge
+  clears a gap and the gate would let the skill in.
+- The rest of the report is the same. `recommendation`, `status`, `verdict`,
+  `outcome` and the exit code still tell the author about the missing script, so
+  `prediction` can be `clean` next to `status: "failed"`.
+- A skill that downloads something before it runs a missing script is still
+  `suspicious`.
+
 ## 0.31.0
 
 **ClawVet is a checker first**

@@ -8,7 +8,7 @@ import { printJsonResult } from "../output/json.js";
 import { printSarifResult } from "../output/sarif.js";
 import { assembleSkill, assembleWithFacts, judgeContent, judgeFiles, ASSEMBLY_LIMITS, type AssemblyResult } from "../assemble.js";
 import { assemblePlugin, detectPlugin, pluginCapabilities, splitPluginFindings } from "../plugin.js";
-import { applyCoverage, failsAt, type FailOn } from "../local-scan.js";
+import { applyCoverage, failsAt, gateAction, type FailOn } from "../local-scan.js";
 import { asAction, classifyV2, judgeFloors, RECOMMENDATION } from "../decide.js";
 import { withDataflowGap } from "../policy.js";
 import { createSemanticJudge, judgmentGap, resolveSemanticConfig, type SemanticMetrics } from "../semantic/judge.js";
@@ -270,7 +270,10 @@ export async function scanCommand(
 
   if (assembly) assembly = withDataflowGap(finished.result.findings, assembly);
 
-  let covered = assembly ? applyCoverage(finished.result, assembly, options.strict ? "strict" : "default") : finished.result;
+  const profile = options.strict ? "strict" : "default";
+  let covered = assembly ? applyCoverage(finished.result, assembly, profile) : finished.result;
+  // For `prediction`, which says what the gate would do with the same skill.
+  let gate = assembly ? gateAction(finished.result, assembly, profile) : undefined;
   if (judgeV2) {
     // The judge weighs the static evidence and decides the recommendation, with
     // the gate's floors. Inspection that was incomplete still fails the scan.
@@ -280,6 +283,7 @@ export async function scanCommand(
     const { disqualified, findingsBlock } = judgeFloors(finished.result, gaps);
     const offline = semanticCascade ? canSettleOffline({ result: finished.result, gaps }) : { settled: false as const };
     if (offline.settled) {
+      gate = offline.classified.action;
       console.error(`Semantic judge: ${offline.classified.verdict} (${offline.classified.why}).`);
       covered = { ...covered, recommendation: RECOMMENDATION[offline.classified.action],
         semantic: { verdict: offline.classified.verdict, why: offline.classified.why } } as typeof covered;
@@ -300,8 +304,10 @@ export async function scanCommand(
         process.exitCode = EXIT_ERROR;
         return;
       }
-      const c = classifyV2({ judgment: judged.judgment, truncated: judged.truncated, staticAction, disqualified, gaps, evidence, findingsBlock,
-        floors: narrow && assembly ? narrowFloors(judgeFiles(assembly)) : [] });
+      const facts = { judgment: judged.judgment, truncated: judged.truncated, disqualified, gaps, evidence, findingsBlock,
+        floors: narrow && assembly ? narrowFloors(judgeFiles(assembly)) : [] };
+      const c = classifyV2({ ...facts, staticAction });
+      gate = classifyV2({ ...facts, staticAction: gate ?? staticAction }).action;
       console.error(`Semantic judge: ${c.verdict} (${c.why}).`);
       const withFindings = judged.judgment.findings.length ? rescore(covered, [...covered.findings, ...judged.judgment.findings]) : covered;
       covered = { ...withFindings, status: covered.status, recommendation: RECOMMENDATION[c.action],
@@ -323,9 +329,9 @@ export async function scanCommand(
       // Code scanning resolves artifact paths from the repository root, which
       // in CI is the working directory. A skill outside it keeps skill-relative paths.
       const root = skillRoot ? relative(process.cwd(), skillRoot).split(sep).join("/") || "." : undefined;
-      printSarifResult(result, { root: root === ".." || root?.startsWith("../") || (root && isAbsolute(root)) ? undefined : root, profile: options.strict ? "strict" : "default" });
+      printSarifResult(result, { root: root === ".." || root?.startsWith("../") || (root && isAbsolute(root)) ? undefined : root, profile });
     } else if (options.format === "json") {
-      printJsonResult({ ...result, capabilities: locateCapabilities(result.capabilities, (result as { coverage?: { files?: BundledFile[] } }).coverage?.files) });
+      printJsonResult({ ...result, capabilities: locateCapabilities(result.capabilities, (result as { coverage?: { files?: BundledFile[] } }).coverage?.files) }, gate);
     } else {
       printScanResult(result, { all: options.all });
     }
